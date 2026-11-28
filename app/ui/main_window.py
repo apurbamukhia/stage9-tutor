@@ -1,0 +1,283 @@
+"""Main window: sidebar navigation (Learn / Progress / Review / Settings - Decision 16B)."""
+from __future__ import annotations
+
+import faulthandler
+import time
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+                               QStackedWidget, QVBoxLayout, QWidget)
+
+from app.config import APP_NAME, APP_VERSION
+from app.core import backup, curriculum, demo, repository, scoring, sessions
+from app.db.connection import Database
+from app.logging_setup import get_logger
+from app.ui import theme
+from app.ui.pages_learn import HomePage, ObjectivesPage, SessionPage
+from app.ui.pages_progress import HistoryPage, ParentPage, ProgressPage
+from app.ui.pages_review import (CurriculumPage, ErrorLogPage, EvidenceReviewPage, RepositoryPage, ReportIssuesPage,
+                                 VerificationPage)
+from app.ui.pages_settings import SettingsPage
+from app.ui.widgets import AppContext, show_error
+
+NAV = [
+    ("LEARN", [("home", "Home"), ("objectives", "Objectives"), ("session", "Session")]),
+    ("PROGRESS", [("progress", "Progress report"), ("history", "Session history"), ("parent", "Parent / teacher")]),
+    ("REVIEW", [("evidence", "Evidence review"), ("issues", "Report issues"), ("verification", "Verification"),
+                ("repository", "Repository"), ("curriculum", "Curriculum"), ("errorlog", "Improvement log")]),
+    ("", [("settings", "Settings")]),
+]
+
+
+def apply_theme(app: QApplication, settings) -> None:
+    pt = int(settings.get("font_size", 11))
+    f = QFont("Segoe UI")
+    f.setPointSize(pt)
+    app.setFont(f)
+    app.setStyleSheet(theme.stylesheet(pt, bool(settings.get("high_contrast"))))
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, ctx: AppContext):
+        super().__init__()
+        self.ctx = ctx
+        self.setWindowTitle(APP_NAME)
+        self.resize(1360, 880)
+        self.setMinimumSize(1000, 680)
+        central = QWidget()
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        self.setCentralWidget(central)
+
+        side = QWidget()
+        side.setObjectName("Sidebar")
+        side.setMinimumWidth(228)
+        side.setMaximumWidth(340)
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(0, 0, 0, 12)
+        sl.setSpacing(0)
+        b = QLabel("Stage 9 Tutor")
+        b.setObjectName("Brand")
+        sl.addWidget(b)
+        s = QLabel("Cambridge Lower Secondary")
+        s.setObjectName("BrandSub")
+        sl.addWidget(s)
+        self.navs: dict[str, QPushButton] = {}
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        for head, items in NAV:
+            if head:
+                h = QLabel(head)
+                h.setObjectName("NavHead")
+                sl.addWidget(h)
+            else:
+                sl.addStretch(1)
+            for key, text in items:
+                btn = QPushButton(text)
+                btn.setObjectName("Nav")
+                btn.setCheckable(True)
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.clicked.connect(lambda _=False, k=key: self.show_page(k))
+                self.group.addButton(btn)
+                self.navs[key] = btn
+                sl.addWidget(btn)
+        root.addWidget(side)
+
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(0)
+        self.demo_bar = QLabel("DEMO DATA - invented content in separate files. Your real records are not shown or changed. "
+                               "Switch back in Settings.")
+        self.demo_bar.setObjectName("DemoBar")
+        rl.addWidget(self.demo_bar)
+        self.stack = QStackedWidget()
+        rl.addWidget(self.stack, 1)
+        root.addWidget(right, 1)
+
+        self.pages = {
+            "home": HomePage(ctx), "objectives": ObjectivesPage(ctx), "session": SessionPage(ctx),
+            "progress": ProgressPage(ctx), "history": HistoryPage(ctx), "parent": ParentPage(ctx),
+            "evidence": EvidenceReviewPage(ctx), "issues": ReportIssuesPage(ctx), "verification": VerificationPage(ctx),
+            "repository": RepositoryPage(ctx), "curriculum": CurriculumPage(ctx), "errorlog": ErrorLogPage(ctx),
+            "settings": SettingsPage(ctx),
+        }
+        for p in self.pages.values():
+            self.stack.addWidget(p)
+        self.status_label = QLabel()
+        self.statusBar().addPermanentWidget(self.status_label, 1)
+        ctx.navigate.connect(self._navigate)
+        ctx.changed.connect(self._changed)
+        self.backup_timer = QTimer(self)
+        self.backup_timer.setInterval(60 * 60 * 1000)
+        self.backup_timer.timeout.connect(self.maybe_backup)
+        self.backup_timer.start()
+        self.current = "home"
+        self._update_chrome()
+        self.show_page("home")
+
+    # ----------------------------------------------------------- navigation
+    def show_page(self, key: str, args=None):
+        self.current = key
+        self.navs[key].setChecked(True)
+        page = self.pages[key]
+        self.stack.setCurrentWidget(page)
+        try:
+            if key == "session":
+                if args is not None:
+                    page.open_with(args)
+                else:
+                    page.refresh()
+            else:
+                page.refresh()
+        except Exception as exc:  # noqa: BLE001
+            show_error(self, f"The {key} page could not be shown.", exc)
+        self._update_chrome()
+
+    def _navigate(self, key, args):
+        self.show_page(key, args if args is not None else ({} if key == "session" else None))
+
+    def _changed(self, what: str):
+        if what == "theme":
+            apply_theme(QApplication.instance(), self.ctx.settings)
+        elif what == "mode":
+            self.switch_mode(bool(self.ctx.settings.get("demo_mode")))
+            return
+        elif what == "reset_demo":
+            self.reset_demo()
+            return
+        elif what == "restored":
+            self.show_page("home")
+            return
+        if self.current != "session":
+            try:
+                self.pages[self.current].refresh()
+            except Exception as exc:  # noqa: BLE001
+                show_error(self, "The page could not be refreshed.", exc)
+        self._update_chrome()
+
+    def _update_chrome(self):
+        db = self.ctx.db
+        self.demo_bar.setVisible(db.demo)
+        try:
+            n_ev = len(sessions.pending_evidence(db))
+            n_is = len(sessions.report_issues(db))
+            n_ver = len(repository.verification_queue(db))
+        except Exception:
+            n_ev = n_is = n_ver = 0
+        for key, base, n in (("evidence", "Evidence review", n_ev), ("issues", "Report issues", n_is),
+                             ("verification", "Verification", n_ver)):
+            self.navs[key].setText(f"{base}  ({n})" if n else base)
+        b = self.ctx.settings.get("backup") or {}
+        last = self.ctx.fmt_date(b.get("last_success"), True)
+        fail = " - LAST BACKUP FAILED, see Settings" if b.get("last_failure") and (b.get("last_failure") or "") > (b.get("last_success") or "") else ""
+        mode = "Demo data" if db.demo else "Real data"
+        self.status_label.setText(f"{mode} - last automatic backup: {last}{fail} - data folder: {self.ctx.paths.root} - "
+                                  f"v{APP_VERSION} - works offline; AI tutoring needs internet in your browser")
+
+    # ---------------------------------------------------------------- data
+    def maybe_backup(self):
+        if backup.auto_backup_due(self.ctx.settings):
+            msgs = backup.run_auto_backup(self.ctx.db, self.ctx.paths, self.ctx.settings)
+            failed = [m for m in msgs if "FAILED" in m]
+            if failed:
+                self.statusBar().showMessage(" ".join(failed), 15000)
+            self._update_chrome()
+        try:
+            scoring.refresh_due(self.ctx.db, curriculum.get_student(self.ctx.db)["student_id"])
+        except Exception:
+            pass
+
+    def switch_mode(self, demo_mode: bool):
+        page = self.pages["session"]
+        if page.has_open_session():
+            page.save_now()
+        old = self.ctx.db
+        try:
+            old.close()
+            db = Database(self.ctx.paths, demo=demo_mode)
+            # The other data set may still need migrating after an upgrade: back it up first.
+            db.open(pre_migration_backup=lambda: backup.create_backup(db, self.ctx.paths, self.ctx.settings,
+                                                                     "pre-migration"))
+            if db.migration_notes:
+                db.log_app_event("migration", "; ".join(db.migration_notes))
+            if demo_mode:
+                demo.load_demo(db, self.ctx.settings)
+            self.ctx.db = db
+        except Exception as exc:  # noqa: BLE001
+            self.ctx.settings.set("demo_mode", old.demo)
+            try:
+                old.open()
+            except Exception:
+                pass
+            show_error(self, "The data set could not be opened. The previous data is still in use.", exc)
+            return
+        page.session_id = None
+        self.show_page("home")
+
+    def reset_demo(self):
+        if not self.ctx.db.demo:
+            return
+        self.ctx.db.close()
+        for p in (self.ctx.db.repo_path, self.ctx.db.student_path):
+            for ext in ("", "-wal", "-shm"):
+                f = type(p)(str(p) + ext)
+                if f.exists():
+                    f.unlink()
+        self.switch_mode(True)
+
+    def closeEvent(self, event):
+        page = self.pages["session"]
+        if page.has_open_session():
+            page.save_now()
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Warning)
+            box.setWindowTitle("Unfinished session")
+            box.setText("A session is still open. Your work in this app is saved as a draft and you can resume it from Home.\n\n"
+                        "Remember: anything that happened only in the AI chat must be pasted back here to count.")
+            stay = box.addButton("Stay", QMessageBox.RejectRole)
+            box.addButton("Close app", QMessageBox.AcceptRole)
+            box.exec()
+            if box.clickedButton() is stay:
+                event.ignore()
+                return
+        self.shutdown()
+        event.accept()
+
+    def shutdown(self) -> None:
+        """Stop everything that could touch the database, save, close the data cleanly.
+        Safe to call more than once. Every step is logged with its timing."""
+        if self.ctx.closing:
+            return
+        log = get_logger()
+        start = time.perf_counter()
+        self.ctx.closing = True
+        log.info("Closing: started")
+        # Safety net: if shutdown ever takes longer than 20 s, write where it is stuck to
+        # logs/shutdown_trace.log and end the process, so the app can never hang on close.
+        try:
+            self._trace_file = open(self.ctx.paths.logs / "shutdown_trace.log", "w", encoding="utf-8")
+            faulthandler.dump_traceback_later(20, exit=True, file=self._trace_file)
+        except Exception:
+            pass
+        for timer in self.findChildren(QTimer):
+            timer.stop()
+        try:
+            self.ctx.changed.disconnect()
+            self.ctx.navigate.disconnect()
+        except Exception:
+            pass
+        page = self.pages["session"]
+        try:
+            if page.has_open_session():
+                page.save_now()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Closing: draft not saved: %s", exc)
+        log.info("Closing: timers stopped, draft saved (%.0f ms)", (time.perf_counter() - start) * 1000)
+        try:
+            self.ctx.db.close()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Closing: database close problem: %s", exc)
+        log.info("Closing: databases closed (%.0f ms total)", (time.perf_counter() - start) * 1000)

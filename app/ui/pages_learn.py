@@ -1,0 +1,1060 @@
+"""Learn section: Home, Objectives, Objective detail and the Session workflow."""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QPlainTextEdit, QProgressBar, QSpinBox, QStackedWidget, QTabWidget, QTableWidgetItem,
+                               QVBoxLayout, QWidget)
+
+from app.config import PROVIDERS, SUBJECTS
+from app.core import curriculum, demo, pathway, repository, scoring, sessions
+from app.core.prompts import ENGLISH_SPEC_DEFAULT, SESSION_TYPES, default_plan
+from app.ui import theme
+from app.ui.guided_form import GuidedReportDialog
+from app.ui.widgets import (AppContext, Page, Table, ask, banner, button, card, chip, clear_layout,
+                            copy_to_clipboard, hrow, info, label, show_error, status_key, status_text, warn)
+
+
+def greeting() -> str:
+    h = datetime.now().hour
+    return "Good morning" if h < 12 else ("Good afternoon" if h < 18 else "Good evening")
+
+
+# =================================================================== HOME
+class HomePage(Page):
+    def __init__(self, ctx: AppContext):
+        super().__init__(ctx, "Home")
+        self.dyn = QVBoxLayout()
+        self.dyn.setSpacing(14)
+        self.body.addLayout(self.dyn)
+        self.body.addStretch(1)
+
+    def refresh(self):
+        clear_layout(self.dyn)
+        db = self.ctx.db
+        student = curriculum.get_student(db)
+        name = student.get("display_name") or self.ctx.settings.get("display_name") or ""
+        self.title_label.setText(f"{greeting()}{', ' + name if name else ''}")
+        self.dyn.addWidget(label(f"{datetime.now():%A %d %B %Y}. Choose a subject below, or continue an unfinished "
+                                 "session.", "PageSub"))
+        if not curriculum.curriculum_loaded(db):
+            self.dyn.addWidget(banner(
+                "<b>No curriculum is loaded yet.</b> Load the official Stage 9 framework objectives before starting. "
+                "Codes are never invented, so the app needs the framework file (or switch to Demo data in Settings to try it out).",
+                "err", button("Load curriculum", "Primary", lambda: self.ctx.navigate.emit("curriculum", None))))
+            return
+        for s in sessions.unfinished_sessions(db):
+            b1 = button("Resume", "Primary", lambda _=False, sid=s["session_id"]: self.ctx.navigate.emit("session", {"resume": sid}))
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.addWidget(b1)
+            rl.addWidget(button("End - report later", None, lambda _=False, sid=s["session_id"]: self._end_later(sid),
+                                "End the session now and upload its report afterwards"))
+            rl.addWidget(button("Abandon", None, lambda _=False, sid=s["session_id"]: self._abandon(sid)))
+            self.dyn.addWidget(banner(
+                f"<b>Unfinished session {s['session_ref']}</b> - {s['subject_name']}, {s['lo_codes'] or ''} "
+                f"({s['status'].replace('_', ' ')}, last saved {self.ctx.fmt_date(s['updated_at'], True)}). "
+                "Accepted evidence from earlier sessions is safe either way.", "warn", row))
+        missing = sessions.missing_reports(db)
+        if missing:
+            f, lay = card(f"Sessions waiting for their report ({len(missing)})")
+            lay.addWidget(label("These sessions were ended without a report. Nothing from them counts until the report is "
+                                "uploaded. Each report can only be attached to the session it names.", "Muted"))
+            for s in missing[:6]:
+                row = QHBoxLayout()
+                row.addWidget(label(f"<b>{s['session_ref']}</b> - {s['subject_name']}, {s['lo_codes'] or ''} - "
+                                    f"ended {self.ctx.fmt_date(s['ended_at'], True)}"), 1)
+                row.addWidget(button("Upload report...", "Primary", lambda _=False, sid=s["session_id"]: self._upload(sid)))
+                lay.addLayout(row)
+            if len(missing) > 6:
+                lay.addWidget(label(f"...and {len(missing) - 6} more in Session history (filter: report missing).", "Small"))
+            lay.addLayout(hrow(None, button("Upload a report and find its session...", None, lambda: self._upload(None))))
+            self.dyn.addWidget(f)
+        grid = QGridLayout()
+        grid.setSpacing(14)
+        for col, (code, name, ccode) in enumerate(SUBJECTS):
+            grid.addWidget(self._subject_card(code, name, ccode, student["student_id"]), 0, col)
+        self.dyn.addLayout(grid)
+        # Review queue for the parent/teacher
+        pend = sessions.pending_evidence(db)
+        issues = sessions.report_issues(db)
+        ver = repository.verification_queue(db)
+        f, lay = card("Waiting for review")
+        lay.addWidget(label("Reviews never block learning: uncertain evidence simply doesn't count until it is checked.", "Muted"))
+        lay.addLayout(hrow(
+            button(f"Evidence to review ({len(pend)})", None, lambda: self.ctx.navigate.emit("evidence", None)),
+            button(f"Report issues ({len(issues)})", None, lambda: self.ctx.navigate.emit("issues", None)),
+            button(f"Repository verification ({len(ver)})", None, lambda: self.ctx.navigate.emit("verification", None)),
+            None))
+        self.dyn.addWidget(f)
+
+    def _subject_card(self, code, name, ccode, student_id):
+        db = self.ctx.db
+        s = scoring.summary(db, student_id, code)
+        f, lay = card()
+        top = QHBoxLayout()
+        t = QLabel(name)
+        t.setObjectName("H2")
+        top.addWidget(t)
+        top.addStretch(1)
+        top.addWidget(label(f"{ccode}", "Small", False))
+        lay.addLayout(top)
+        if not s["required_total"]:
+            lay.addWidget(label("No objectives loaded for this subject.", "Muted"))
+            return f
+        bar = QProgressBar()
+        bar.setRange(0, s["required_total"])
+        bar.setValue(s["started"])
+        bar.setFormat("")
+        lay.addWidget(label(f"Coverage: {s['started']} of {s['required_total']} objectives started", "Muted"))
+        lay.addWidget(bar)
+        lay.addWidget(label(f"Mastery confirmed: <b>{s['confirmed']}</b> &nbsp; Provisional: <b>{s['provisional']}</b><br>"
+                            f"Needs review: <b>{s['by_status']['needs_review']}</b> &nbsp; Retention checks due: "
+                            f"<b>{s['retention_due']}</b>"))
+        recs = pathway.recommend(db, code, limit=1)
+        if recs:
+            r = recs[0]
+            lay.addSpacing(4)
+            lay.addWidget(label(f"<b>Recommended next:</b> {r['action']} - {r['lo_code']}", None))
+            lay.addWidget(label(r["reason"], "Small"))
+            lay.addWidget(button(f"Start {name}", "Primary",
+                                 lambda _=False, c=code: self.ctx.navigate.emit("session", {"subject": c})))
+        lay.addStretch(1)
+        return f
+
+    def _upload(self, sid):
+        from app.ui.late_report import LateReportDialog
+        LateReportDialog(self, self.ctx, sid).exec()
+        self.ctx.notify()
+
+    def _end_later(self, sid):
+        if ask(self, "End session", "End this session now and upload its report later? Nothing from it counts until the "
+                                    "report is uploaded. You'll find it on Home and in Session history.", "End session"):
+            try:
+                sessions.end_without_report(self.ctx.db, sid)
+            except Exception as exc:
+                show_error(self, "The session could not be ended.", exc)
+                return
+            self.ctx.notify()
+
+    def _abandon(self, sid):
+        if ask(self, "Abandon session", "Abandon this unfinished session? Previously accepted evidence is kept. "
+                                        "Anything that happened only in the AI chat and was never pasted here cannot be recovered.",
+               "Abandon session"):
+            sessions.abandon_session(self.ctx.db, sid)
+            self.ctx.notify()
+
+
+# ============================================================== OBJECTIVES
+class ObjectivesPage(Page):
+    STATUS_FILTERS = [("All statuses", None), ("Not started", "not_started"), ("Introduced", "introduced"),
+                      ("Practising", "practising"), ("Demonstrated", "demonstrated_understanding"),
+                      ("Needs review", "needs_review"), ("Mastery confirmed", "mastery_confirmed"),
+                      ("Retention check due", "retrieval_due"), ("Evidence under review", "under_review")]
+
+    def __init__(self, ctx: AppContext):
+        super().__init__(ctx, "Learning objectives", "The complete Stage 9 register, including objectives not yet started. "
+                                                     "Double-click an objective for its evidence, prerequisites and resources.",
+                         scroll=False)
+        self.subject = QComboBox()
+        self.subject.addItem("All subjects", None)
+        for c, n, _ in SUBJECTS:
+            self.subject.addItem(n, c)
+        self.topic = QComboBox()
+        self.status = QComboBox()
+        for t, v in self.STATUS_FILTERS:
+            self.status.addItem(t, v)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search code, wording or topic")
+        self.subject.currentIndexChanged.connect(self._subject_changed)
+        for w in (self.topic, self.status):
+            w.currentIndexChanged.connect(self.refresh)
+        self.search.textChanged.connect(self.refresh)
+        self.body.addLayout(hrow(self.subject, self.topic, self.status, self.search))
+        self.body.addWidget(label(f"Curriculum edition: {curriculum.CURRICULUM_EDITION['title']}", "Small"))
+        self.table = Table(["Code", "Objective", "Topic", "Status", "Latest", "Retention", "Review"], stretch=1)
+        self.table.doubleClicked.connect(self.open_selected)
+        self.body.addWidget(self.table, 1)
+        self.body.addLayout(hrow(None, button("Open", None, self.open_selected),
+                                 button("Start a session on this objective", "Primary", self.start_selected)))
+        self._subject_changed()
+
+    def _subject_changed(self):
+        self.topic.blockSignals(True)
+        self.topic.clear()
+        self.topic.addItem("All topics", None)
+        code = self.subject.currentData()
+        if code:
+            for t in curriculum.topics(self.ctx.db, code):
+                self.topic.addItem(t["topic_name"], t["topic_id"])
+        self.topic.blockSignals(False)
+        self.refresh()
+
+    def refresh(self):
+        rows = curriculum.objectives(self.ctx.db, self.subject.currentData(), self.topic.currentData(),
+                                     self.status.currentData(), self.search.text().strip() or None)
+        data = []
+        for r in rows:
+            latest = "Not assessed" if r["latest_score_pct"] is None else f"{r['latest_score_pct']:.0f}%"
+            review = (f"{r['pending_review_count']} pending" if r["pending_review_count"] else "") + \
+                     (" conflict" if r["conflict_flag"] else "")
+            data.append([r["lo_code"], r["lo_text"], r["topic_name"], status_text(r), latest,
+                         theme.RETENTION_LABELS.get(r["retention_status"] or "n/a", ""), review.strip()])
+        self.table.fill(data, rows)
+
+    def open_selected(self, *_):
+        r = self.table.selected_payload()
+        if r:
+            ObjectiveDialog(self, self.ctx, r["lo_id"]).exec()
+            self.refresh()
+
+    def start_selected(self):
+        r = self.table.selected_payload()
+        if not r:
+            info(self, "Choose an objective", "Select an objective in the table first.")
+            return
+        self.ctx.navigate.emit("session", {"subject": r["subject_code"], "lo_id": r["lo_id"]})
+
+
+# ======================================================== OBJECTIVE DETAIL
+class ObjectiveDialog(QDialog):
+    def __init__(self, parent, ctx: AppContext, lo_id: int):
+        super().__init__(parent)
+        self.ctx, self.lo_id = ctx, lo_id
+        self.resize(980, 720)
+        lay = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        lay.addWidget(self.tabs)
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        start = bb.addButton("Start a session", QDialogButtonBox.ActionRole)
+        start.clicked.connect(self._start)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        self.build()
+
+    def build(self):
+        db = self.ctx.db
+        o = curriculum.objective(db, lo_id=self.lo_id)
+        self.o = o
+        self.setWindowTitle(f"{o['lo_code']} - {o['subject_name']}")
+        self.tabs.clear()
+        subj = o["subject_code"]
+        rows = scoring.evidence_rows(db, subj, lo_id=self.lo_id)
+
+        # Overview
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.addWidget(label(f"<b>{o['lo_code']}</b> &middot; {o['topic_name']}"))
+        t = label(o["lo_text"])
+        t.setStyleSheet("font-size: 120%;")
+        v.addWidget(t)
+        if o.get("plain_language"):
+            v.addWidget(label("In plain words: " + o["plain_language"], "Muted"))
+        v.addWidget(label(f"Source: {o.get('source_ref') or 'not recorded'}"
+                          + (f", page {o['source_page']}" if o.get("source_page") else ""), "Small"))
+        v.addLayout(hrow(chip(status_text(o), status_key(o), self.ctx.hc),
+                         chip(theme.RETENTION_LABELS.get(o.get("retention_status") or "n/a", ""), "due", self.ctx.hc)
+                         if o.get("retention_status") not in (None, "n/a") else None, None))
+        v.addWidget(label(o.get("status_reason") or "", "Muted"))
+        latest = "Not assessed" if o.get("latest_score_pct") is None else f"{o['latest_score_pct']:.0f}%"
+        overall = "Not assessed" if o.get("overall_score_pct") is None else f"{o['overall_score_pct']:.0f}%"
+        f, cl = card("What the numbers mean")
+        cl.addWidget(label(
+            f"<b>Latest qualifying assessment:</b> {latest}. Below 60% means revisit the gaps; 60-79% means more targeted "
+            f"practice; 80% or more is provisional understanding. Mastery is confirmed only by a second, fresh assessment "
+            f"of 80%+ on a later day that includes an unfamiliar-context question.<br>"
+            f"<b>Independent accuracy across all accepted attempts:</b> {overall}.<br>"
+            f"<b>Accepted evidence items:</b> {o.get('evidence_count') or 0}; <b>under review:</b> {o.get('pending_review_count') or 0} "
+            f"(not counted until reviewed).<br><b>Time recorded:</b> {round((o.get('total_time_seconds') or 0) / 60)} min "
+            "(descriptive only - time is not evidence of mastery).<br>"
+            "<i>These are learning indicators, not official Cambridge marks or grades.</i>"))
+        v.addWidget(f)
+        f, cl = card("By Bloom's level")
+        bt = Table(["Level", "Result"])
+        bloom = scoring.bloom_breakdown(rows)
+        bt.fill([[k.capitalize(), "Not assessed" if val is None else f"{val:.0f}%"] for k, val in bloom.items()])
+        bt.setMinimumHeight(bt.verticalHeader().length() + bt.horizontalHeader().height() + 8)
+        cl.addWidget(bt)
+        cl.addWidget(label("Levels come from verified question mappings only; a level with no valid evidence shows "
+                           "'Not assessed', never 0%.", "Small"))
+        v.addWidget(f)
+        v.addStretch(1)
+        self.tabs.addTab(w, "Overview")
+
+        # Evidence
+        w = QWidget()
+        v = QVBoxLayout(w)
+        et = Table(["Session", "Item", "Purpose", "Support", "Marks (accepted)", "Status", "Authoritative"], stretch=None)
+        et.fill([[r["session_ref"], r["report_item_id"], r["purpose"], r["support_level"],
+                  f"{r['awarded'] or 0:g}/{r['available'] or 0:g}", r["review_status"].replace("_", " "),
+                  "yes" if r["item_authoritative"] else "no"] for r in rows])
+        v.addWidget(et)
+        v.addWidget(label("Practice and formal assessment are labelled by purpose. Hinted or worked-solution successes are "
+                          "recorded but do not count as independent evidence.", "Small"))
+        self.tabs.addTab(w, f"Evidence ({len(rows)})")
+
+        # Prerequisites
+        w = QWidget()
+        v = QVBoxLayout(w)
+        pr = repository.prerequisites_for(db, o["lo_code"])
+        ptab = Table(["Prerequisite", "Wording", "Status", "Origin", "Evidence cited"], stretch=1)
+        prow = []
+        for p in pr:
+            po = curriculum.objective(db, lo_code=p["prerequisite_lo_code"]) or {}
+            prow.append([p["prerequisite_lo_code"], po.get("lo_text", ""), p["status"], p["origin"], p["source_evidence"] or "-"])
+        ptab.fill(prow)
+        v.addWidget(ptab)
+        v.addWidget(label("Only verified prerequisites influence the recommended pathway. Proposed ones are shown for "
+                          "information and wait in the verification queue; they are not official Cambridge requirements.", "Small"))
+        self.pre_code = QComboBox()
+        for x in curriculum.objectives(db, subj):
+            if x["lo_code"] != o["lo_code"]:
+                self.pre_code.addItem(f"{x['lo_code']} - {x['lo_text'][:70]}", x["lo_code"])
+        self.pre_why = QLineEdit()
+        self.pre_why.setPlaceholderText("Why it is needed")
+        self.pre_ev = QLineEdit()
+        self.pre_ev.setPlaceholderText("Curriculum evidence (optional)")
+        v.addLayout(hrow(self.pre_code, self.pre_why, self.pre_ev, button("Propose prerequisite", None, self._add_pre)))
+        self.tabs.addTab(w, f"Prerequisites ({len(pr)})")
+
+        # Resources
+        w = QWidget()
+        v = QVBoxLayout(w)
+        items = repository.items_for_lo(db, self.ctx.settings, o["lo_code"])
+        qs = [i for i in items if i["item_type"] == "question"]
+        if not qs:
+            v.addWidget(banner("<b>Resource gap:</b> no usable repository questions are mapped to this objective. Sessions "
+                               "will ask the AI tutor for clearly labelled AI-generated practice, which cannot confirm "
+                               "mastery until reviewed.", "warn",
+                               button("Flag for repository review", None, self._flag_gap)))
+        rt = Table(["Key", "Type", "Text", "Item status", "Mapping", "Source"], stretch=2)
+        rt.fill([[i["item_key"], i["item_type"], (i["body_text"] or "")[:160], i["review_status"], i["mapping_status"],
+                  f"{i.get('source_title') or '-'} p.{i.get('page_ref') or '?'}"] for i in items], items)
+        v.addWidget(rt)
+        v.addLayout(hrow(None, button("Flag selected resource", None, lambda: self._flag_item(rt))))
+        self.tabs.addTab(w, f"Resources ({len(items)})")
+
+        # Difficulties
+        w = QWidget()
+        v = QVBoxLayout(w)
+        errs = [dict(r) for r in db.student.execute("SELECT * FROM student_error_log WHERE lo_id=? ORDER BY last_seen_at DESC",
+                                                    (self.lo_id,))]
+        dt = Table(["Type", "Description", "Diagnosis", "Status", "Seen", "Last seen"], stretch=1)
+        dt.fill([[e["error_type"], e["description"], e["diagnosis_status"], e["status"], e["recurrence_count"],
+                  self.ctx.fmt_date(e["last_seen_at"])] for e in errs], errs)
+        v.addWidget(dt)
+        v.addWidget(label("'Observed' comes from the student's work; 'inferred' and 'uncertain' are explanations that "
+                          "still need evidence.", "Small"))
+        self.err_status = QComboBox()
+        self.err_status.addItems(["open", "monitoring", "improved", "resolved"])
+        self.err_note = QLineEdit()
+        self.err_note.setPlaceholderText("What helped / reviewer conclusion")
+        v.addLayout(hrow(self.err_status, self.err_note, button("Update selected", None, lambda: self._upd_err(dt))))
+        self.tabs.addTab(w, f"Difficulties ({len(errs)})")
+
+        # Notes and teacher decisions
+        w = QWidget()
+        v = QVBoxLayout(w)
+        notes = repository.notes_for(db, "objective", o["lo_code"])
+        nl = QListWidget()
+        for n in notes:
+            nl.addItem(f"{self.ctx.fmt_date(n['created_at'], True)} - {n['author'] or 'note'} ({n['note_kind']}): {n['note_text']}")
+        v.addWidget(label("Notes are personal annotations, kept separate from verified curriculum content.", "Small"))
+        v.addWidget(nl)
+        self.note = QLineEdit()
+        self.note.setPlaceholderText("Add a dated note")
+        v.addLayout(hrow(self.note, button("Add note", None, self._add_note)))
+        v.addSpacing(10)
+        v.addWidget(label("<b>Teacher/parent decision</b> - recorded separately from the calculated status; neither erases the other."))
+        decs = sessions.teacher_decisions(db, self.lo_id)
+        dl = QListWidget()
+        for d in decs:
+            dl.addItem(f"{self.ctx.fmt_date(d['created_at'], True)} {d['reviewer'] or ''}: {d['decided_status']} "
+                       f"(calculated: {d['calculated_status']}) - {d['reason'] or ''}{'' if d['active'] else ' [superseded]'}")
+        dl.setMaximumHeight(110)
+        v.addWidget(dl)
+        self.dec_status = QComboBox()
+        self.dec_status.addItems(["ready to move on", "needs more practice", "needs reteaching", "out of scope"])
+        self.dec_reason = QLineEdit()
+        self.dec_reason.setPlaceholderText("Reason")
+        self.dec_who = QLineEdit()
+        self.dec_who.setPlaceholderText("Your name")
+        v.addLayout(hrow(self.dec_status, self.dec_reason, self.dec_who, button("Record decision", None, self._decide)))
+        self.tabs.addTab(w, "Notes && decisions")
+
+    def _add_pre(self):
+        try:
+            repository.add_prerequisite(self.ctx.db, self.o["lo_code"], self.pre_code.currentData(),
+                                        self.pre_why.text().strip(), self.pre_ev.text().strip() or None)
+            info(self, "Proposed", "The prerequisite was added to the verification queue. It will not affect the pathway until verified.")
+            self.build()
+        except Exception as exc:
+            show_error(self, "The prerequisite could not be added.", exc)
+
+    def _flag_gap(self):
+        repository.flag(self.ctx.db, "missing_source", "objective", self.o["lo_code"], None,
+                        f"No usable repository questions for {self.o['lo_code']}.", "medium")
+        info(self, "Flagged", "Added to the repository error log for review.")
+
+    def _flag_item(self, table):
+        it = table.selected_payload()
+        if not it:
+            return
+        repository.flag(self.ctx.db, "content_flag", "item", it["item_key"], None,
+                        f"Flagged from objective {self.o['lo_code']}", "medium")
+        info(self, "Flagged", f"{it['item_key']} was added to the repository error log.")
+
+    def _upd_err(self, table):
+        e = table.selected_payload()
+        if not e:
+            return
+        self.ctx.db.student.execute("UPDATE student_error_log SET status=?, resolution_notes=COALESCE(NULLIF(?, ''), "
+                                    "resolution_notes), reviewer_conclusion=COALESCE(NULLIF(?, ''), reviewer_conclusion) "
+                                    "WHERE error_id=?", (self.err_status.currentText(), self.err_note.text(),
+                                                         self.err_note.text(), e["error_id"]))
+        self.build()
+        self.ctx.notify()
+
+    def _add_note(self):
+        if self.note.text().strip():
+            repository.add_note(self.ctx.db, "objective", self.o["lo_code"], self.note.text().strip(),
+                                self.ctx.settings.get("display_name") or "")
+            self.build()
+
+    def _decide(self):
+        sessions.record_teacher_decision(self.ctx.db, self.lo_id, self.dec_status.currentText(), self.dec_reason.text(),
+                                         self.dec_who.text())
+        self.build()
+        self.ctx.notify()
+
+    def _start(self):
+        self.accept()
+        self.ctx.navigate.emit("session", {"subject": self.o["subject_code"], "lo_id": self.lo_id})
+
+
+# ================================================================= SESSION
+STEPS = ["1  Choose", "2  Plan", "3  Prompt", "4  Report", "5  Summary"]
+
+
+class SessionPage(Page):
+    def __init__(self, ctx: AppContext):
+        super().__init__(ctx, "Session", "Prepare a prompt, work with your AI tutor, then paste the report back here.",
+                         scroll=True)
+        self.session_id: int | None = None
+        self.recs: list[dict] = []
+        self.build: object = None
+        self.excluded: set[str] = set()
+        self.steps = QHBoxLayout()
+        self.step_labels = []
+        for s in STEPS:
+            lab = QLabel(s)
+            lab.setObjectName("Muted")
+            self.step_labels.append(lab)
+            self.steps.addWidget(lab)
+            self.steps.addSpacing(18)
+        self.steps.addStretch(1)
+        self.body.addLayout(self.steps)
+        self.stack = QStackedWidget()
+        self.body.addWidget(self.stack, 1)
+        self._build_choose()
+        self._build_plan()
+        self._build_prompt()
+        self._build_report()
+        self._build_summary()
+        self.autosave = QTimer(self)
+        self.autosave.setInterval(4000)
+        self.autosave.timeout.connect(self._autosave)
+        self.autosave.start()
+        self.go(0)
+
+    # ----------------------------------------------------------- navigation
+    def go(self, i: int):
+        self.stack.setCurrentIndex(i)
+        for n, lab in enumerate(self.step_labels):
+            lab.setStyleSheet("font-weight:700;" if n == i else "")
+            lab.setObjectName("H2" if n == i else "Muted")
+            lab.style().unpolish(lab)
+            lab.style().polish(lab)
+
+    def open_with(self, args: dict | None):
+        args = args or {}
+        if args.get("resume"):
+            self.resume(args["resume"])
+            return
+        if self.session_id and sessions.get_session(self.ctx.db, self.session_id)["status"] in sessions.OPEN_STATUSES:
+            if not ask(self, "Session in progress", "A session is already open here. Leave it unfinished (it stays in "
+                                                    "'Unfinished sessions' on Home) and start a new one?", "Start new"):
+                return
+        self.session_id = None
+        self.excluded = set()
+        if args.get("subject"):
+            i = self.subj.findData(args["subject"])
+            if i >= 0:
+                self.subj.setCurrentIndex(i)
+        self._load_choices(args.get("lo_id"))
+        self.go(0)
+
+    def refresh(self):
+        if self.stack.currentIndex() == 0:
+            self._load_choices(self.lo_combo.currentData())
+
+    # ------------------------------------------------------------- step 1
+    def _build_choose(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setSpacing(12)
+        self.subj = QComboBox()
+        for c, n, _ in SUBJECTS:
+            self.subj.addItem(n, c)
+        self.subj.currentIndexChanged.connect(lambda: self._load_choices())
+        f, lay = card("Subject")
+        lay.addWidget(self.subj)
+        lay.addWidget(label("One subject per session. To switch subject, finish or leave this session and start a new one.", "Small"))
+        v.addWidget(f)
+        f, lay = card("Recommended next steps")
+        lay.addWidget(label("Based on accepted evidence, verified prerequisites and the curriculum order. You can choose "
+                            "something else - the choice and your reason are recorded.", "Muted"))
+        self.rec_list = QListWidget()
+        self.rec_list.setMinimumHeight(170)
+        self.rec_list.currentRowChanged.connect(self._rec_selected)
+        lay.addWidget(self.rec_list)
+        v.addWidget(f)
+        f, lay = card("Session")
+        form = QFormLayout()
+        self.lo_combo = QComboBox()
+        self.lo_combo.currentIndexChanged.connect(self._lo_changed)
+        self.type_combo = QComboBox()
+        for k, t in SESSION_TYPES.items():
+            self.type_combo.addItem(t, k)
+        self.provider = QComboBox()
+        for k, p in PROVIDERS.items():
+            self.provider.addItem(p["name"], k)
+        self.skip_reason = QLineEdit()
+        self.skip_reason.setPlaceholderText("Why choose a different objective? (optional, recorded)")
+        form.addRow("Objective", self.lo_combo)
+        form.addRow("Session type", self.type_combo)
+        form.addRow("AI tutor", self.provider)
+        form.addRow("Reason for change", self.skip_reason)
+        lay.addLayout(form)
+        self.gap_box = QVBoxLayout()
+        lay.addLayout(self.gap_box)
+        v.addWidget(f)
+        self.wb_box = QVBoxLayout()
+        v.addLayout(self.wb_box)
+        v.addLayout(hrow(None, button("Next: plan the session", "Primary", self._create)))
+        v.addStretch(1)
+        self.stack.addWidget(w)
+
+    def _load_choices(self, lo_id: int | None = None):
+        db = self.ctx.db
+        code = self.subj.currentData()
+        self.recs = pathway.recommend(db, code)
+        self.rec_list.blockSignals(True)
+        self.rec_list.clear()
+        for r in self.recs:
+            it = QListWidgetItem(f"{r['action']}: {r['lo_code']} - {r['lo_text'][:90]}\n    {r['reason']}")
+            self.rec_list.addItem(it)
+        self.rec_list.blockSignals(False)
+        self.lo_combo.blockSignals(True)
+        self.lo_combo.clear()
+        for o in curriculum.objectives(db, code):
+            self.lo_combo.addItem(f"{o['lo_code']} - {o['lo_text'][:80]}  [{status_text(o)}]", o["lo_id"])
+        self.lo_combo.blockSignals(False)
+        prov = (self.ctx.settings.get("providers") or {}).get(code, "chatgpt")
+        self.provider.setCurrentIndex(max(0, self.provider.findData(prov)))
+        if lo_id:
+            self.lo_combo.setCurrentIndex(max(0, self.lo_combo.findData(lo_id)))
+            match = next((i for i, r in enumerate(self.recs) if r["lo_id"] == lo_id), None)
+            if match is not None:
+                self.rec_list.setCurrentRow(match)
+            self._lo_changed()
+        elif self.recs:
+            self.rec_list.setCurrentRow(0)
+        else:
+            self._lo_changed()
+        clear_layout(self.wb_box)
+        warns = sessions.wellbeing_warnings(db, self.ctx.settings)
+        if warns:
+            self.wb_box.addWidget(banner("<b>Wellbeing check:</b> " + " ".join(warns) +
+                                         " Rest and breaks are part of the plan; you can still continue if you choose.", "warn"))
+
+    def _rec_selected(self, row):
+        if 0 <= row < len(self.recs):
+            r = self.recs[row]
+            self.lo_combo.blockSignals(True)
+            self.lo_combo.setCurrentIndex(max(0, self.lo_combo.findData(r["lo_id"])))
+            self.lo_combo.blockSignals(False)
+            self.type_combo.setCurrentIndex(max(0, self.type_combo.findData(r["session_type"])))
+            self._lo_changed()
+
+    def _lo_changed(self):
+        clear_layout(self.gap_box)
+        lo_id = self.lo_combo.currentData()
+        if lo_id is None:
+            return
+        o = curriculum.objective(self.ctx.db, lo_id=lo_id)
+        qs = repository.items_for_lo(self.ctx.db, self.ctx.settings, o["lo_code"], ("question",))
+        if not qs:
+            self.gap_box.addWidget(banner(
+                f"No repository questions are mapped to {o['lo_code']} yet. The AI tutor will write practice questions "
+                "labelled 'AI-generated'; they count towards mastery only after you review them.", "info"))
+        prereqs = repository.prerequisites_for(self.ctx.db, o["lo_code"], verified_only=True)
+        weak = []
+        for p in prereqs:
+            po = curriculum.objective(self.ctx.db, lo_code=p["prerequisite_lo_code"])
+            if po and (po.get("status") in ("not_started", "needs_review", "introduced")):
+                weak.append(po["lo_code"])
+        if weak:
+            self.gap_box.addWidget(banner(f"Known prerequisite gaps: {', '.join(weak)}. You can still continue.", "warn"))
+
+    def _top_rec(self):
+        return self.recs[0] if self.recs else None
+
+    def _create(self):
+        db = self.ctx.db
+        lo_id = self.lo_combo.currentData()
+        if lo_id is None:
+            warn(self, "No objective", "There are no objectives for this subject yet.")
+            return
+        warns = sessions.wellbeing_warnings(db, self.ctx.settings)
+        if warns and not ask(self, "Wellbeing check", "\n".join(warns) + "\n\nStart a session anyway?", "Start anyway",
+                             "Not now"):
+            return
+        stype = self.type_combo.currentData()
+        rec = next((r for r in self.recs if r["lo_id"] == lo_id), None)
+        top = self._top_rec()
+        subject = self.subj.currentData()
+        plan = default_plan(subject, stype)
+        spec = dict(ENGLISH_SPEC_DEFAULT) if subject == "ENG" else None
+        reason = rec["reason"] if rec else "Chosen by the student."
+        try:
+            self.session_id = sessions.create_session(db, subject, stype, [lo_id], self.provider.currentData(), plan,
+                                                      spec, reason, recommended=bool(top and top["lo_id"] == lo_id))
+            pathway.record_choice(db, curriculum.get_student(db)["student_id"], subject, top, lo_id,
+                                  self.skip_reason.text().strip() or "No reason given")
+        except Exception as exc:
+            show_error(self, "The session could not be created.", exc)
+            return
+        self.skip_reason.clear()
+        self._fill_plan()
+        self.go(1)
+        self.ctx.notify("session")
+
+    # ------------------------------------------------------------- step 2
+    def _build_plan(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        self.plan_head = label("", "H2")
+        v.addWidget(self.plan_head)
+        v.addWidget(label("A short plan of about 45 minutes. Untick an activity to skip it, change minutes, or move it up and "
+                          "down. Changes are recorded as deviations; the session can finish earlier or run longer.", "Muted"))
+        self.plan_table = Table(["Do", "Activity", "Minutes", "Purpose"], stretch=3)
+        self.plan_table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.plan_table.setMinimumHeight(280)
+        v.addWidget(self.plan_table)
+        self.plan_total = label("", "Muted")
+        v.addLayout(hrow(button("Move up", None, lambda: self._move(-1)), button("Move down", None, lambda: self._move(1)),
+                         None, self.plan_total))
+        self.eng_box = QWidget()
+        ev = QVBoxLayout(self.eng_box)
+        ev.setContentsMargins(0, 0, 0, 0)
+        f, lay = card("Text specification for original English passages")
+        lay.addWidget(label("The tutor will write new texts for this session rather than reproduce textbook passages.", "Small"))
+        self.eng_form = QFormLayout()
+        self.eng_fields = {}
+        for k in ENGLISH_SPEC_DEFAULT:
+            e = QLineEdit()
+            self.eng_fields[k] = e
+            self.eng_form.addRow(k.replace("_", " ").capitalize(), e)
+        lay.addLayout(self.eng_form)
+        ev.addWidget(f)
+        v.addWidget(self.eng_box)
+        v.addLayout(hrow(button("Back", None, self._back_to_choose), None,
+                         button("Next: generate the prompt", "Primary", self._to_prompt)))
+        v.addStretch(1)
+        self.stack.addWidget(w)
+
+    def _fill_plan(self):
+        s = sessions.get_session(self.ctx.db, self.session_id)
+        self.plan_head.setText(f"{s['session_ref']} - {s['subject_name']}: "
+                               f"{', '.join(o['lo_code'] for o in s['objectives'])} ({SESSION_TYPES[s['session_type']].split(' - ')[0]})")
+        self.plan = s["plan"]
+        self._render_plan()
+        is_eng = s["subject_code"] == "ENG"
+        self.eng_box.setVisible(is_eng)
+        if is_eng:
+            spec = json.loads(s.get("english_spec_json") or "{}") or ENGLISH_SPEC_DEFAULT
+            for k, e in self.eng_fields.items():
+                e.setText(spec.get(k, ""))
+
+    def _render_plan(self):
+        t = self.plan_table
+        t.setRowCount(len(self.plan))
+        for r, a in enumerate(self.plan):
+            cb = QCheckBox()
+            cb.setChecked(not a.get("skip"))
+            cb.toggled.connect(lambda on, i=r: self._set(i, "skip", not on))
+            t.setCellWidget(r, 0, cb)
+            t.setItem(r, 1, QTableWidgetItem(f"{a['id']}  {a['title']}"))
+            sp = QSpinBox()
+            sp.setRange(1, 90)
+            sp.setValue(int(a["minutes"]))
+            sp.valueChanged.connect(lambda val, i=r: self._set(i, "minutes", val))
+            t.setCellWidget(r, 2, sp)
+            t.setItem(r, 3, QTableWidgetItem(a["purpose"]))
+        t.resizeRowsToContents()
+        self._update_total()
+
+    def _set(self, i, k, v):
+        self.plan[i][k] = v
+        self._update_total()
+
+    def _update_total(self):
+        total = sum(a["minutes"] for a in self.plan if not a.get("skip"))
+        self.plan_total.setText(f"Planned: about {total} minutes")
+
+    def _move(self, d):
+        r = self.plan_table.currentRow()
+        j = r + d
+        if r < 0 or j < 0 or j >= len(self.plan):
+            return
+        self.plan[r], self.plan[j] = self.plan[j], self.plan[r]
+        self._render_plan()
+        self.plan_table.selectRow(j)
+
+    def _back_to_choose(self):
+        if ask(self, "Go back", "Going back to change the objective, subject or tutor leaves this prepared session "
+                                "unfinished and starts a new one. Continue?", "Go back"):
+            sessions.abandon_session(self.ctx.db, self.session_id)
+            self.session_id = None
+            self._load_choices()
+            self.go(0)
+            self.ctx.notify()
+
+    def _to_prompt(self):
+        spec = {k: e.text() for k, e in self.eng_fields.items()} if self.eng_box.isVisible() else None
+        sessions.update_plan(self.ctx.db, self.session_id, self.plan, spec)
+        self._regen()
+        self.go(2)
+
+    # ------------------------------------------------------------- step 3
+    def _build_prompt(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        self.prompt_head = label("", "H2")
+        v.addWidget(self.prompt_head)
+        v.addWidget(banner("<b>How this works:</b> 1) Copy the prompt. 2) Open your AI tutor and paste it into a <i>new</i> chat. "
+                           "3) Work through the session there. 4) When you finish (or type END SESSION), the tutor writes a "
+                           "report - copy all of it and paste it in the next step. The app never sends anything itself; "
+                           "whatever you paste into an AI website is covered by that provider's terms and privacy settings.",
+                           "info"))
+        self.prompt_meta = label("", "Muted")
+        v.addWidget(self.prompt_meta)
+        row = QHBoxLayout()
+        self.included = QListWidget()
+        self.included.setMaximumHeight(120)
+        self.omitted = QListWidget()
+        self.omitted.setMaximumHeight(120)
+        c1 = QVBoxLayout()
+        c1.addWidget(label("<b>Included</b> - select one and click 'Leave out selected' to remove it"))
+        c1.addWidget(self.included)
+        c2 = QVBoxLayout()
+        c2.addWidget(label("<b>Left out</b> and why"))
+        c2.addWidget(self.omitted)
+        row.addLayout(c1, 1)
+        row.addLayout(c2, 1)
+        v.addLayout(row)
+        self.limit = QSpinBox()
+        self.limit.setRange(4000, 200000)
+        self.limit.setSingleStep(5000)
+        self.limit.setValue(int(self.ctx.settings.get("prompt_char_limit", 30000)))
+        v.addLayout(hrow(button("Leave out selected", None, self._exclude), button("Put everything back", None, self._include_all),
+                         QLabel("Length limit (characters):"), self.limit, button("Regenerate", None, self._regen), None))
+        self.prompt_text = QPlainTextEdit()
+        self.prompt_text.setReadOnly(True)
+        self.prompt_text.setMinimumHeight(300)
+        v.addWidget(self.prompt_text, 1)
+        self.open_btn = button("Open AI website", None, self._open_provider)
+        v.addLayout(hrow(button("Back", None, lambda: self.go(1)), None,
+                         button("Copy prompt", "Primary", self._copy_prompt), self.open_btn,
+                         button("I've pasted it - next: report", "Primary", self._to_report)))
+        self.stack.addWidget(w)
+
+    def _regen(self):
+        try:
+            self.build = sessions.generate_prompt(self.ctx.db, self.ctx.settings, self.session_id, self.excluded,
+                                                  self.limit.value())
+            sessions.save_prompt(self.ctx.db, self.session_id, self.build)
+        except Exception as exc:
+            show_error(self, "The prompt could not be generated.", exc)
+            return
+        s = sessions.get_session(self.ctx.db, self.session_id)
+        pname = PROVIDERS[s["provider"]]["name"]
+        self.prompt_head.setText(f"Prompt for {pname} - {s['session_ref']}")
+        self.open_btn.setText(f"Open {pname}")
+        self.prompt_text.setPlainText(self.build.text)
+        nq = sum(1 for i in self.build.included if i["kind"] == "repository question")
+        self.prompt_meta.setText(f"{self.build.chars:,} characters - {nq} repository question(s) - template "
+                                 f"{self.build.template_version}. The exact prompt is saved with the session.")
+        self.included.clear()
+        for i in self.build.included:
+            it = QListWidgetItem(f"{i['kind']}: {i['ref']} ({i.get('status') or ''})")
+            it.setData(Qt.UserRole, i["ref"])
+            self.included.addItem(it)
+        self.omitted.clear()
+        for o in self.build.omitted:
+            self.omitted.addItem(f"{o['kind']}: {o['ref']} - {o['reason']}")
+        for ref in sorted(self.excluded):
+            self.omitted.addItem(f"{ref} - left out by you")
+
+    def _exclude(self):
+        it = self.included.currentItem()
+        if it:
+            self.excluded.add(it.data(Qt.UserRole))
+            self._regen()
+
+    def _include_all(self):
+        self.excluded.clear()
+        self._regen()
+
+    def _copy_prompt(self):
+        copy_to_clipboard(self.prompt_text.toPlainText())
+        sessions.mark_started(self.ctx.db, self.session_id)
+        self.ctx.notify("session")
+        self.prompt_meta.setText(self.prompt_meta.text().split(" Copied")[0] + " Copied to the clipboard.")
+
+    def _open_provider(self):
+        s = sessions.get_session(self.ctx.db, self.session_id)
+        QDesktopServices.openUrl(QUrl(PROVIDERS[s["provider"]]["url"]))
+        sessions.mark_started(self.ctx.db, self.session_id)
+
+    def _to_report(self):
+        sessions.mark_started(self.ctx.db, self.session_id)
+        self._prep_report()
+        self.go(3)
+
+    # ------------------------------------------------------------- step 4
+    def _build_report(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        self.report_head = label("", "H2")
+        v.addWidget(self.report_head)
+        v.addWidget(label("Paste the whole report from the AI chat (everything it wrote is fine - the app finds the report "
+                          "inside). If you prefer, enter it with the guided form. Your paste is saved automatically.", "Muted"))
+        self.report_text = QPlainTextEdit()
+        self.report_text.setPlaceholderText("Paste the session report here...")
+        self.report_text.setMinimumHeight(240)
+        v.addWidget(self.report_text)
+        self.demo_btn = button("Insert sample report (demo)", None, self._sample)
+        v.addLayout(hrow(button("Back to prompt", None, lambda: self.go(2)), self.demo_btn, None,
+                         button("Use guided form", None, self._guided),
+                         button("Check and submit", "Primary", self._submit)))
+        v.addLayout(hrow(label("No report yet? You can end the session now and upload its report later from Home or "
+                               "Session history.", "Small"), None,
+                         button("End session - upload report later", None, self._end_later)))
+        self.result_box = QVBoxLayout()
+        v.addLayout(self.result_box)
+        v.addStretch(1)
+        self.stack.addWidget(w)
+
+    def _prep_report(self):
+        s = sessions.get_session(self.ctx.db, self.session_id)
+        self.report_head.setText(f"Report for {s['session_ref']} ({PROVIDERS[s['provider']]['name']})")
+        d = sessions.get_draft(self.ctx.db, self.session_id)
+        if d and d.get("report_text") and not self.report_text.toPlainText().strip():
+            self.report_text.setPlainText(d["report_text"])
+        self.demo_btn.setVisible(self.ctx.db.demo)
+        clear_layout(self.result_box)
+
+    def _autosave(self):
+        if self.session_id and self.stack.currentIndex() == 3:
+            txt = self.report_text.toPlainText()
+            if txt.strip():
+                try:
+                    sessions.save_draft(self.ctx.db, self.session_id, {"step": 3}, txt)
+                except Exception:
+                    pass
+
+    def _end_later(self):
+        if not self.session_id:
+            return
+        if not ask(self, "End session without report", "End this session now and upload its report later?\n\n"
+                                                        "Nothing from it counts until the report is uploaded. Keep the AI "
+                                                        "chat open or saved so you can copy the report from it later. The "
+                                                        "session will be listed on Home and in Session history.",
+                   "End session"):
+            return
+        try:
+            sessions.save_draft(self.ctx.db, self.session_id, {"step": 3}, self.report_text.toPlainText() or None)
+            sessions.end_without_report(self.ctx.db, self.session_id)
+        except Exception as exc:
+            show_error(self, "The session could not be ended.", exc)
+            return
+        ref = sessions.get_session(self.ctx.db, self.session_id)["session_ref"]
+        self.session_id = None
+        self.report_text.clear()
+        info(self, "Session ended", f"Session {ref} was ended without a report. Upload the report later from Home or "
+                                    "Session history.")
+        self.ctx.notify("session")
+        self.ctx.navigate.emit("home", None)
+
+    def _sample(self):
+        self.report_text.setPlainText(demo.sample_report(self.ctx.db, self.session_id, "good"))
+
+    def _guided(self):
+        s = sessions.get_session(self.ctx.db, self.session_id)
+        d = GuidedReportDialog(self, s)
+        if d.exec():
+            self._handle(sessions.submit_report(self.ctx.db, self.ctx.settings, self.session_id, "", "guided_form", d.value()))
+
+    def _submit(self):
+        txt = self.report_text.toPlainText()
+        sessions.save_draft(self.ctx.db, self.session_id, {"step": 3}, txt)
+        try:
+            res = sessions.submit_report(self.ctx.db, self.ctx.settings, self.session_id, txt)
+        except Exception as exc:
+            show_error(self, "The report could not be processed. Your paste is saved.", exc)
+            return
+        self._handle(res)
+
+    def _handle(self, res):
+        clear_layout(self.result_box)
+        if res.accepted:
+            self.ctx.notify("evidence")
+            self._show_summary(res.session_summary)
+            return
+        if res.already:
+            self.result_box.addWidget(banner(res.message, "info"))
+            return
+        self.result_box.addWidget(banner(f"<b>Not accepted yet.</b> {res.message}", "err"))
+        if res.validation:
+            f, lay = card("What needs fixing")
+            for i in res.validation.issues:
+                if i.severity == "warning" and len(res.validation.issues) > 12:
+                    continue
+                mark = {"error": "Must fix", "flag": "Will need review", "warning": "Note"}[i.severity]
+                lay.addWidget(label(f"<b>{mark}</b> - {i.path or 'report'}: {i.message}"))
+            self.result_box.addWidget(f)
+        if res.correction_prompt:
+            f, lay = card("Correction request for the AI tutor")
+            lay.addWidget(label("Copy this into the same AI chat. It will reply with a corrected report - paste that above "
+                                f"and submit again. Attempts left: {res.retries_left}.", "Muted"))
+            ed = QPlainTextEdit(res.correction_prompt)
+            ed.setReadOnly(True)
+            ed.setMaximumHeight(160)
+            lay.addWidget(ed)
+            lay.addLayout(hrow(None, button("Copy correction request", "Primary",
+                                            lambda: copy_to_clipboard(res.correction_prompt))))
+            self.result_box.addWidget(f)
+        if res.retries_left == 0:
+            self.result_box.addWidget(banner(
+                "The correction limit has been reached. You can save the usable parts as provisional evidence (it won't "
+                "count until reviewed) and send the report to the Report Issues queue, so learning can continue.", "warn",
+                button("Save usable parts as provisional", "Primary", self._provisional)))
+
+    def _provisional(self):
+        try:
+            summary = sessions.accept_provisional(self.ctx.db, self.session_id)
+        except Exception as exc:
+            show_error(self, "The provisional evidence could not be saved.", exc)
+            return
+        self.ctx.notify("evidence")
+        if "objectives" in summary:
+            self._show_summary(summary)
+        else:
+            info(self, "Sent for review", "The report could not be read at all; it has been added to the Report Issues queue.")
+            self.go(4)
+
+    # ------------------------------------------------------------- step 5
+    def _build_summary(self):
+        w = QWidget()
+        self.sum_v = QVBoxLayout(w)
+        self.sum_dyn = QVBoxLayout()
+        self.sum_v.addLayout(self.sum_dyn)
+        self.sum_v.addLayout(hrow(None, button("Back to Home", None, lambda: self.ctx.navigate.emit("home", None)),
+                                  button("Start another session", "Primary",
+                                         lambda: self.open_with({"subject": self.subj.currentData()}))))
+        self.sum_v.addStretch(1)
+        self.stack.addWidget(w)
+
+    def _show_summary(self, s: dict):
+        clear_layout(self.sum_dyn)
+        self.sum_dyn.addWidget(label(f"Session {s['session_ref']} - {s['status']}", "H2"))
+        if s["status"] == "partial":
+            self.sum_dyn.addWidget(banner("Some planned activities were not finished, or evidence was saved provisionally. "
+                                          "The session is marked partial; valid evidence is kept.", "warn"))
+        f, lay = card("What was practised")
+        lay.addWidget(label(s.get("practised") or "-"))
+        lay.addWidget(label(f"<b>Strengths:</b> {s.get('strengths') or '-'}"))
+        lay.addWidget(label(f"<b>Remaining gaps:</b> {s.get('gaps') or '-'}"))
+        lay.addWidget(label(f"Time: {s['minutes']} min ({(s.get('time_basis') or '').replace('_', ' ')})", "Small"))
+        self.sum_dyn.addWidget(f)
+        for o in s["objectives"]:
+            f, lay = card(o["lo_code"])
+            lay.addWidget(label(o["lo_text"], "Muted"))
+            if o["pct"] is None:
+                lay.addWidget(label("No accepted marks for this objective in this session."))
+            else:
+                band = ("below 60%: the app will plan a revisit of the gaps" if o["pct"] < 60 else
+                        "60-79%: targeted practice is next" if o["pct"] < 80 else
+                        "80% or above: provisional understanding")
+                lay.addWidget(label(f"<b>{o['awarded']:g} / {o['available']:g} marks = {o['pct']:.0f}%</b> ({band}). "
+                                    f"{o['independent']} independent item(s)."))
+            if o["pending"]:
+                lay.addWidget(label(f"{o['pending']} item(s) are waiting for review and are not counted yet.", "Muted"))
+            lay.addWidget(label(f"Status now: <b>{status_text({'status': o['status'], 'mastery_stage': o['mastery']})}</b>. "
+                                f"{o.get('status_reason') or ''}"))
+            lay.addWidget(label("These are learning indicators, not official Cambridge grades.", "Small"))
+            self.sum_dyn.addWidget(f)
+        subj = sessions.get_session(self.ctx.db, self.session_id)["subject_code"]
+        recs = pathway.recommend(self.ctx.db, subj, limit=1)
+        if recs:
+            self.sum_dyn.addWidget(banner(f"<b>Recommended next:</b> {recs[0]['action']} - {recs[0]['lo_code']}. "
+                                          f"{recs[0]['reason']}", "info"))
+        for i in s["issues"]:
+            self.sum_dyn.addWidget(banner(i["description"], "warn"))
+        self.report_text.clear()
+        self.go(4)
+
+    # --------------------------------------------------------------- resume
+    def resume(self, session_id: int):
+        s = sessions.get_session(self.ctx.db, session_id)
+        if s["status"] not in sessions.OPEN_STATUSES:
+            info(self, "Session closed", "This session is no longer open.")
+            return
+        self.session_id = session_id
+        self.excluded = set()
+        self.subj.blockSignals(True)
+        self.subj.setCurrentIndex(max(0, self.subj.findData(s["subject_code"])))
+        self.subj.blockSignals(False)
+        self._fill_plan()
+        p = sessions.latest_prompt(self.ctx.db, session_id)
+        if not p:
+            self.go(1)
+            return
+        self.build = None
+        self.prompt_text.setPlainText(p["prompt_text"])
+        self.prompt_head.setText(f"Prompt for {PROVIDERS[s['provider']]['name']} - {s['session_ref']} (saved)")
+        self.open_btn.setText(f"Open {PROVIDERS[s['provider']]['name']}")
+        self.report_text.clear()
+        self._prep_report()
+        self.go(3 if s["status"] in ("in_progress", "awaiting_report") else 2)
+
+    def has_open_session(self) -> bool:
+        if not self.session_id:
+            return False
+        try:
+            return sessions.get_session(self.ctx.db, self.session_id)["status"] in sessions.OPEN_STATUSES
+        except Exception:
+            return False
+
+    def save_now(self):
+        if self.session_id:
+            sessions.save_draft(self.ctx.db, self.session_id, {"step": self.stack.currentIndex()},
+                                self.report_text.toPlainText() or None)

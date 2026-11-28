@@ -1,0 +1,58 @@
+name: Build Windows installer
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Tests (critical failures block the release)
+        run: python -m pytest -q
+
+      - name: UI smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/ui_smoke.py build/ui_shots
+
+      - name: Build app folder
+        run: pyinstaller packaging/stage9_tutor.spec --noconfirm --clean
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $candidates = @("$env:ProgramFiles\Inno Setup 7\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+                          "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")
+          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          & $iscc packaging/installer.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stage9Tutor-Windows
+          path: |
+            dist/installer/*.exe
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-screenshots
+          path: build/ui_shots

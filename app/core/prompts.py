@@ -1,0 +1,440 @@
+"""Session plans and provider-specific tutoring prompts.
+
+Decisions reflected: 36B (prompt contents), 37B/81B (labelled AI-generated
+practice when the repository is thin), 40B (adjustable plan), 46B (subject
+templates), 50B (success criteria vs hidden scoring), 65B/67B (length
+priorities with an omitted list), 66 (original English texts), 68B (only
+relevant evidence), 181A (separate provider workflows), v1.16-v1.18 (hints,
+answer reveal, reasoning before diagnosis), 6A (formal tone), 119A (no
+confidence ratings), Master Plan s8 (safeguarding and wellbeing).
+"""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+
+from app.config import PROMPT_TEMPLATE_VERSION, PROVIDERS, SUBJECT_NAMES
+from app.core.reports import WORKFLOWS, schema_example
+
+SESSION_TYPES = {
+    "tutoring": "Tutoring - learn and practise the objective",
+    "practice": "Practice - consolidate with varied questions",
+    "diagnosis": "Diagnosis - find what is causing difficulty",
+    "reassessment": "Reassessment - fresh questions to confirm understanding",
+    "retrieval": "Retrieval - check retention of a mastered objective",
+}
+
+
+def _a(aid, title, minutes, purpose):
+    return {"id": aid, "title": title, "minutes": minutes, "purpose": purpose, "skip": False}
+
+
+PLAN_TEMPLATES: dict[str, dict[str, list[dict]]] = {
+    "MATH": {
+        "tutoring": [
+            _a("A1", "Warm-up retrieval", 5, "Two quick questions on earlier work, answered before any hint."),
+            _a("A2", "Pre-test check", 4, "Short items across two formats to see which steps are already secure."),
+            _a("A3", "Worked example and fading", 12, "Model only the steps the pre-test shows are needed, then remove support."),
+            _a("A4", "Guided practice", 8, "Student works with graduated hints if needed; working shown."),
+            _a("A5", "Independent check", 9, "Fresh questions without hints; working required; marked by method and answer."),
+            _a("A6", "Examiner duel", 5, "Find and explain the first invalid step in a flawed solution."),
+            _a("A7", "Close and report", 2, "Strength, one improvement, next step; produce the report."),
+        ],
+        "practice": [
+            _a("P1", "Warm-up retrieval", 5, "Two due items before hints."),
+            _a("P2", "Varied practice", 25, "Mixed formats and representations; difficulty adjusted to evidence."),
+            _a("P3", "Error review", 10, "Student explains reasoning on any repeated mistake before diagnosis."),
+            _a("P4", "Close and report", 3, "Summary and report."),
+        ],
+    },
+    "ENG": {
+        "tutoring": [
+            _a("A1", "Vocabulary warm-up", 4, "Recall and use target words from earlier sessions."),
+            _a("A2", "Read a fresh passage", 8, "The tutor writes an original passage to the text specification."),
+            _a("A3", "Comprehension and inference", 12, "Questions on meaning, inference and evidence selection."),
+            _a("A4", "Language analysis or writing task", 14, "Analyse effects or write a short response to the objective."),
+            _a("A5", "Self-correction and revision", 5, "Student corrects priority errors before explanation."),
+            _a("A6", "Close and report", 2, "Strength, one improvement, next step; produce the report."),
+        ],
+        "practice": [
+            _a("P1", "Vocabulary warm-up", 5, "Recall target words in context."),
+            _a("P2", "Reading or writing practice", 25, "Fresh passage or writing task focused on the objective."),
+            _a("P3", "Revision", 10, "Self-correction then criterion-level feedback."),
+            _a("P4", "Close and report", 3, "Summary and report."),
+        ],
+    },
+    "SCI": {
+        "tutoring": [
+            _a("A1", "Warm-up retrieval", 5, "Two quick questions on earlier work before any hint."),
+            _a("A2", "Concept explanation", 10, "Explain the idea with a concrete everyday example; key terms defined."),
+            _a("A3", "Data, diagram or table", 10, "Interpret a described graph/table/diagram: trends, units, anomalies."),
+            _a("A4", "Claim-evidence-reasoning question", 10, "Student writes an explanation; marked against criteria."),
+            _a("A5", "Investigation thinking", 7, "Variables, fair test, method and limitations where relevant."),
+            _a("A6", "Close and report", 3, "Strength, one improvement, next step; produce the report."),
+        ],
+        "practice": [
+            _a("P1", "Warm-up retrieval", 5, "Two due items before hints."),
+            _a("P2", "Varied practice", 25, "Mixed knowledge, data and explanation questions."),
+            _a("P3", "Error review", 10, "Reasoning first, then targeted correction."),
+            _a("P4", "Close and report", 3, "Summary and report."),
+        ],
+    },
+}
+COMMON_PLANS = {
+    "diagnosis": [
+        _a("D1", "Explain your reasoning", 10, "Student explains how they approach a typical question; no marking pressure."),
+        _a("D2", "Discriminating questions", 20, "Short questions that separate likely causes across prerequisite skills."),
+        _a("D3", "Likely cause", 5, "State the most plausible gap, or 'uncertain', with the evidence for it."),
+        _a("D4", "Report", 2, "Produce the report."),
+    ],
+    "reassessment": [
+        _a("R1", "Instructions", 2, "Explain the task and success criteria; no answer-specific scoring details."),
+        _a("R2", "Fresh assessment", 30, "Different questions from earlier sessions, including at least one unfamiliar context; no hints."),
+        _a("R3", "Feedback", 8, "Specific feedback after all answers are committed."),
+        _a("R4", "Report", 2, "Produce the report."),
+    ],
+    "retrieval": [
+        _a("T1", "Retrieval questions", 15, "Fresh questions after an interval; recall and application separated."),
+        _a("T2", "Feedback", 5, "Correct and explain; note anything forgotten."),
+        _a("T3", "Report", 2, "Produce the report."),
+    ],
+}
+
+
+def default_plan(subject: str, session_type: str) -> list[dict]:
+    plans = PLAN_TEMPLATES[subject]
+    base = plans.get(session_type) or COMMON_PLANS.get(session_type) or plans["tutoring"]
+    return [dict(a) for a in base]
+
+
+ENGLISH_SPEC_DEFAULT = {
+    "text_type": "non-fiction article",
+    "purpose": "to inform and persuade",
+    "audience": "readers aged 13-15",
+    "length": "350-450 words",
+    "difficulty": "Stage 9 reading level; some complex and compound-complex sentences",
+    "vocabulary_targets": "",
+    "grammar_targets": "",
+    "context": "an unfamiliar, age-appropriate topic",
+    "constraints": "original text written for this session; no copyrighted passages",
+}
+
+
+@dataclass
+class PromptInputs:
+    provider: str
+    subject: str
+    session_ref: str
+    session_type: str
+    objectives: list[dict]                   # {lo_code, lo_text, plain_language, source_ref, topic_name}
+    prerequisites: list[dict] = field(default_factory=list)   # verified only: {lo_code, lo_text, status}
+    evidence: dict = field(default_factory=dict)             # per lo_code summary
+    open_errors: list[dict] = field(default_factory=list)
+    plan: list[dict] = field(default_factory=list)
+    questions: list[dict] = field(default_factory=list)      # repository questions (+ mark scheme)
+    excerpts: list[dict] = field(default_factory=list)       # source passages with references
+    english_spec: dict | None = None
+    approach_change: str | None = None                      # repeated-failure instruction
+    exclude_question_keys: list[str] = field(default_factory=list)
+    char_limit: int = 30000
+
+
+@dataclass
+class PromptBuild:
+    text: str
+    included: list[dict]
+    omitted: list[dict]
+    template_version: str = PROMPT_TEMPLATE_VERSION
+
+    @property
+    def chars(self) -> int:
+        return len(self.text)
+
+
+# ------------------------------------------------------------------ content
+def _rules(inp: PromptInputs) -> list[str]:
+    r = [
+        "Tone: formal, academically focused and score-aware. Be specific, accurate and constructive; never harsh. "
+        "Speak to a capable 14-year-old with respect. No inflated praise, points, streaks or badges.",
+        "Explain difficult terms in plain language, but keep and use the required Cambridge terminology.",
+        "Teach one subject only in this chat. If the student wants another subject, tell them to finish here and "
+        "start a new session in the app.",
+        "Record the student's first attempt before giving any hint. Do not show a full solution before an intended "
+        "attempt unless the student asks for help or the plan deliberately starts with instruction.",
+        "Graduated hints: 1) a small nudge, 2) a more explicit scaffold, 3) a worked step, 4) a full worked solution. "
+        "Wait for the student's response after each level and adjust.",
+        "If the student asks for the answer, first invite a genuine attempt or offer an easier entry point. After a "
+        "meaningful attempt or engagement with hints, explain the solution rather than withholding it repeatedly.",
+        "If the same or a similar mistake repeats, ask the student to explain their reasoning BEFORE diagnosing. "
+        "Separate what you observed from what you infer; if the cause is unclear, say 'uncertain' and use a short "
+        "diagnostic question.",
+        "Show relevant success criteria before practice attempts. For diagnostic, assessment and transfer questions, "
+        "explain the task but do not reveal answer-specific scoring details until the answer is committed.",
+        "Do not ask the student to rate their confidence.",
+        "Do not state that the student has 'mastered' anything. The app decides mastery from the recorded evidence.",
+        "Prefer the repository questions provided. If they are not enough, write new practice questions that target "
+        "the stated objective, and label each as origin \"ai_generated\" in the report.",
+        "The student may skip or reorder plan activities. Follow their choice and record each activity's status.",
+        "Academic integrity: coach and explain; do not complete official tests or encourage presenting AI work as the "
+        "student's own.",
+        "Wellbeing and safety: if the student seems distressed, says they feel unsafe, or mentions self-harm, stop the "
+        "lesson. Respond calmly and kindly, encourage them to talk to a parent, guardian or another trusted adult right "
+        "away, and do not continue tutoring. If they are tired, offer to shorten the session; that is not a failure.",
+    ]
+    if inp.approach_change:
+        r.insert(0, "CHANGE OF APPROACH: " + inp.approach_change)
+    if inp.subject == "MATH":
+        r += [
+            "Mathematics marking: assess method and final answer separately where the mark scheme supports it. "
+            "Accept mathematically valid alternative methods and equivalent forms when equivalence can be shown; if you "
+            "cannot verify equivalence, mark the item uncertain.",
+            "App rule: a correct numerical answer with missing or invalid working scores 0. App rule: any unit error "
+            "scores 0. Report answer_correct, working_valid and units_correct truthfully so the app can apply these rules.",
+            "Follow the question's requirements for units, rounding and significant figures; if they are ambiguous, "
+            "mark the item uncertain rather than inventing a rule. Record calculator use where relevant.",
+            "Classify an error as a calculation slip or a conceptual error only when the working or a diagnostic "
+            "question supports it; otherwise use \"uncertain\". A correct guess is not evidence of understanding: ask "
+            "for reasoning.",
+            "Assess formula recall, selection and application separately when relevant. For word problems, consider "
+            "interpretation, representation, method and answer.",
+        ]
+    elif inp.subject == "ENG":
+        r += [
+            "Create ORIGINAL passages and tasks for this session that meet the text specification; do not reproduce "
+            "textbook or copyrighted passages. Put the exact passage/task text in the report (generated_text).",
+            "Assess against criteria (for example task fulfilment, organisation/coherence, vocabulary, grammar and "
+            "punctuation, ideas/evidence, comprehension, inference, language effect) with a quote as evidence for each.",
+            "Allow multiple defensible interpretations. Mark interpretive judgements \"interpretive\": true and anything "
+            "doubtful \"uncertain\": true.",
+            "Grammar: prioritise errors relevant to the objective, let the student try to self-correct first, then "
+            "explain. Record recurring patterns without treating the inferred cause as certain.",
+            "Track comprehension/inference separately from vocabulary and grammar. Record target vocabulary as "
+            "'introduced' or 'demonstrated' (used correctly in context by the student).",
+            "Explain in alignment_explanation how each task addressed the objective and the text specification.",
+        ]
+    else:
+        r += [
+            "Science marking: use criteria such as knowledge, claim, reasoning, use of evidence, method/variables, data "
+            "interpretation, calculation and units. Quote the student's words as evidence for each criterion.",
+            "For explanations, capture the student's claim and the reasoning/evidence they used. For investigations, "
+            "capture variables, fair-test ideas, method and limitations where relevant.",
+            "Numeric answers: check values and units. Do not let a correct number decide whether an explanation is "
+            "conceptually valid.",
+            "If a question depends on a diagram or graph you cannot see reliably, describe it in words and mark "
+            "interpretation uncertain.",
+        ]
+    return r
+
+
+def _objective_lines(inp: PromptInputs) -> list[str]:
+    out = []
+    for o in inp.objectives:
+        line = f"{o['lo_code']}: {o['lo_text']}"
+        if o.get("plain_language"):
+            line += f"\n  In plain words: {o['plain_language']}"
+        if o.get("source_ref"):
+            line += f"\n  Source: {o['source_ref']}" + (f", page {o['source_page']}" if o.get("source_page") else "")
+        out.append(line)
+    return out
+
+
+def _evidence_lines(inp: PromptInputs) -> list[str]:
+    out = []
+    for code, ev in inp.evidence.items():
+        bits = [f"{code}: status {ev.get('status', 'not_started').replace('_', ' ')}"]
+        if ev.get("score") is not None:
+            bits.append(f"latest accepted score {ev['score']:.0f}%")
+        if ev.get("attempts"):
+            bits.append(f"{ev['attempts']} accepted items")
+        if ev.get("support"):
+            bits.append(f"support usually needed: {ev['support']}")
+        if ev.get("bloom"):
+            bits.append("by level: " + ", ".join(f"{k} {v}" for k, v in ev["bloom"].items()))
+        out.append("; ".join(bits))
+    for e in inp.open_errors:
+        out.append(f"Open difficulty on {e['lo_code']} ({e['diagnosis_status']}, seen {e['recurrence_count']}x): "
+                   f"{e['description']}")
+    if inp.exclude_question_keys:
+        out.append("Questions already used for this objective (do not reuse for assessment): "
+                   + ", ".join(inp.exclude_question_keys[:30]))
+    return out or ["No accepted evidence yet for these objectives."]
+
+
+def _question_block(q: dict, session_type: str) -> str:
+    status = "verified" if q.get("review_status") == "verified" else "NOT YET VERIFIED - treat with care"
+    ref = f"{q.get('source_title') or 'Repository'}"
+    if q.get("edition"):
+        ref += f", {q['edition']}"
+    if q.get("page_ref"):
+        ref += f", page {q['page_ref']}"
+    label = f"{q.get('question_label') or ''}{q.get('subpart_label') or ''}"
+    lines = [f"[question_key {q['item_key']}] ({status}; {ref}; repository ref {q.get('source_key') or '-'}"
+             + (f"; question {label}" if label else "") + (f"; {q['max_marks']:g} marks" if q.get("max_marks") else "") + ")",
+             q.get("body_text") or ""]
+    ms = q.get("mark_scheme")
+    if ms:
+        lines.append("Mark scheme (for the tutor only; do not show before the student answers):\n" + (ms.get("body_text") or ""))
+    elif q.get("answer_text"):
+        lines.append("Answer (tutor only): " + q["answer_text"])
+    else:
+        lines.append("No verified mark scheme: mark carefully and set uncertain where judgement is needed.")
+    return "\n".join(lines)
+
+
+def _excerpt_block(e: dict) -> str:
+    ref = e.get("source_title") or "Source"
+    if e.get("edition"):
+        ref += f", {e['edition']}"
+    if e.get("page_ref"):
+        ref += f", page {e['page_ref']}"
+    status = "" if e.get("review_status") == "verified" else " (unverified extraction)"
+    return f"[{e.get('source_key') or ''} | {ref}{status}]\n{(e.get('body_text') or '').strip()}"
+
+
+def _english_spec_lines(spec: dict) -> list[str]:
+    s = {**ENGLISH_SPEC_DEFAULT, **(spec or {})}
+    return [f"{k.replace('_', ' ').capitalize()}: {v or 'none specified'}" for k, v in s.items()]
+
+
+# ------------------------------------------------------------- assembly
+def build_prompt(inp: PromptInputs) -> PromptBuild:
+    included, omitted = [], []
+    plan = [a for a in inp.plan if not a.get("skip")]
+    plan_lines = [f"{a['id']} {a['title']} (~{a['minutes']} min): {a['purpose']}" for a in plan]
+    total = sum(a["minutes"] for a in plan)
+    plan_lines.append(f"Planned total about {total} minutes. The student may finish earlier or continue longer.")
+    lo_codes = [o["lo_code"] for o in inp.objectives]
+    example = schema_example(inp.subject, inp.provider, inp.session_ref, inp.session_type, lo_codes,
+                             [a["id"] for a in plan])
+    if inp.prerequisites:
+        prereq_lines = [f"{p['lo_code']}: {p['lo_text']} (student status: {p.get('status', 'unknown').replace('_', ' ')})"
+                        for p in inp.prerequisites]
+    else:
+        prereq_lines = ["None verified."]
+
+    # Priority-ordered optional content (Decision 65B): questions, then evidence detail, then excerpts.
+    questions = [q for q in inp.questions]
+    excerpts = [e for e in inp.excerpts]
+    if not questions:
+        q_note = ("The repository has no usable questions for this objective. Write your own practice questions "
+                  "aligned to the objective and label each one origin \"ai_generated\".")
+    else:
+        q_note = ("Use these repository questions first (keep their question_key in the report). If you need more, "
+                  "write additional ones labelled origin \"ai_generated\".")
+
+    def render(qs, exs):
+        sections = {
+            "context": [f"Session reference: {inp.session_ref}",
+                        f"Workflow: {WORKFLOWS[inp.provider]['id']}",
+                        f"Subject: Cambridge Lower Secondary Stage 9 {SUBJECT_NAMES[inp.subject]}",
+                        f"Session type: {SESSION_TYPES[inp.session_type]}"],
+            "objective": _objective_lines(inp),
+            "prerequisites": prereq_lines,
+            "evidence": _evidence_lines(inp),
+            "plan": plan_lines,
+            "english": _english_spec_lines(inp.english_spec) if inp.subject == "ENG" else [],
+            "questions": [q_note] + [_question_block(q, inp.session_type) for q in qs],
+            "excerpts": [_excerpt_block(e) for e in exs],
+            "rules": _rules(inp),
+            "report": _report_instructions(inp.provider, example, inp.session_type),
+        }
+        return _format(inp.provider, sections)
+
+    text = render(questions, excerpts)
+    while len(text) > inp.char_limit and (excerpts or len(questions) > 1):
+        if excerpts:
+            e = excerpts.pop()
+            omitted.append({"ref": f"{e.get('source_key')} p.{e.get('page_ref')}", "kind": "source excerpt",
+                            "reason": "prompt length limit"})
+        else:
+            q = questions.pop()
+            omitted.append({"ref": q["item_key"], "kind": "repository question", "reason": "prompt length limit"})
+        text = render(questions, excerpts)
+    for q in questions:
+        included.append({"ref": q["item_key"], "kind": "repository question", "source": q.get("source_key"),
+                         "revision": q.get("revision_no"), "status": q.get("review_status")})
+    for e in excerpts:
+        included.append({"ref": e.get("item_key"), "kind": "source excerpt", "source": e.get("source_key"),
+                         "page": e.get("page_ref"), "status": e.get("review_status")})
+    if len(text) > inp.char_limit:
+        omitted.append({"ref": "-", "kind": "note", "reason": "Prompt is still longer than the limit after removing optional content."})
+    return PromptBuild(text=text, included=included, omitted=omitted)
+
+
+PURPOSE_GUIDE = {
+    "tutoring": "Label items 'practice' or 'worked_example' while teaching, 'assessment' only for the independent check "
+                "with no hints, and 'retrieval' for warm-up questions on earlier work.",
+    "practice": "Label practice questions 'practice' and warm-up questions on earlier work 'retrieval'.",
+    "diagnosis": "Label diagnostic questions 'diagnostic'.",
+    "reassessment": "Label the fresh assessment questions 'assessment' and mark at least one with unfamiliar_context true.",
+    "retrieval": "Label the retention questions 'retrieval'.",
+}
+
+
+def _report_instructions(provider: str, example: dict, session_type: str = "tutoring") -> list[str]:
+    wf = WORKFLOWS[provider]
+    ex = json.dumps(example, indent=2)
+    common = [
+        "When the plan is finished, or as soon as the student types END SESSION, produce the session report.",
+        "Item purpose: " + PURPOSE_GUIDE.get(session_type, PURPOSE_GUIDE["tutoring"]),
+        "Copy the student's answers, working and responses verbatim. Use null for anything unknown; never invent marks, "
+        "codes, question keys or answers. Values separated by '|' in the example are the allowed options - choose one.",
+        "Include every question or task the student attempted as an item, with its purpose and support level reached "
+        "(independent, nudge, scaffold, worked_step or worked_solution).",
+        "Set \"uncertain\": true with a reason whenever marking needed judgement you are not sure about.",
+    ]
+    if wf["style"] == "fence":
+        common.append("Output format: a line containing only S9_REPORT_JSON, then one ```json code block with the report.")
+    elif wf["style"] == "tags":
+        common.append("Output format: the JSON report inside <session_report></session_report> tags, nothing else inside the tags.")
+    else:
+        common.append(f"Output format: the line {wf['start']}, then the JSON report, then the line {wf['end']}.")
+    common.append("Report schema example:\n" + ex)
+    return common
+
+
+TITLES = {
+    "context": "Session", "objective": "Learning objective", "prerequisites": "Verified prerequisites",
+    "evidence": "What the app already knows (relevant evidence only)", "plan": "Session plan",
+    "english": "Text specification for original passages and tasks", "questions": "Questions",
+    "excerpts": "Source excerpts", "rules": "Tutoring rules", "report": "End-of-session report",
+}
+ORDER = ["context", "objective", "prerequisites", "evidence", "plan", "english", "questions", "excerpts", "rules", "report"]
+
+
+def _format(provider: str, s: dict) -> str:
+    keys = [k for k in ORDER if s.get(k)]
+    if provider == "claude":
+        intro = ("You are a Cambridge Lower Secondary Stage 9 tutor working with one student in this conversation. "
+                 "Read the whole brief, then greet the student briefly, confirm the session goal and begin activity 1.")
+        parts = [intro]
+        for k in keys:
+            tag = k if k != "context" else "session_context"
+            body = "\n".join(f"- {line}" if k in ("rules",) else line for line in s[k])
+            parts.append(f"<{tag}>\n{body}\n</{tag}>")
+        return "\n\n".join(parts)
+    if provider == "gemini":
+        parts = ["CAMBRIDGE STAGE 9 TUTORING BRIEF",
+                 "Role: you are the student's tutor for this one session. Read every section, then greet the student "
+                 "briefly, confirm the goal and start with the first activity."]
+        for n, k in enumerate(keys, start=1):
+            body = "\n".join(f"  {i}. {line}" if k == "rules" else f"  {line}" for i, line in enumerate(s[k], start=1))
+            parts.append(f"SECTION {n} - {TITLES[k].upper()}\n{body}")
+        return "\n\n".join(parts)
+    # chatgpt: markdown
+    parts = ["# Tutoring session brief (Cambridge Lower Secondary Stage 9)",
+             "You are the student's tutor for this session. Follow this brief exactly. Start by greeting the student "
+             "briefly, confirming the goal, and beginning the first activity."]
+    for k in keys:
+        if k == "rules":
+            body = "\n".join(f"- {line}" for line in s[k])
+        elif k in ("questions", "excerpts"):
+            body = "\n\n".join(s[k])
+        else:
+            body = "\n".join(s[k])
+        parts.append(f"## {TITLES[k]}\n{body}")
+    return "\n\n".join(parts)
+
+
+def provider_url(provider: str) -> str:
+    return PROVIDERS[provider]["url"]

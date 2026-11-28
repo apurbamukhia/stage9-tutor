@@ -1,0 +1,220 @@
+"""Entry point: data-folder checks, integrity checks, migrations, then the window."""
+from __future__ import annotations
+
+import logging
+import os
+import sys
+import traceback
+from pathlib import Path
+
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+
+from app.config import (APP_ID, APP_NAME, APP_VERSION, DataLocationError, Paths, Settings, check_writable,
+                        configured_data_dir, default_data_dir, set_data_dir)
+from app.core import backup, demo
+from app.db.connection import Database
+from app.logging_setup import get_logger, log_error, setup_logging
+
+
+def _ask(title, text, buttons, icon=QMessageBox.Warning):
+    box = QMessageBox()
+    box.setIcon(icon)
+    box.setWindowTitle(title)
+    box.setText(text)
+    btns = [box.addButton(b, QMessageBox.ActionRole) for b in buttons]
+    box.exec()
+    return btns.index(box.clickedButton()) if box.clickedButton() in btns else len(buttons) - 1
+
+
+def resolve_data_dir() -> Path | None:
+    """Decisions 174A/175B/193B: per-user folder; explain missing/unwritable folders."""
+    path, explicit = configured_data_dir()
+    while True:
+        if explicit and not path.exists():
+            choice = _ask("Data folder not found",
+                          f"The data folder\n{path}\nis missing or unavailable (for example, a disconnected drive).\n\n"
+                          "The app will not create an empty replacement that could hide your existing records.",
+                          ["Try again", "Choose the folder...", "Start a new data folder in the default place", "Quit"])
+            if choice == 0:
+                continue
+            if choice == 1:
+                d = QFileDialog.getExistingDirectory(None, "Locate your Stage 9 Tutor data folder")
+                if d:
+                    path = Path(d)
+                    set_data_dir(path)
+                continue
+            if choice == 2:
+                path, explicit = default_data_dir(), False
+                if (path / "student.db").exists():
+                    set_data_dir(path)
+                continue
+            return None
+        try:
+            check_writable(path)
+            return path
+        except DataLocationError as exc:
+            choice = _ask("Cannot write to the data folder",
+                          f"{exc.reason}\n\nFolder: {exc.path}\n\nChoose a folder you can write to (for example inside "
+                          "Documents), or ask the computer's administrator for access.", ["Choose another folder...", "Quit"])
+            if choice == 0:
+                d = QFileDialog.getExistingDirectory(None, "Choose a writable data folder")
+                if d:
+                    path, explicit = Path(d), True
+                    set_data_dir(path)
+                continue
+            return None
+
+
+def open_database(paths: Paths, settings: Settings) -> Database | None:
+    demo_mode = bool(settings.get("demo_mode"))
+    db = Database(paths, demo=demo_mode)
+    problems = db.preflight()
+    if problems:
+        names = "\n".join(f"- {label}: {msg}" for label, _, msg in problems)
+        for _, p, _ in problems:
+            try:
+                db.preserve_copy(p)
+            except OSError:
+                pass
+        good = [b for b in backup.list_backups(paths, settings, verify=True) if b.valid and b.demo == demo_mode]
+        opts = (["Restore the latest good backup"] if good else []) + ["Continue anyway", "Quit"]
+        choice = _ask("Data check found a problem",
+                      f"The startup integrity check found problems:\n{names}\n\nA copy of the affected file(s) was kept in "
+                      f"{paths.preserved}. Nothing has been repaired or deleted." +
+                      (f"\n\nLatest good backup: {good[0].path.name}" if good else "\n\nNo valid backup was found."), opts)
+        if opts[choice] == "Quit":
+            return None
+        if opts[choice].startswith("Restore"):
+            try:
+                import shutil
+                import tempfile
+                import zipfile
+                with zipfile.ZipFile(good[0].path) as z, tempfile.TemporaryDirectory() as td:
+                    z.extractall(td)
+                    for name, target in (("repository.db", db.repo_path), ("student.db", db.student_path)):
+                        if (Path(td) / name).exists():
+                            for ext in ("-wal", "-shm"):
+                                Path(str(target) + ext).unlink(missing_ok=True)
+                            shutil.copy2(Path(td) / name, target)
+            except Exception as exc:
+                ref = log_error("Startup restore failed", exc)
+                QMessageBox.critical(None, APP_NAME, f"The backup could not be restored ({exc}). Reference {ref}.")
+                return None
+    try:
+        def pre_migration():
+            # Upgrades: back up the existing data before any schema change.
+            db.pre_migration_backup_path = backup.create_backup(db, paths, settings, "pre-migration")
+        db.pre_migration_backup_path = None
+        db.open(pre_migration_backup=pre_migration)
+    except Exception as exc:
+        ref = log_error("Database open/migration failed", exc)
+        QMessageBox.critical(None, APP_NAME, f"The data could not be opened:\n{exc}\n\nYour files were not changed. "
+                                             f"Backups are in {paths.backups}.\nDiagnostic reference: {ref}")
+        return None
+    if db.migration_notes:
+        db.log_app_event("migration", "; ".join(db.migration_notes))
+    if demo_mode:
+        demo.load_demo(db, settings)
+    return db
+
+
+def show_upgrade_notice(parent, info: dict) -> None:
+    notes = "\n".join(f"\u2022 {n}" for n in info["notes"])
+    backup_line = (f"A backup of your data was saved before the update:\n{info['backup'].name}\n\n"
+                   if info.get("backup") else "")
+    QMessageBox.information(parent, f"{APP_NAME} updated to {info['to']}",
+                            f"{APP_NAME} was updated from {info['from']} to version {info['to']}.\n\n"
+                            "Your learning records, repositories, sessions and settings were kept.\n\n"
+                            f"{backup_line}What's new:\n{notes}\n\nYou can see the version any time in Settings > About.")
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setOrganizationName(APP_ID)
+    app.setApplicationVersion(APP_VERSION)
+    app.setStyle("Fusion")
+    from PySide6.QtGui import QIcon
+    from app.config import resource_path
+    icon = resource_path("data/icon.png")
+    if icon.exists():
+        app.setWindowIcon(QIcon(str(icon)))
+    root = resolve_data_dir()
+    if root is None:
+        return 1
+    paths = Paths(root)
+    had_settings = paths.settings.exists()
+    paths.ensure()
+    setup_logging(paths.logs)
+    # Only one copy of the app may use a data folder at a time.
+    from PySide6.QtCore import QLockFile
+    global _instance_lock
+    _instance_lock = QLockFile(str(paths.root / "app.lock"))
+    _instance_lock.setStaleLockTime(0)      # a lock left by a crash is detected by its process id
+    if not _instance_lock.tryLock(200):
+        get_logger().info("Second copy started while the app is already open; exiting")
+        QMessageBox.information(None, APP_NAME, f"{APP_NAME} is already open.\n\nLook for its window on the taskbar. "
+                                                "Only one copy can use the learning records at a time.")
+        return 0
+    get_logger().info("Starting %s %s, data folder %s", APP_NAME, APP_VERSION, root)
+    settings = Settings(paths.settings)
+
+    from app.ui.main_window import MainWindow, apply_theme
+    from app.ui.widgets import AppContext, show_error
+    apply_theme(app, settings)
+    db = open_database(paths, settings)
+    if db is None:
+        return 1
+    from app.core import upgrade
+    upgraded = upgrade.detect_and_record(db, settings, had_settings, getattr(db, "pre_migration_backup_path", None))
+    ctx = AppContext(paths, settings, db)
+    win = MainWindow(ctx)
+
+    def excepthook(et, ev, tb):
+        if sys.stderr:                      # a packaged windowed app has no console
+            traceback.print_exception(et, ev, tb)
+        if ctx.closing or not win.isVisible():
+            # Never open a dialog while closing: with the window gone it would be invisible and the
+            # app would wait for it forever. Log the problem instead.
+            log_error("Unexpected problem while closing (ignored)", ev)
+            return
+        show_error(win, "An unexpected problem occurred.", ev)
+    sys.excepthook = excepthook
+    win.show()
+    if upgraded:
+        QTimer.singleShot(600, lambda: show_upgrade_notice(win, upgraded))
+    QTimer.singleShot(1500, win.maybe_backup)
+    rc = app.exec()
+    return finish(win, rc)
+
+
+_instance_lock = None
+
+
+def finish(win, rc: int) -> int:
+    """End the process promptly once the data is safely closed.
+
+    The window's shutdown has already stopped timers, saved the draft and closed both
+    databases. Tearing down hundreds of Qt widgets through Python's garbage collector can
+    stall on some Windows setups, and there is nothing left to save, so the process ends
+    here directly after flushing the log."""
+    log = get_logger()
+    try:
+        win.shutdown()                      # no-op if the window already shut down
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Shutdown problem: %s", exc)
+    log.info("App closed (exit code %s)", rc)
+    logging.shutdown()
+    if _instance_lock is not None:
+        _instance_lock.unlock()
+    try:
+        sys.stdout and sys.stdout.flush()
+        sys.stderr and sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(rc)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

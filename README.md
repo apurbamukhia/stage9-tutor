@@ -1,0 +1,206 @@
+# Stage 9 Tutor - version 0.2.1
+
+A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
+(Mathematics 0862, English 0861, Science 0893), built from the five design documents:
+Grand Design, Master Plan v6.0, Implementation Spec v1.66, Repository DB Design v1 and
+Student Learning DB Design v1.
+
+**Stack:** Python 3.12 + PySide6 + SQLite (Spec decision v1.4). No AI API calls, no
+API keys, no cloud. Everything stays on the computer.
+
+## The learning loop
+
+1. **Choose** - the app recommends the next objective (prerequisite gaps first, then due
+   retention checks, weak areas, reassessment, and new curriculum). The student can pick
+   something else; the choice and reason are recorded.
+2. **Plan** - a short, adjustable ~45-minute plan per subject (skip, reorder, change minutes).
+   English sessions get a text specification so the tutor writes original passages.
+3. **Prompt** - a provider-specific prompt (ChatGPT, Claude or Gemini) with the objective,
+   verified source references, repository questions, relevant evidence, tutoring rules and the
+   report schema. Copy it, open the AI website, work there.
+4. **Report** - paste the AI's end-of-session report (or use the guided form). The app checks
+   structure, IDs, marks and the session reference. If something is wrong it writes a
+   correction request to paste back into the same chat. After the retry limit, usable items are
+   saved as provisional evidence and the report goes to the Report Issues queue.
+5. **Summary** - what was practised, marks with a plain-language meaning, items under review,
+   and the recommended next step.
+
+**No report yet?** On the report step, *End session - upload report later* ends the session
+without its report (nothing from it counts yet). It is then listed on Home under *Sessions
+waiting for their report* and in Session history (filter *Report missing*). Use *Upload missing
+report...* on the session, or *Upload a report and find its session...*, which reads the session
+reference inside the report. A report is only ever attached to the session it names: a report for
+another session is refused (and the app tells you which session it belongs to), and a session that
+already has a report cannot take a second one. Late reports are dated to when the session happened.
+
+## Run from source (any OS)
+
+```
+python -m venv .venv
+.venv\Scripts\activate          (Windows)   |   source .venv/bin/activate   (macOS/Linux)
+pip install -r requirements.txt
+python run_app.py
+```
+
+To try it without real data: **Settings -> Switch real / demo data**. Demo data is invented,
+lives in separate files and includes an "Insert sample report" button so the whole loop can be
+tried without an AI chat.
+
+## Build the Windows installer
+
+**Option A - on a Windows PC:** install Python 3.12 (tick "Add to PATH") and
+[Inno Setup](https://jrsoftware.org/isdl.php) (version 7 or 6), then double-click `build_windows.bat`.
+It creates a virtual environment, runs all tests, builds the app with PyInstaller and produces
+`dist\installer\Stage9Tutor-Setup-0.2.1.exe`. The end user does not need Python.
+
+**Option B - GitHub Actions:** push this folder to a GitHub repository. The workflow in
+`.github/workflows/build-windows.yml` runs the tests on Windows and uploads the installer as a
+build artifact (Actions tab -> latest run -> *Stage9Tutor-Windows*).
+
+The installer is per-user (no administrator rights). Student data lives in
+`%LOCALAPPDATA%\Stage9Tutor` and survives uninstalling or updating.
+
+## Upgrading an existing installation
+
+Run the new `Stage9Tutor-Setup-<version>.exe` on the computer that already has the app. **Do not
+uninstall first.** The installer recognises the existing installation (same app ID), shows
+"Upgrade from version X to Y", replaces only the program files, and keeps the folder and
+shortcuts. It asks to close the app if it is open.
+
+Student data, repositories, sessions, backups and settings live in `%LOCALAPPDATA%\Stage9Tutor`,
+which the installer never touches. On the first start after an upgrade the app:
+
+1. checks both databases,
+2. saves a verified backup (`backups\stage9-backup-...-pre-migration.zip`),
+3. updates the database structure (0.2.0 adds three columns to the session table; nothing is removed),
+4. shows a one-time "updated" message with the old and new version and what is new.
+
+To confirm the version: Settings -> *About this version*, the status bar, or Windows Settings ->
+Apps (shows "Stage 9 Tutor" with the version number). If anything went wrong, Settings -> *Restore from a backup* and
+choose the pre-migration backup.
+
+For future releases: keep the `AppId` in `packaging/installer.iss`, raise `APP_VERSION` in
+`app/config.py`, `AppVersion` in the installer script and `packaging/version_info.txt`, and add any
+database change as a new numbered migration in `app/db/schema.py` (never edit an old one).
+
+**Requirements:** Windows 10 version 1809 or later, or Windows 11 (64-bit). The installer refuses older
+versions with a message.
+
+The installer is not code-signed, so Windows SmartScreen will show "Windows protected your PC"
+the first time; choose *More info -> Run anyway*. Signing needs a code-signing certificate.
+
+## First real use
+
+1. **Load the curriculum** (Review -> Curriculum). The app never invents objective codes, so it
+   ships without the official wording. Click *Extraction prompt*, paste it into an AI chat with
+   the official framework PDF, then paste the returned JSON with *Paste curriculum JSON* (or load
+   a CSV). Repeat for each subject.
+2. **Import resources** (Review -> Repository): past papers, mark schemes, worksheets
+   (PDF/DOCX/PPTX/XLSX/TXT). Use *Extraction prompt* + *Paste AI proposals* to turn them into
+   questions and objective mappings, then verify them in **Verification**.
+3. Set the display name, text size and AI tutor per subject in **Settings**, and choose an
+   external backup folder.
+
+## Where things are
+
+| Section | Screens |
+|---|---|
+| Learn | Home, Objectives (with detail: evidence, Bloom's levels, prerequisites, resources, difficulties, notes, teacher decisions), Session |
+| Progress | Progress report (PDF/CSV), Session history, Parent / teacher overview |
+| Review | Evidence review, Report issues, Verification queue, Repository (import, archive, deactivate, reactivate, delete permanently), Curriculum, Improvement log |
+| Settings | Display/accessibility, AI tutors, data folder, demo mode, backups/restore, exports, rules, wellbeing, diagnostics, delete data |
+
+## Key rules implemented
+
+- **Mastery (product rule, mastery-rule/1):** objective % = accepted marks / accepted marks
+  available. A qualifying assessment uses accepted, independent (unhinted), authoritative,
+  certain items. <60% needs review, 60-79% practising, >=80% provisional. **Confirmed** needs
+  a second qualifying assessment >=80% on a later calendar day, with no shared questions and at
+  least one unfamiliar-context item. Retention checks follow at 7, 14, 30, 60, 90 days; a failed
+  check keeps the historical confirmation and flags decline.
+- **Authoritative items** need a verified question, a verified mapping to the objective, and a
+  verified mark scheme or answer. AI-generated questions count towards mastery only after a
+  reviewer approves them in Evidence review.
+- **Bloom's levels** come from verified mappings only; no evidence shows "Not assessed", never 0%.
+- **Mathematics product rules:** correct answer with missing/invalid working scores 0 (89C); any
+  unit error scores 0 (97C). If applied to a question with a verified mark scheme, the item is
+  flagged for review.
+- **Subject evidence models** are separate tables (math_evidence, english_evidence,
+  science_evidence) with subject-specific fields (Decision 41).
+- **Provider workflows** are separate and incompatible (181A): each has its own prompt format and
+  report wrapper; a Claude report is rejected in a ChatGPT session.
+- **Integrity:** every acceptance is one transaction; corrections create new versions; the exact
+  prompt and every pasted report are kept; duplicate pastes are not counted twice.
+- **Backups:** daily automatic (keeps 14) plus manual; verified by checksum and SQLite integrity
+  check; restore takes a safety backup first. Backups are unencrypted (Decision 23A).
+- **Startup:** integrity check on both databases; problems are reported, a copy is preserved and
+  a restore offered - nothing is repaired destructively.
+
+## How conflicting decisions were interpreted
+
+The spec records some later decisions that override earlier safeguards. They were implemented
+as written, with these interpretations:
+
+| Decision | Implemented as |
+|---|---|
+| 167A duplicate evidence counts | No cross-session de-duplication in scores. Mastery **confirmation** still requires different questions, because that is the definition of the mastery rule (v1.3). Change `scoring.evaluate` if you want 167A to apply there too. |
+| 168A delete session immediately | *Session history -> Delete session* deletes at once, with no prompt, and recalculates. A daily backup exists. "Delete all student data" in Settings still confirms (Decision 24B). |
+| 166A / 169A recalc silently, as if the corrected mapping always applied | Scores are always computed live from current mappings and evidence, so corrections flow through without an explanation banner. Raw evidence and version history are still kept. |
+| 173A hard-coded edition | The edition is fixed in `app/config.py`; objective wording is loaded from the official framework because codes must never be invented. |
+| 196A vs 199B release | The build script and CI run the tests first; a failing test stops the installer build. |
+| Wellbeing (Master Plan s8) | Rest day, 21:00 curfew, 15-minute break and 12/week ceiling are shown as warnings before a session (can be turned off in Settings); the prompt tells the tutor to stop and point to a trusted adult on distress. |
+
+## Not included in this version
+
+Automatic update checks (there is no update server; migrations and pre-migration backups are
+in place for when one exists), image/OCR capture of handwritten work, mock-paper timing, and
+multi-student profiles. These are out of the MVP scope in the spec or need decisions first.
+
+## Tests
+
+```
+pip install -r requirements-dev.txt
+python -m pytest -q                                   # 42 tests (43 with the real-upgrade check below)
+QT_QPA_PLATFORM=offscreen python tests/ui_smoke.py shots   # opens every screen, runs sessions end to end
+```
+
+Acceptance tests for 0.2.0 are in `tests/test_v020.py` (repository delete, archive/deactivate,
+ending a session without its report, reopening, uploading it later, correct association, and
+upgrade). To also run the upgrade against the real 0.1.0 code, point `STAGE9_BASELINE` at an
+unzipped 0.1.0 source folder:
+`STAGE9_BASELINE=/path/to/0.1.0/stage9_tutor python -m pytest tests/test_v020.py`.
+
+## Version history
+
+- **0.2.1** - Fixed hanging/freezing on close: shutdown stops timers, saves the draft and closes the
+  databases without waiting on file locks, then ends the process; errors during closing are logged
+  instead of opening a hidden dialog; a 20-second watchdog writes `logs/shutdown_trace.log` and ends
+  the process if closing ever stalls. Only one copy of the app can run at a time. Uses Qt 6.8.3 (long-term
+  support) instead of 6.12, because Qt 6.10+ could not load on some Windows PCs ("DLL load failed while
+  importing QtCore"); the build now checks Qt loads before running the tests and explains any problem.
+- **0.2.0** - Delete uploaded sources permanently (with confirmation); reactivate archived or
+  deactivated sources; end a session without its report and upload it later; in-place upgrades
+  with an automatic pre-update backup, version shown in Settings -> About.
+- **0.1.0** - First release.
+
+## Project layout
+
+```
+app/
+  config.py            settings, data folder, versions, hard-coded edition
+  db/schema.py         both SQLite schemas (versioned migrations)
+  db/connection.py     open, migrate, integrity checks
+  core/curriculum.py   objective register, enrolment, curriculum import/extraction prompt
+  core/repository.py   import, text extraction, AI proposals, verification, search
+  core/prompts.py      subject plans and provider-specific prompts
+  core/reports.py      report schemas, parsing, validation, correction prompts
+  core/sessions.py     session lifecycle, acceptance, evidence review, deletion
+  core/scoring.py      mastery rule, Bloom's breakdown, retention, summaries
+  core/pathway.py      next-objective recommendation
+  core/backup.py       backups, retention, verify, restore
+  core/export.py       summary/detailed/full exports, printable report
+  core/demo.py         demo data and sample reports
+  ui/                  PySide6 screens
+packaging/             PyInstaller spec, Inno Setup script, icon
+tests/                 pytest suite and UI smoke test
+```

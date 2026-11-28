@@ -1,0 +1,257 @@
+"""Application configuration, data-folder location and persistent settings.
+
+Data lives in a clearly identified per-user folder (Decision 174A). The chosen
+location is remembered in a small pointer file so the user can move it.
+If the folder is missing, the app explains the problem rather than silently
+creating a replacement (Decision 175B).
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import sys
+from pathlib import Path
+
+APP_NAME = "Stage 9 Tutor"
+APP_ID = "Stage9Tutor"
+APP_VERSION = "0.2.1"
+
+# Shown once after an upgrade and in Settings > About.
+WHATS_NEW = {
+    "0.2.1": [
+        "Fixed: the app could hang or freeze when closing. Closing now saves and closes the data, then exits "
+        "straight away; it no longer waits if another program has a data file open, and an error during closing "
+        "is written to the log instead of opening a hidden message box.",
+        "The app can only be opened once at a time; starting it again shows that it is already open.",
+        "Each close is recorded step by step in the log (logs\\app.log) to help diagnose any future problem.",
+    ],
+    "0.2.0": [
+        "Repository: 'Delete permanently' removes an incorrect or accidental upload and all its data, after a "
+        "confirmation. Archive (retire) and Deactivate (exclude) still work as before, and archived or deactivated "
+        "sources can now be reactivated.",
+        "Sessions: 'End session - upload report later' ends a session without its report. Upload the missing report "
+        "later from Home or Session history; it is attached only to the session it names.",
+        "Upgrades install over the existing version. Data, settings and history are kept, and a backup is made "
+        "automatically before the database is updated.",
+    ],
+    "0.1.0": ["First release."],
+}
+
+PROMPT_TEMPLATE_VERSION = "prompt-templates/1"
+REPORT_SCHEMA_VERSION = "s9-report/1"
+PARSER_VERSION = "report-parser/1"
+MASTERY_RULE_VERSION = "mastery-rule/1"
+EXTRACTOR_VERSION = "extractor/1"
+
+# Decision 173A: one Cambridge curriculum edition is hard-coded into the app.
+# The objective wording itself must be loaded from the official framework
+# (never invented); this constant fixes WHICH edition the app accepts.
+CURRICULUM_EDITION = {
+    "edition_key": "CAMB-LS-STAGE9-2020",
+    "title": "Cambridge Lower Secondary curriculum frameworks - Stage 9",
+    "version_label": "Frameworks for first teaching from 2021 (Mathematics 0862, English 0861, Science 0893)",
+}
+
+SUBJECTS = [
+    # code, name, Cambridge curriculum code
+    ("MATH", "Mathematics", "0862"),
+    ("ENG", "English", "0861"),
+    ("SCI", "Science", "0893"),
+]
+SUBJECT_NAMES = {c: n for c, n, _ in SUBJECTS}
+
+PROVIDERS = {
+    "chatgpt": {"name": "ChatGPT", "url": "https://chatgpt.com/"},
+    "claude": {"name": "Claude", "url": "https://claude.ai/new"},
+    "gemini": {"name": "Gemini", "url": "https://gemini.google.com/app"},
+}
+
+DEFAULT_SETTINGS: dict = {
+    "display_name": "",
+    "font_size": 11,
+    "high_contrast": False,
+    "date_format": "%d %b %Y",
+    "datetime_format": "%d %b %Y %H:%M",
+    # Grand design / master plan hypotheses: Claude for English, ChatGPT for
+    # Mathematics, Gemini for Science. Configurable, not proven rankings.
+    "providers": {"MATH": "chatgpt", "ENG": "claude", "SCI": "gemini"},
+    "demo_mode": False,
+    "report_retry_limit": 3,
+    "prompt_char_limit": 30000,
+    "backup": {
+        "auto_enabled": True,
+        "external_dir": "",
+        "retain_auto": 14,
+        "last_success": None,
+        "last_failure": None,
+        "last_failure_reason": None,
+    },
+    "source_retention": "keep",  # keep | remove_after_extraction
+    "source_hierarchy": [
+        "official_framework",
+        "official_mark_scheme",
+        "past_paper",
+        "scheme_of_work",
+        "textbook",
+        "worksheet",
+        "other",
+    ],
+    "wellbeing": {
+        "enabled": True,
+        "rest_day": 6,  # Monday=0 ... Sunday=6
+        "curfew": "21:00",
+        "break_minutes": 15,
+    },
+    "auto_approve": {  # Decision v1.7: default to human review until calibrated
+        "curriculum_text": False,
+        "lo_mapping": False,
+        "question_extraction": False,
+        "mark_scheme": False,
+        "prerequisite": False,
+    },
+}
+
+
+def _default_root() -> Path:
+    if sys.platform.startswith("win"):
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        return Path(base) / APP_ID
+    return Path.home() / ".local" / "share" / APP_ID
+
+
+def _pointer_file() -> Path:
+    """Small file in a fixed location that remembers the chosen data folder."""
+    if sys.platform.startswith("win"):
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(base) / APP_ID / "location.json"
+    return Path.home() / ".config" / APP_ID / "location.json"
+
+
+class DataLocationError(Exception):
+    """Raised when the configured data folder is missing or unusable."""
+
+    def __init__(self, path: Path, reason: str):
+        super().__init__(f"{path}: {reason}")
+        self.path = path
+        self.reason = reason
+
+
+def default_data_dir() -> Path:
+    return _default_root()
+
+
+def configured_data_dir() -> tuple[Path, bool]:
+    """Return (data_dir, explicitly_configured)."""
+    env = os.environ.get("STAGE9_DATA_DIR")
+    if env:
+        return Path(env), True
+    pf = _pointer_file()
+    if pf.exists():
+        try:
+            data = json.loads(pf.read_text(encoding="utf-8"))
+            if data.get("data_dir"):
+                return Path(data["data_dir"]), True
+        except (OSError, ValueError):
+            pass
+    return default_data_dir(), False
+
+
+def set_data_dir(path: Path) -> None:
+    pf = _pointer_file()
+    pf.parent.mkdir(parents=True, exist_ok=True)
+    pf.write_text(json.dumps({"data_dir": str(path)}), encoding="utf-8")
+
+
+def check_writable(path: Path) -> None:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        probe = path / ".write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink()
+    except OSError as exc:
+        raise DataLocationError(path, f"The folder cannot be written to ({exc.strerror or exc}).")
+
+
+class Paths:
+    def __init__(self, root: Path):
+        self.root = root
+
+    @property
+    def settings(self) -> Path:
+        return self.root / "settings.json"
+
+    @property
+    def logs(self) -> Path:
+        return self.root / "logs"
+
+    @property
+    def backups(self) -> Path:
+        return self.root / "backups"
+
+    @property
+    def sources(self) -> Path:
+        return self.root / "sources"
+
+    @property
+    def exports(self) -> Path:
+        return self.root / "exports"
+
+    @property
+    def preserved(self) -> Path:
+        return self.root / "preserved"
+
+    def db_file(self, name: str, demo: bool) -> Path:
+        prefix = "demo_" if demo else ""
+        return self.root / f"{prefix}{name}.db"
+
+    def ensure(self) -> None:
+        for p in (self.root, self.logs, self.backups, self.sources, self.exports, self.preserved):
+            p.mkdir(parents=True, exist_ok=True)
+
+
+def _deep_merge(base: dict, extra: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (extra or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+class Settings:
+    """JSON-backed settings with defaults. Writes are atomic."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.data = copy.deepcopy(DEFAULT_SETTINGS)
+        if path.exists():
+            try:
+                self.data = _deep_merge(DEFAULT_SETTINGS, json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError):
+                # Keep the unreadable file for inspection rather than overwriting it.
+                path.replace(path.with_suffix(".unreadable.json"))
+
+    def get(self, key, default=None):
+        return self.data.get(key, default)
+
+    def __getitem__(self, key):
+        return self.data[key]
+
+    def set(self, key, value) -> None:
+        self.data[key] = value
+        self.save()
+
+    def save(self) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, indent=2, default=str), encoding="utf-8")
+        tmp.replace(self.path)
+
+
+def resource_path(rel: str) -> Path:
+    """Locate bundled resources both in source checkouts and PyInstaller builds."""
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        return Path(base) / "app" / rel
+    return Path(__file__).resolve().parent / rel

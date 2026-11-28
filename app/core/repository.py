@@ -1,0 +1,927 @@
+"""Curriculum Repository: import, extraction, proposals, verification, search.
+
+Built for imperfect extraction (Repository DB design v1): the original file
+is kept traceable, uncertain fields stay blank, corrections create new
+revisions, and nothing is guessed to fill a gap.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from app.config import EXTRACTOR_VERSION, SUBJECT_NAMES, Paths, Settings
+from app.db.connection import Database, now_iso
+
+SUPPORTED_EXTS = {".pdf", ".docx", ".pptx", ".xlsx", ".txt", ".md", ".csv"}
+ROLES = ["curriculum", "teaching_material", "question", "mark_scheme", "other"]
+SOURCE_TYPES = ["official_framework", "official_mark_scheme", "past_paper", "scheme_of_work",
+                "textbook", "worksheet", "other"]
+BLOOM_LEVELS = ["remember", "understand", "apply", "analyse", "evaluate", "create"]
+
+
+class RepositoryError(ValueError):
+    pass
+
+
+# ----------------------------------------------------------------- extraction
+@dataclass
+class Extraction:
+    pages: list[str] = field(default_factory=list)
+    status: str = "complete"          # complete | partial | failed
+    quality: str = ""
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def page_count(self) -> int:
+        return len(self.pages)
+
+    @property
+    def pages_with_text(self) -> int:
+        return sum(1 for p in self.pages if len(p.strip()) >= 40)
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _chunk(text: str, size: int = 3500) -> list[str]:
+    paras, chunks, buf = text.split("\n"), [], ""
+    for p in paras:
+        if len(buf) + len(p) > size and buf:
+            chunks.append(buf)
+            buf = ""
+        buf += p + "\n"
+    if buf.strip():
+        chunks.append(buf)
+    return chunks or [""]
+
+
+def extract_text(path: Path) -> Extraction:
+    ext = path.suffix.lower()
+    ex = Extraction()
+    try:
+        if ext == ".pdf":
+            from pypdf import PdfReader
+            reader = PdfReader(str(path))
+            for page in reader.pages:
+                try:
+                    ex.pages.append(page.extract_text() or "")
+                except Exception as exc:  # one bad page must not lose the rest
+                    ex.pages.append("")
+                    ex.warnings.append(f"Page {len(ex.pages)} could not be read ({exc}).")
+        elif ext == ".docx":
+            import docx
+            d = docx.Document(str(path))
+            parts = [p.text for p in d.paragraphs]
+            for t in d.tables:
+                for r in t.rows:
+                    parts.append(" | ".join(c.text.strip() for c in r.cells))
+            ex.pages = _chunk("\n".join(parts))
+        elif ext == ".pptx":
+            from pptx import Presentation
+            prs = Presentation(str(path))
+            for slide in prs.slides:
+                texts = []
+                for shape in slide.shapes:
+                    if shape.has_text_frame:
+                        texts.append(shape.text_frame.text)
+                    if getattr(shape, "has_table", False) and shape.has_table:
+                        for r in shape.table.rows:
+                            texts.append(" | ".join(c.text for c in r.cells))
+                ex.pages.append("\n".join(texts))
+        elif ext == ".xlsx":
+            import openpyxl
+            wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
+            for ws in wb.worksheets:
+                rows = []
+                for r in ws.iter_rows(values_only=True):
+                    if any(v is not None for v in r):
+                        rows.append(" | ".join("" if v is None else str(v) for v in r))
+                ex.pages.append(f"[Sheet: {ws.title}]\n" + "\n".join(rows))
+        elif ext in (".txt", ".md", ".csv"):
+            raw = path.read_bytes()
+            for enc in ("utf-8-sig", "cp1252", "latin-1"):
+                try:
+                    ex.pages = _chunk(raw.decode(enc))
+                    break
+                except UnicodeDecodeError:
+                    continue
+        else:
+            raise RepositoryError(f"Unsupported file type {ext}. Supported: PDF, DOCX, PPTX, XLSX, TXT.")
+    except RepositoryError:
+        raise
+    except Exception as exc:
+        ex.status = "failed"
+        ex.quality = f"Extraction failed: {exc}"
+        return ex
+    total, good = ex.page_count, ex.pages_with_text
+    if total == 0 or good == 0:
+        ex.status = "failed" if total == 0 else "partial"
+        ex.quality = "No readable text found. The file may be scanned images; keep the original and review manually."
+    elif good < total:
+        ex.status = "partial"
+        ex.quality = f"{good} of {total} pages/sections have readable text; the rest are flagged as uncertain."
+    else:
+        ex.quality = f"All {total} pages/sections have readable text."
+    return ex
+
+
+# ---------------------------------------------------------------------- import
+def _new_key(prefix: str) -> str:
+    return f"{prefix}-{secrets.token_hex(4).upper()}"
+
+
+def import_file(db: Database, paths: Paths, settings: Settings, file_path: Path, meta: dict) -> dict:
+    """Register a source file, keep the original, extract text.
+
+    meta: title, subject_code, resource_role, source_type, edition, publication_date,
+          year, paper, new_revision_of (source_id), retain_original (bool)
+    """
+    file_path = Path(file_path)
+    if file_path.suffix.lower() not in SUPPORTED_EXTS:
+        raise RepositoryError(f"Unsupported file type {file_path.suffix}. Supported: PDF, DOCX, PPTX, XLSX, TXT.")
+    digest = sha256_file(file_path)
+    conn = db.repo
+    dup = conn.execute(
+        "SELECT r.revision_id, r.source_id, s.title FROM source_revisions r JOIN sources s ON s.source_id=r.source_id "
+        "WHERE r.file_hash=?", (digest,)).fetchone()
+    if dup:
+        conn.execute("INSERT INTO upload_records(file_hash, original_filename, uploaded_at, outcome, revision_id) "
+                     "VALUES (?,?,?,?,?)", (digest, file_path.name, now_iso(), "duplicate", dup["revision_id"]))
+        return {"outcome": "duplicate", "source_id": dup["source_id"], "title": dup["title"]}
+
+    ex = extract_text(file_path)
+    retain = meta.get("retain_original")
+    if retain is None:
+        retain = settings.get("source_retention", "keep") == "keep"
+    ts = now_iso()
+    with db.tx(conn):
+        prev_rev_id = None
+        if meta.get("new_revision_of"):
+            source_id = int(meta["new_revision_of"])
+            src = conn.execute("SELECT * FROM sources WHERE source_id=?", (source_id,)).fetchone()
+            if not src:
+                raise RepositoryError("The source to revise was not found.")
+            source_key = src["source_key"]
+            last = conn.execute("SELECT revision_id, revision_no FROM source_revisions WHERE source_id=? "
+                                "ORDER BY revision_no DESC LIMIT 1", (source_id,)).fetchone()
+            rev_no = (last["revision_no"] if last else 0) + 1
+            prev_rev_id = last["revision_id"] if last else None
+            conn.execute("UPDATE source_revisions SET is_current=0 WHERE source_id=?", (source_id,))
+            conn.execute("UPDATE sources SET updated_at=? WHERE source_id=?", (ts, source_id))
+            outcome = "new_revision"
+        else:
+            source_key = _new_key("SRC")
+            source_id = conn.execute(
+                "INSERT INTO sources(source_key, title, subject_code, resource_role, source_type, edition, "
+                "publication_date, year, paper, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (source_key, meta.get("title") or file_path.stem, meta.get("subject_code") or None,
+                 meta.get("resource_role") or "teaching_material", meta.get("source_type") or "other",
+                 meta.get("edition") or None, meta.get("publication_date") or None,
+                 meta.get("year") or None, meta.get("paper") or None, ts, ts)).lastrowid
+            rev_no = 1
+            outcome = "new"
+        dest_dir = paths.sources / source_key
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest = dest_dir / f"r{rev_no}_{file_path.name}"
+        shutil.copy2(file_path, dest)
+        stored = str(dest.relative_to(paths.root))
+        rev_id = conn.execute(
+            "INSERT INTO source_revisions(source_id, revision_no, original_filename, stored_path, original_retained, "
+            "file_hash, file_size, file_ext, imported_at, extraction_status, extraction_quality, page_count, "
+            "pages_with_text, is_current) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1)",
+            (source_id, rev_no, file_path.name, stored, 1, digest, file_path.stat().st_size,
+             file_path.suffix.lower(), ts, ex.status, ex.quality, ex.page_count, ex.pages_with_text)).lastrowid
+        run_id = conn.execute("INSERT INTO import_runs(revision_id, kind, started_at, extractor_version) VALUES (?,?,?,?)",
+                              (rev_id, "file", ts, EXTRACTOR_VERSION)).lastrowid
+        subject = meta.get("subject_code") or (conn.execute("SELECT subject_code FROM sources WHERE source_id=?",
+                                                              (source_id,)).fetchone()[0])
+        created = 0
+        for i, text in enumerate(ex.pages, start=1):
+            uncertain = len(text.strip()) < 40
+            conn.execute(
+                "INSERT INTO content_items(item_key, source_id, revision_id, item_type, subject_code, page_ref, "
+                "body_text, provenance, extraction_confidence, extraction_uncertain, review_status, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (_new_key("PSG"), source_id, rev_id, "passage", subject,
+                 str(i) if file_path.suffix.lower() in (".pdf", ".pptx") else f"section {i}",
+                 text, "source_extracted", "low" if uncertain else "high", int(uncertain), "unverified", ts, ts))
+            created += 1
+        conn.execute("UPDATE import_runs SET finished_at=?, status=?, items_created=?, error_details=? WHERE run_id=?",
+                     (now_iso(), "complete" if ex.status == "complete" else ex.status, created,
+                      "\n".join(ex.warnings) or None, run_id))
+        conn.execute("INSERT INTO upload_records(file_hash, original_filename, uploaded_at, outcome, revision_id) "
+                     "VALUES (?,?,?,?,?)", (digest, file_path.name, ts, outcome, rev_id))
+        if prev_rev_id:
+            # Changed file: keep old references, flag affected verified items/mappings for review.
+            affected = conn.execute(
+                "SELECT item_key FROM content_items WHERE revision_id=? AND is_current=1 AND review_status='verified'",
+                (prev_rev_id,)).fetchall()
+            for a in affected:
+                flag(db, "content_flag", "item", a["item_key"], None,
+                     f"Source {source_key} has a new revision (r{rev_no}); check this verified item still matches.",
+                     "medium", in_tx=True)
+        if ex.status != "complete":
+            flag(db, "bad_extraction", "source", source_key, None, ex.quality, "medium", in_tx=True)
+    if not retain:
+        try:
+            dest.unlink()
+            conn.execute("UPDATE source_revisions SET stored_path=NULL, original_retained=0 WHERE revision_id=?", (rev_id,))
+        except OSError:
+            pass
+    return {"outcome": outcome, "source_id": source_id, "source_key": source_key, "revision_id": rev_id,
+            "extraction": ex}
+
+
+# --------------------------------------------------------------- AI proposals
+PROPOSAL_EXAMPLE = {
+    "items": [
+        {"ref": "Q1a", "item_type": "question", "question_label": "1", "subpart_label": "a", "page_ref": "3",
+         "body_text": "<question wording exactly as printed>", "max_marks": 2,
+         "answer_text": "<answer if printed in the source, else null>",
+         "bundle_ref": "Q1", "difficulty": None,
+         "confidence": "high|medium|low", "uncertain_reason": None,
+         "mappings": [{"lo_code": "<code from the list>", "bloom_level": "apply",
+                       "rationale": "<why>", "source_evidence": "<quote or page>", "confidence": "medium"}]},
+        {"ref": "MS1a", "item_type": "mark_scheme", "question_label": "1", "subpart_label": "a",
+         "body_text": "<mark scheme text exactly as printed>", "max_marks": 2, "bundle_ref": "Q1",
+         "confidence": "high", "mappings": []},
+    ],
+    "prerequisites": [
+        {"lo_code": "<code>", "prerequisite_lo_code": "<code>", "rationale": "<why>",
+         "source_evidence": "<framework text supporting it, or null>", "confidence": "low"}
+    ],
+}
+
+
+def item_extraction_prompt(db: Database, source_id: int, objective_codes: list[tuple[str, str]],
+                           page_from: int | None = None, page_to: int | None = None, max_chars: int = 40000) -> str:
+    src = db.repo.execute("SELECT * FROM sources WHERE source_id=?", (source_id,)).fetchone()
+    passages = db.repo.execute(
+        "SELECT page_ref, body_text FROM content_items WHERE source_id=? AND item_type='passage' AND is_current=1 "
+        "ORDER BY item_id", (source_id,)).fetchall()
+    chosen = []
+    for i, p in enumerate(passages, start=1):
+        if page_from and i < page_from:
+            continue
+        if page_to and i > page_to:
+            continue
+        chosen.append(f"--- page/section {p['page_ref']} ---\n{p['body_text']}")
+    text = "\n".join(chosen)
+    truncated = len(text) > max_chars
+    text = text[:max_chars]
+    codes = "\n".join(f"{c}: {t}" for c, t in objective_codes) or "(No objectives loaded for this subject yet.)"
+    subject = SUBJECT_NAMES.get(src["subject_code"] or "", src["subject_code"] or "unspecified subject")
+    return f"""You are helping build a verified question bank for Cambridge Lower Secondary Stage 9 {subject}.
+
+SOURCE
+Title: {src['title']}
+Source reference: {src['source_key']} | type: {src['source_type']} | edition: {src['edition'] or 'unknown'}
+
+TASK
+From the source text below, extract questions, sub-questions, mark-scheme entries, worked solutions and explanations,
+and PROPOSE mappings to the learning objectives listed. Everything you return is a draft for human verification.
+
+STRICT RULES
+1. Copy question and mark-scheme wording exactly. Do not reword, improve or complete it.
+2. Never invent a page number, question number, objective code, mark or answer. Use null when unknown.
+3. Only use objective codes from the list below. If none fits, return an empty "mappings" list.
+4. If text is garbled, incomplete or depends on a diagram you cannot see, set "confidence": "low" and explain in "uncertain_reason".
+5. Link a question and its mark scheme with the same "bundle_ref".
+6. Prerequisite proposals must cite supporting framework evidence if any; otherwise confidence "low".
+7. Return only one JSON object, no commentary.
+
+OBJECTIVE CODES (code: wording)
+{codes}
+
+OUTPUT SHAPE
+{json.dumps(PROPOSAL_EXAMPLE, indent=2)}
+
+SOURCE TEXT{' (truncated - process the rest in another run)' if truncated else ''}
+{text}
+"""
+
+
+def _parse_json_blob(text: str) -> dict:
+    t = text.strip()
+    m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", t, re.S)
+    if m:
+        t = m.group(1)
+    start, end = t.find("{"), t.rfind("}")
+    if start < 0 or end < 0:
+        raise RepositoryError("No JSON object was found in the pasted text.")
+    try:
+        return json.loads(t[start:end + 1])
+    except json.JSONDecodeError as exc:
+        raise RepositoryError(f"The JSON could not be read (line {exc.lineno}, column {exc.colno}): {exc.msg}")
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", " ", (s or "")).strip().lower()
+
+
+def apply_proposals(db: Database, settings: Settings, source_id: int, text: str, valid_lo_codes: set[str]) -> dict:
+    """Store AI-proposed items/mappings/prerequisites as unverified drafts.
+
+    Confidence-based auto-approval (v1.7) only applies to categories enabled in
+    settings, only for high-confidence items, only when the item text is found
+    in the cited source and its mapping codes exist."""
+    data = _parse_json_blob(text)
+    items = data.get("items") or []
+    if not isinstance(items, list):
+        raise RepositoryError("'items' must be a list.")
+    auto = settings.get("auto_approve", {})
+    src = db.repo.execute("SELECT * FROM sources WHERE source_id=?", (source_id,)).fetchone()
+    source_text = _norm(" ".join(r[0] or "" for r in db.repo.execute(
+        "SELECT body_text FROM content_items WHERE source_id=? AND item_type='passage'", (source_id,))))
+    rev = db.repo.execute("SELECT revision_id FROM source_revisions WHERE source_id=? AND is_current=1",
+                          (source_id,)).fetchone()
+    stats = {"items": 0, "mappings": 0, "prerequisites": 0, "auto_approved": 0, "rejected_codes": [], "skipped": []}
+    bundles: dict[str, str] = {}
+    ts = now_iso()
+    with db.tx(db.repo):
+        run_id = db.repo.execute("INSERT INTO import_runs(revision_id, kind, started_at, extractor_version) "
+                                 "VALUES (?,?,?,?)", (rev[0] if rev else None, "ai_proposals", ts, "paste")).lastrowid
+        for it in items:
+            itype = it.get("item_type")
+            if itype not in ("question", "mark_scheme", "solution", "explanation", "objective_text", "other"):
+                stats["skipped"].append(f"{it.get('ref')}: unknown item_type '{itype}'")
+                continue
+            body = (it.get("body_text") or "").strip()
+            if not body:
+                stats["skipped"].append(f"{it.get('ref')}: empty body_text")
+                continue
+            bref = it.get("bundle_ref")
+            bundle_key = bundles.setdefault(bref, _new_key("BND")) if bref else None
+            conf = it.get("confidence") if it.get("confidence") in ("high", "medium", "low") else "unknown"
+            in_source = _norm(body)[:120] in source_text if source_text else False
+            uncertain = conf in ("low", "unknown") or bool(it.get("uncertain_reason")) or not in_source
+            category = "mark_scheme" if itype == "mark_scheme" else "question_extraction"
+            auto_ok = bool(auto.get(category)) and conf == "high" and in_source and not it.get("uncertain_reason")
+            max_marks = it.get("max_marks")
+            if max_marks is not None:
+                try:
+                    max_marks = float(max_marks)
+                    if max_marks < 0:
+                        raise ValueError
+                except (TypeError, ValueError):
+                    max_marks = None
+                    uncertain = True
+                    auto_ok = False
+            item_key = _new_key({"question": "QST", "mark_scheme": "MSK"}.get(itype, "ITM"))
+            db.repo.execute(
+                "INSERT INTO content_items(item_key, source_id, revision_id, item_type, bundle_key, subject_code, "
+                "question_label, subpart_label, page_ref, body_text, answer_text, max_marks, difficulty, difficulty_basis, "
+                "provenance, extraction_confidence, extraction_uncertain, review_status, teaching_notes, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (item_key, source_id, rev[0] if rev else None, itype, bundle_key, src["subject_code"],
+                 it.get("question_label"), it.get("subpart_label"), it.get("page_ref"), body, it.get("answer_text"),
+                 max_marks, it.get("difficulty"), "ai_estimated" if it.get("difficulty") else "unknown",
+                 "ai_proposed", conf, int(uncertain), "verified" if auto_ok else "unverified",
+                 it.get("uncertain_reason"), ts, ts))
+            stats["items"] += 1
+            if auto_ok:
+                stats["auto_approved"] += 1
+                _ver_event(db, "item", item_key, "auto_approved", "auto", None,
+                           f"confidence=high; text found in source {src['source_key']}")
+            for mp in it.get("mappings") or []:
+                code = mp.get("lo_code")
+                if code not in valid_lo_codes:
+                    stats["rejected_codes"].append(str(code))
+                    continue
+                bloom = mp.get("bloom_level") if mp.get("bloom_level") in BLOOM_LEVELS else None
+                mconf = mp.get("confidence")
+                m_auto = bool(auto.get("lo_mapping")) and mconf == "high" and bool(mp.get("source_evidence"))
+                db.repo.execute(
+                    "INSERT INTO item_mappings(item_key, lo_code, bloom_level, rationale, source_evidence, confidence, "
+                    "status, proposed_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (item_key, code, bloom, mp.get("rationale"), mp.get("source_evidence"), mconf,
+                     "verified" if m_auto else "proposed", "ai", ts))
+                stats["mappings"] += 1
+        for pr in data.get("prerequisites") or []:
+            a, b = pr.get("lo_code"), pr.get("prerequisite_lo_code")
+            if a not in valid_lo_codes or b not in valid_lo_codes or a == b:
+                stats["rejected_codes"].append(f"{a}->{b}")
+                continue
+            db.repo.execute(
+                "INSERT OR IGNORE INTO lo_prerequisites(lo_code, prerequisite_lo_code, origin, rationale, source_evidence, "
+                "confidence, status, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (a, b, "ai_proposed", pr.get("rationale"), pr.get("source_evidence"), pr.get("confidence"), "proposed", ts))
+            stats["prerequisites"] += 1
+        db.repo.execute("UPDATE import_runs SET finished_at=?, status=?, items_created=?, error_details=? WHERE run_id=?",
+                        (now_iso(), "partial" if stats["skipped"] or stats["rejected_codes"] else "complete",
+                         stats["items"], json.dumps({"skipped": stats["skipped"], "rejected_codes": stats["rejected_codes"]}),
+                         run_id))
+    return stats
+
+
+def add_manual_item(db: Database, fields: dict, mappings: list[dict]) -> str:
+    ts = now_iso()
+    item_key = _new_key("QST" if fields.get("item_type") == "question" else "ITM")
+    with db.tx(db.repo):
+        db.repo.execute(
+            "INSERT INTO content_items(item_key, source_id, item_type, bundle_key, subject_code, question_label, "
+            "subpart_label, page_ref, body_text, answer_text, max_marks, provenance, extraction_confidence, review_status, "
+            "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (item_key, fields.get("source_id"), fields.get("item_type", "question"), fields.get("bundle_key"),
+             fields.get("subject_code"), fields.get("question_label"), fields.get("subpart_label"), fields.get("page_ref"),
+             fields["body_text"], fields.get("answer_text"), fields.get("max_marks"), "human_entered", "unknown",
+             "unverified", ts, ts))
+        for mp in mappings:
+            db.repo.execute("INSERT INTO item_mappings(item_key, lo_code, bloom_level, rationale, status, proposed_by, "
+                            "created_at) VALUES (?,?,?,?,?,?,?)",
+                            (item_key, mp["lo_code"], mp.get("bloom_level"), mp.get("rationale"), "proposed", "human", ts))
+    return item_key
+
+
+# ---------------------------------------------------------------- verification
+def _ver_event(db, entity_type, entity_id, decision, route, reviewer, comment, prior=None, new=None):
+    db.repo.execute(
+        "INSERT INTO verification_events(entity_type, entity_id, decision, route, reviewer, comment, prior_value, "
+        "new_value, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        (entity_type, str(entity_id), decision, route, reviewer, comment,
+         json.dumps(prior, default=str) if prior is not None else None,
+         json.dumps(new, default=str) if new is not None else None, now_iso()))
+
+
+def verification_queue(db: Database) -> list[dict]:
+    """Pending items, mappings and prerequisites, prioritised by assessment-validity
+    impact, mapping issues, frequency of use and unresolved flags (Decision 180B)."""
+    use_counts: dict[str, int] = {}
+    for r in db.repo.execute("SELECT selected_item_keys FROM retrieval_log"):
+        for k in json.loads(r[0] or "[]"):
+            use_counts[k] = use_counts.get(k, 0) + 1
+    flags: dict[str, int] = {}
+    for r in db.repo.execute("SELECT entity_ref, COUNT(*) FROM error_log WHERE status='open' GROUP BY entity_ref"):
+        flags[r[0]] = r[1]
+    out = []
+    for r in db.repo.execute(
+            "SELECT i.*, s.title AS source_title, s.source_key FROM content_items i LEFT JOIN sources s ON s.source_id=i.source_id "
+            "WHERE i.is_current=1 AND i.review_status IN ('unverified','usable') AND i.item_type != 'passage'"):
+        impact = {"mark_scheme": 50, "question": 40, "solution": 25}.get(r["item_type"], 10)
+        score = impact + 10 * r["extraction_uncertain"] + 5 * use_counts.get(r["item_key"], 0) + 15 * flags.get(r["item_key"], 0)
+        out.append({"kind": "item", "id": r["item_id"], "key": r["item_key"], "title": f"{r['item_type']} {r['question_label'] or ''}{r['subpart_label'] or ''}".strip(),
+                    "detail": (r["body_text"] or "")[:200], "source": r["source_title"], "priority": score,
+                    "confidence": r["extraction_confidence"], "uncertain": bool(r["extraction_uncertain"]),
+                    "uses": use_counts.get(r["item_key"], 0), "flags": flags.get(r["item_key"], 0)})
+    for r in db.repo.execute(
+            "SELECT m.*, i.item_type, i.body_text FROM item_mappings m LEFT JOIN content_items i "
+            "ON i.item_key=m.item_key AND i.is_current=1 WHERE m.status='proposed'"):
+        score = 30 + 5 * use_counts.get(r["item_key"], 0) + 15 * flags.get(r["item_key"], 0)
+        out.append({"kind": "mapping", "id": r["mapping_id"], "key": r["item_key"],
+                    "title": f"Mapping {r['item_key']} -> {r['lo_code']} ({r['bloom_level'] or 'Bloom not set'})",
+                    "detail": f"{r['rationale'] or ''} | evidence: {r['source_evidence'] or 'none cited'}",
+                    "source": (r["body_text"] or "")[:80], "priority": score, "confidence": r["confidence"],
+                    "uncertain": r["confidence"] != "high", "uses": use_counts.get(r["item_key"], 0),
+                    "flags": flags.get(r["item_key"], 0)})
+    for r in db.repo.execute("SELECT * FROM lo_prerequisites WHERE status='proposed'"):
+        out.append({"kind": "prerequisite", "id": r["prereq_id"], "key": f"{r['prerequisite_lo_code']}->{r['lo_code']}",
+                    "title": f"Prerequisite: {r['prerequisite_lo_code']} before {r['lo_code']}",
+                    "detail": f"{r['rationale'] or ''} | evidence: {r['source_evidence'] or 'none cited'}",
+                    "source": r["origin"], "priority": 20 + (10 if r["source_evidence"] else 0),
+                    "confidence": r["confidence"], "uncertain": not r["source_evidence"], "uses": 0, "flags": 0})
+    out.sort(key=lambda x: -x["priority"])
+    return out
+
+
+def get_item(db: Database, item_id: int | None = None, item_key: str | None = None, current: bool = True) -> dict | None:
+    if item_id is not None:
+        r = db.repo.execute("SELECT * FROM content_items WHERE item_id=?", (item_id,)).fetchone()
+    else:
+        sql = "SELECT * FROM content_items WHERE item_key=?" + (" AND is_current=1" if current else "") + \
+              " ORDER BY revision_no DESC LIMIT 1"
+        r = db.repo.execute(sql, (item_key,)).fetchone()
+    return dict(r) if r else None
+
+
+def review_item(db: Database, item_id: int, decision: str, reviewer: str, comment: str = "",
+                corrections: dict | None = None) -> int:
+    """decision: approve | correct | reject | retire | flag_quality. Returns current item_id."""
+    item = get_item(db, item_id=item_id)
+    if not item:
+        raise RepositoryError("Item not found.")
+    ts = now_iso()
+    with db.tx(db.repo):
+        if decision == "approve":
+            db.repo.execute("UPDATE content_items SET review_status='verified', updated_at=? WHERE item_id=?", (ts, item_id))
+            _ver_event(db, "item", item["item_key"], "approved", "human", reviewer, comment)
+            return item_id
+        if decision == "reject":
+            db.repo.execute("UPDATE content_items SET review_status='rejected', updated_at=? WHERE item_id=?", (ts, item_id))
+            _ver_event(db, "item", item["item_key"], "rejected", "human", reviewer, comment)
+            return item_id
+        if decision == "retire":
+            db.repo.execute("UPDATE content_items SET review_status='retired', updated_at=? WHERE item_id=?", (ts, item_id))
+            _ver_event(db, "item", item["item_key"], "retired", "human", reviewer, comment)
+            return item_id
+        if decision == "flag_quality":
+            db.repo.execute("UPDATE content_items SET content_quality_flag=1, updated_at=? WHERE item_id=?", (ts, item_id))
+            flag(db, "incorrect_explanation", "item", item["item_key"], None, comment or "Questionable content", "high",
+                 in_tx=True)
+            _ver_event(db, "item", item["item_key"], "flagged", "human", reviewer, comment)
+            return item_id
+        if decision == "correct":
+            if not corrections:
+                raise RepositoryError("No corrections supplied.")
+            if not comment:
+                raise RepositoryError("A reason is required for a correction.")
+            allowed = {"body_text", "answer_text", "max_marks", "question_label", "subpart_label", "page_ref",
+                       "difficulty", "teaching_notes"}
+            new = {k: v for k, v in item.items() if k not in ("item_id",)}
+            for k, v in corrections.items():
+                if k in allowed:
+                    new[k] = v
+            if "difficulty" in corrections:
+                new["difficulty_basis"] = "expert_judged" if corrections["difficulty"] else "unknown"
+            db.repo.execute("UPDATE content_items SET is_current=0, updated_at=? WHERE item_id=?", (ts, item_id))
+            new_id = db.repo.execute(
+                "INSERT INTO content_items(item_key, revision_no, is_current, previous_item_id, source_id, revision_id, "
+                "item_type, bundle_key, subject_code, question_label, subpart_label, page_ref, section_ref, body_text, "
+                "answer_text, teaching_notes, max_marks, difficulty, difficulty_basis, provenance, extraction_confidence, "
+                "extraction_uncertain, review_status, content_quality_flag, correction_reason, created_at, updated_at) "
+                "VALUES (?,?,1,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,'verified',0,?,?,?)",
+                (item["item_key"], item["revision_no"] + 1, item_id, item["source_id"], item["revision_id"],
+                 item["item_type"], item["bundle_key"], item["subject_code"], new["question_label"], new["subpart_label"],
+                 new["page_ref"], item["section_ref"], new["body_text"], new["answer_text"], new["teaching_notes"],
+                 new["max_marks"], new["difficulty"], new.get("difficulty_basis", item["difficulty_basis"]),
+                 item["provenance"], item["extraction_confidence"], comment, ts, ts)).lastrowid
+            _ver_event(db, "item", item["item_key"], "corrected", "human", reviewer, comment,
+                       {k: item.get(k) for k in corrections}, corrections)
+            return new_id
+    raise RepositoryError(f"Unknown decision {decision}")
+
+
+def review_mapping(db: Database, mapping_id: int, decision: str, reviewer: str, comment: str = "",
+                   new_lo_code: str | None = None, new_bloom: str | None = None) -> None:
+    m = db.repo.execute("SELECT * FROM item_mappings WHERE mapping_id=?", (mapping_id,)).fetchone()
+    if not m:
+        raise RepositoryError("Mapping not found.")
+    ts = now_iso()
+    with db.tx(db.repo):
+        if decision == "approve":
+            db.repo.execute("UPDATE item_mappings SET status='verified', reviewed_by=?, reviewed_at=? WHERE mapping_id=?",
+                            (reviewer, ts, mapping_id))
+            _ver_event(db, "mapping", mapping_id, "approved", "human", reviewer, comment)
+        elif decision == "reject":
+            db.repo.execute("UPDATE item_mappings SET status='rejected', reviewed_by=?, reviewed_at=? WHERE mapping_id=?",
+                            (reviewer, ts, mapping_id))
+            _ver_event(db, "mapping", mapping_id, "rejected", "human", reviewer, comment)
+        elif decision == "correct":
+            db.repo.execute("UPDATE item_mappings SET status='retired', reviewed_by=?, reviewed_at=? WHERE mapping_id=?",
+                            (reviewer, ts, mapping_id))
+            new_id = db.repo.execute(
+                "INSERT INTO item_mappings(item_key, lo_code, bloom_level, rationale, source_evidence, confidence, status, "
+                "proposed_by, reviewed_by, reviewed_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (m["item_key"], new_lo_code or m["lo_code"], new_bloom if new_bloom is not None else m["bloom_level"],
+                 comment or m["rationale"], m["source_evidence"], "reviewed", "verified", "human", reviewer, ts, ts)).lastrowid
+            _ver_event(db, "mapping", mapping_id, "corrected", "human", reviewer, comment,
+                       {"lo_code": m["lo_code"], "bloom": m["bloom_level"]},
+                       {"lo_code": new_lo_code or m["lo_code"], "bloom": new_bloom, "new_mapping_id": new_id})
+        else:
+            raise RepositoryError(f"Unknown decision {decision}")
+
+
+def _creates_cycle(db: Database, lo_code: str, prereq: str) -> bool:
+    """Would verifying prereq -> lo_code create a cycle among verified edges?"""
+    edges: dict[str, list[str]] = {}
+    for r in db.repo.execute("SELECT lo_code, prerequisite_lo_code FROM lo_prerequisites WHERE status='verified'"):
+        edges.setdefault(r[0], []).append(r[1])
+    stack, seen = [prereq], set()
+    while stack:
+        cur = stack.pop()
+        if cur == lo_code:
+            return True
+        if cur in seen:
+            continue
+        seen.add(cur)
+        stack.extend(edges.get(cur, []))
+    return False
+
+
+def review_prerequisite(db: Database, prereq_id: int, decision: str, reviewer: str, comment: str = "") -> None:
+    p = db.repo.execute("SELECT * FROM lo_prerequisites WHERE prereq_id=?", (prereq_id,)).fetchone()
+    if not p:
+        raise RepositoryError("Prerequisite not found.")
+    if decision == "approve" and _creates_cycle(db, p["lo_code"], p["prerequisite_lo_code"]):
+        raise RepositoryError("Approving this would create a circular prerequisite chain. Reject or correct another edge first.")
+    status = {"approve": "verified", "reject": "rejected"}[decision]
+    with db.tx(db.repo):
+        db.repo.execute("UPDATE lo_prerequisites SET status=?, reviewed_by=?, reviewed_at=? WHERE prereq_id=?",
+                        (status, reviewer, now_iso(), prereq_id))
+        _ver_event(db, "prerequisite", prereq_id, decision + "d" if decision == "approve" else "rejected",
+                   "human", reviewer, comment)
+
+
+def add_prerequisite(db: Database, lo_code: str, prereq_code: str, rationale: str, evidence: str | None) -> None:
+    if lo_code == prereq_code:
+        raise RepositoryError("An objective cannot be its own prerequisite.")
+    db.repo.execute(
+        "INSERT OR IGNORE INTO lo_prerequisites(lo_code, prerequisite_lo_code, origin, rationale, source_evidence, "
+        "confidence, status, created_at) VALUES (?,?,?,?,?,?,?,?)",
+        (lo_code, prereq_code, "human", rationale, evidence, None, "proposed", now_iso()))
+
+
+def prerequisites_for(db: Database, lo_code: str, verified_only: bool = False) -> list[dict]:
+    sql = "SELECT * FROM lo_prerequisites WHERE lo_code=? AND status != 'rejected'"
+    if verified_only:
+        sql += " AND status='verified'"
+    return [dict(r) for r in db.repo.execute(sql, (lo_code,))]
+
+
+# --------------------------------------------------------------- sources, notes
+def list_sources(db: Database, subject: str | None = None, role: str | None = None, status: str | None = None,
+                 lifecycle: str | None = "active", search: str | None = None) -> list[dict]:
+    sql = ("SELECT s.*, r.original_filename, r.revision_no, r.extraction_status, r.extraction_quality, r.page_count, "
+           "r.pages_with_text, r.original_retained, r.stored_path, "
+           "(SELECT COUNT(*) FROM content_items i WHERE i.source_id=s.source_id AND i.is_current=1 AND i.item_type!='passage') AS item_count "
+           "FROM sources s LEFT JOIN source_revisions r ON r.source_id=s.source_id AND r.is_current=1 WHERE 1=1")
+    args: list = []
+    if subject:
+        sql += " AND s.subject_code=?"
+        args.append(subject)
+    if role:
+        sql += " AND s.resource_role=?"
+        args.append(role)
+    if status:
+        sql += " AND s.verification_status=?"
+        args.append(status)
+    if lifecycle:
+        sql += " AND s.lifecycle_status=?"
+        args.append(lifecycle)
+    if search:
+        sql += " AND (s.title LIKE ? OR r.original_filename LIKE ? OR s.edition LIKE ? OR s.source_key LIKE ?)"
+        args += [f"%{search}%"] * 4
+    sql += " ORDER BY s.updated_at DESC"
+    return [dict(r) for r in db.repo.execute(sql, args)]
+
+
+def set_source_status(db: Database, source_id: int, *, verification: str | None = None, lifecycle: str | None = None,
+                      superseded_by: int | None = None, reviewer: str = "", comment: str = "") -> None:
+    src = db.repo.execute("SELECT * FROM sources WHERE source_id=?", (source_id,)).fetchone()
+    with db.tx(db.repo):
+        if verification:
+            db.repo.execute("UPDATE sources SET verification_status=?, updated_at=? WHERE source_id=?",
+                            (verification, now_iso(), source_id))
+        if lifecycle:
+            db.repo.execute("UPDATE sources SET lifecycle_status=?, superseded_by=?, updated_at=? WHERE source_id=?",
+                            (lifecycle, superseded_by, now_iso(), source_id))
+        _ver_event(db, "source", src["source_key"], verification or lifecycle, "human", reviewer, comment,
+                   {"verification": src["verification_status"], "lifecycle": src["lifecycle_status"]},
+                   {"verification": verification, "lifecycle": lifecycle, "superseded_by": superseded_by})
+
+
+def update_source_meta(db: Database, source_id: int, meta: dict) -> None:
+    allowed = ["title", "subject_code", "resource_role", "source_type", "edition", "publication_date", "year", "paper"]
+    sets = [(k, meta[k] or None) for k in allowed if k in meta]
+    if not sets:
+        return
+    db.repo.execute(f"UPDATE sources SET {', '.join(k + '=?' for k, _ in sets)}, updated_at=? WHERE source_id=?",
+                    [v for _, v in sets] + [now_iso(), source_id])
+
+
+def source_usage(db: Database, source_id: int) -> dict:
+    """What a permanent delete would remove, and whether past sessions used it."""
+    src = db.repo.execute("SELECT * FROM sources WHERE source_id=?", (source_id,)).fetchone()
+    if not src:
+        raise RepositoryError("Source not found.")
+    keys = [r[0] for r in db.repo.execute("SELECT DISTINCT item_key FROM content_items WHERE source_id=?", (source_id,))]
+    out = {"title": src["title"], "source_key": src["source_key"],
+           "revisions": db.repo.execute("SELECT COUNT(*) FROM source_revisions WHERE source_id=?", (source_id,)).fetchone()[0],
+           "items": db.repo.execute("SELECT COUNT(*) FROM content_items WHERE source_id=? AND item_type!='passage'",
+                                    (source_id,)).fetchone()[0],
+           "passages": db.repo.execute("SELECT COUNT(*) FROM content_items WHERE source_id=? AND item_type='passage'",
+                                       (source_id,)).fetchone()[0],
+           "mappings": 0, "evidence_uses": 0, "sessions": 0,
+           "replaces_others": db.repo.execute("SELECT COUNT(*) FROM sources WHERE superseded_by=?",
+                                              (source_id,)).fetchone()[0]}
+    if keys:
+        q = ",".join("?" * len(keys))
+        out["mappings"] = db.repo.execute(f"SELECT COUNT(*) FROM item_mappings WHERE item_key IN ({q})", keys).fetchone()[0]
+        sess = set()
+        for t in ("math_evidence", "science_evidence"):
+            for r in db.student.execute(f"SELECT session_id FROM {t} WHERE question_key IN ({q})", keys):
+                out["evidence_uses"] += 1
+                sess.add(r[0])
+        out["sessions"] = len(sess)
+    return out
+
+
+def delete_source(db: Database, paths: Paths, source_id: int) -> dict:
+    """Permanently delete one uploaded source and everything that belongs only to it:
+    its file revisions and stored originals, extracted passages, questions, mark schemes,
+    objective mappings, notes, verification history, import runs and flags.
+
+    Other sources are untouched (a source that named this one as its replacement just
+    loses that link). Student evidence is kept: each evidence record already holds its own
+    copy of the question text and marks, so scores and history do not change."""
+    usage = source_usage(db, source_id)
+    skey = usage["source_key"]
+    keys = [r[0] for r in db.repo.execute("SELECT DISTINCT item_key FROM content_items WHERE source_id=?", (source_id,))]
+    revs = [r[0] for r in db.repo.execute("SELECT revision_id FROM source_revisions WHERE source_id=?", (source_id,))]
+    with db.tx(db.repo):
+        db.repo.execute("UPDATE sources SET superseded_by=NULL WHERE superseded_by=?", (source_id,))
+        if keys:
+            q = ",".join("?" * len(keys))
+            map_ids = [str(r[0]) for r in db.repo.execute(f"SELECT mapping_id FROM item_mappings WHERE item_key IN ({q})", keys)]
+            db.repo.execute(f"DELETE FROM item_mappings WHERE item_key IN ({q})", keys)
+            db.repo.execute(f"DELETE FROM notes WHERE entity_type='item' AND entity_ref IN ({q})", keys)
+            db.repo.execute(f"DELETE FROM verification_events WHERE entity_type='item' AND entity_id IN ({q})", keys)
+            if map_ids:
+                mq = ",".join("?" * len(map_ids))
+                db.repo.execute(f"DELETE FROM verification_events WHERE entity_type='mapping' AND entity_id IN ({mq})", map_ids)
+            db.repo.execute(f"DELETE FROM error_log WHERE entity_ref IN ({q})", keys)
+        db.repo.execute("DELETE FROM notes WHERE entity_type='source' AND entity_ref=?", (skey,))
+        db.repo.execute("DELETE FROM verification_events WHERE entity_type='source' AND entity_id=?", (skey,))
+        db.repo.execute("DELETE FROM error_log WHERE entity_ref=?", (skey,))
+        db.repo.execute("DELETE FROM content_items WHERE source_id=?", (source_id,))
+        if revs:
+            rq = ",".join("?" * len(revs))
+            db.repo.execute(f"DELETE FROM import_runs WHERE revision_id IN ({rq})", revs)
+            db.repo.execute(f"DELETE FROM upload_records WHERE revision_id IN ({rq})", revs)
+        db.repo.execute("DELETE FROM source_revisions WHERE source_id=?", (source_id,))
+        db.repo.execute("DELETE FROM sources WHERE source_id=?", (source_id,))
+    folder = paths.sources / skey
+    if folder.exists():
+        shutil.rmtree(folder, ignore_errors=True)
+    try:
+        db.log_app_event("repository_source_deleted",
+                         f"{skey} '{usage['title']}': {usage['items']} items, {usage['passages']} passages, "
+                         f"{usage['mappings']} mappings, {usage['revisions']} file revision(s)")
+    except Exception:
+        pass
+    return usage
+
+
+def add_note(db: Database, entity_type: str, entity_ref: str, text: str, author: str = "", kind: str = "personal") -> None:
+    db.repo.execute("INSERT INTO notes(entity_type, entity_ref, author, note_kind, note_text, created_at) VALUES (?,?,?,?,?,?)",
+                    (entity_type, entity_ref, author, kind, text, now_iso()))
+
+
+def notes_for(db: Database, entity_type: str, entity_ref: str) -> list[dict]:
+    return [dict(r) for r in db.repo.execute(
+        "SELECT * FROM notes WHERE entity_type=? AND entity_ref=? ORDER BY created_at DESC", (entity_type, entity_ref))]
+
+
+def flag(db: Database, category: str, entity_type: str | None, entity_ref: str | None, session_ref: str | None,
+         description: str, impact: str = "low", in_tx: bool = False) -> None:
+    db.repo.execute(
+        "INSERT INTO error_log(category, entity_type, entity_ref, session_ref, description, impact, created_at) "
+        "VALUES (?,?,?,?,?,?,?)", (category, entity_type, entity_ref, session_ref, description, impact, now_iso()))
+
+
+def error_log(db: Database, status: str | None = "open") -> list[dict]:
+    sql = "SELECT * FROM error_log"
+    args = []
+    if status:
+        sql += " WHERE status=?"
+        args.append(status)
+    sql += " ORDER BY CASE impact WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END, created_at DESC"
+    return [dict(r) for r in db.repo.execute(sql, args)]
+
+
+def resolve_error(db: Database, error_id: int, status: str, notes: str) -> None:
+    db.repo.execute("UPDATE error_log SET status=?, resolution_notes=?, resolved_at=? WHERE error_id=?",
+                    (status, notes, now_iso(), error_id))
+
+
+def source_items(db: Database, source_id: int, include_passages: bool = False) -> list[dict]:
+    sql = "SELECT * FROM content_items WHERE source_id=? AND is_current=1"
+    if not include_passages:
+        sql += " AND item_type != 'passage'"
+    return [dict(r) for r in db.repo.execute(sql + " ORDER BY item_id", (source_id,))]
+
+
+def item_mappings(db: Database, item_key: str) -> list[dict]:
+    return [dict(r) for r in db.repo.execute(
+        "SELECT * FROM item_mappings WHERE item_key=? AND status IN ('proposed','verified') ORDER BY mapping_id",
+        (item_key,))]
+
+
+# ------------------------------------------------------ retrieval for tutoring
+def _rank(settings: Settings, source_type: str | None) -> int:
+    h = settings.get("source_hierarchy") or []
+    return h.index(source_type) if source_type in h else len(h)
+
+
+def items_for_lo(db: Database, settings: Settings, lo_code: str, item_types=("question", "mark_scheme", "solution",
+                                                                            "explanation")) -> list[dict]:
+    """Current, non-rejected items mapped to an objective; verified first, then by
+    source hierarchy (Decision 28B/51B). Retired/excluded sources are left out."""
+    qmarks = ",".join("?" * len(item_types))
+    rows = db.repo.execute(
+        f"SELECT i.*, m.bloom_level, m.status AS mapping_status, s.title AS source_title, s.source_key, s.edition, "
+        f"s.source_type, s.verification_status AS source_verification FROM item_mappings m "
+        f"JOIN content_items i ON i.item_key=m.item_key AND i.is_current=1 "
+        f"LEFT JOIN sources s ON s.source_id=i.source_id "
+        f"WHERE m.lo_code=? AND m.status IN ('proposed','verified') AND i.review_status NOT IN ('rejected','retired') "
+        f"AND i.item_type IN ({qmarks}) AND (s.source_id IS NULL OR s.lifecycle_status='active')",
+        (lo_code, *item_types)).fetchall()
+    items = [dict(r) for r in rows]
+    items.sort(key=lambda r: (0 if r["review_status"] == "verified" and r["mapping_status"] == "verified" else 1,
+                              _rank(settings, r.get("source_type")), r["item_id"]))
+    return items
+
+
+def bundle_mark_scheme(db: Database, item: dict) -> dict | None:
+    if not item.get("bundle_key"):
+        return None
+    r = db.repo.execute("SELECT * FROM content_items WHERE bundle_key=? AND item_type='mark_scheme' AND is_current=1 "
+                        "AND review_status NOT IN ('rejected','retired') ORDER BY item_id LIMIT 1",
+                        (item["bundle_key"],)).fetchone()
+    return dict(r) if r else None
+
+
+def is_authoritative(db: Database, item_key: str, lo_code: str) -> tuple[bool, list[str]]:
+    """Decision 60B/142B: verified question, verified mapping to this objective,
+    adequate verified rubric/mark scheme, and no open content-quality flag."""
+    reasons = []
+    item = get_item(db, item_key=item_key)
+    if not item:
+        return False, ["Item not found in the repository."]
+    if item["review_status"] != "verified":
+        reasons.append("question not verified")
+    if item["content_quality_flag"]:
+        reasons.append("content flagged as questionable")
+    m = db.repo.execute("SELECT 1 FROM item_mappings WHERE item_key=? AND lo_code=? AND status='verified'",
+                        (item_key, lo_code)).fetchone()
+    if not m:
+        reasons.append("objective mapping not verified")
+    ms = bundle_mark_scheme(db, item)
+    has_answer = bool(item.get("answer_text")) and item["review_status"] == "verified"
+    if not ((ms and ms["review_status"] == "verified") or has_answer):
+        reasons.append("no verified mark scheme or answer")
+    if item.get("source_id"):
+        s = db.repo.execute("SELECT lifecycle_status FROM sources WHERE source_id=?", (item["source_id"],)).fetchone()
+        if s and s[0] != "active":
+            reasons.append("source retired or excluded")
+    return not reasons, reasons
+
+
+def verified_bloom(db: Database, item_key: str, lo_code: str) -> str | None:
+    r = db.repo.execute("SELECT bloom_level FROM item_mappings WHERE item_key=? AND lo_code=? AND status='verified' "
+                        "ORDER BY mapping_id DESC LIMIT 1", (item_key, lo_code)).fetchone()
+    return r[0] if r else None
+
+
+def search(db: Database, text: str, subject: str | None = None, role: str | None = None,
+           status: str | None = None, limit: int = 200) -> list[dict]:
+    """Search filenames, extracted text, objective codes, subject, resource type,
+    verification status and version metadata (Decision 31)."""
+    text = (text or "").strip()
+    args: list = []
+    base = ("SELECT i.item_id, i.item_key, i.item_type, i.page_ref, i.question_label, i.subpart_label, i.review_status, "
+            "i.revision_no, substr(i.body_text,1,300) AS snippet, s.title, s.source_key, s.subject_code, s.resource_role, "
+            "s.edition, s.verification_status AS source_status, r.original_filename "
+            "FROM content_items i LEFT JOIN sources s ON s.source_id=i.source_id "
+            "LEFT JOIN source_revisions r ON r.revision_id=i.revision_id WHERE i.is_current=1")
+    if text:
+        ids: set[int] = set()
+        if db.fts_available:
+            try:
+                q = " ".join(f'"{w}"' for w in re.findall(r"\w+", text))
+                if q:
+                    ids |= {r[0] for r in db.repo.execute("SELECT rowid FROM content_fts WHERE content_fts MATCH ? LIMIT 500", (q,))}
+            except Exception:
+                pass
+        like = f"%{text}%"
+        ids |= {r[0] for r in db.repo.execute(
+            "SELECT i.item_id FROM content_items i LEFT JOIN sources s ON s.source_id=i.source_id "
+            "LEFT JOIN source_revisions r ON r.revision_id=i.revision_id WHERE i.is_current=1 AND "
+            "(s.title LIKE ? OR r.original_filename LIKE ? OR s.edition LIKE ? OR i.item_key LIKE ? OR i.body_text LIKE ?)",
+            (like, like, like, like, like))}
+        ids |= {r[0] for r in db.repo.execute(
+            "SELECT i.item_id FROM item_mappings m JOIN content_items i ON i.item_key=m.item_key AND i.is_current=1 "
+            "WHERE m.lo_code LIKE ? AND m.status IN ('proposed','verified')", (like,))}
+        if not ids:
+            return []
+        base += f" AND i.item_id IN ({','.join(str(i) for i in ids)})"
+    if subject:
+        base += " AND (s.subject_code=? OR i.subject_code=?)"
+        args += [subject, subject]
+    if role:
+        base += " AND s.resource_role=?"
+        args.append(role)
+    if status:
+        base += " AND i.review_status=?"
+        args.append(status)
+    base += f" ORDER BY i.item_type != 'question', i.item_id DESC LIMIT {int(limit)}"
+    return [dict(r) for r in db.repo.execute(base, args)]
+
+
+def log_retrieval(db: Database, session_ref: str, lo_code: str, query: str, keys: list[str]) -> None:
+    db.repo.execute("INSERT INTO retrieval_log(session_ref, lo_code, query, selected_item_keys, created_at) "
+                    "VALUES (?,?,?,?,?)", (session_ref, lo_code, query, json.dumps(keys), now_iso()))
+
+
+def record_config_change(db: Database, key: str, prior, new) -> None:
+    db.repo.execute("INSERT INTO config_audit(setting_key, prior_value, new_value, changed_at) VALUES (?,?,?,?)",
+                    (key, json.dumps(prior, default=str), json.dumps(new, default=str), now_iso()))

@@ -1,0 +1,43 @@
+# PyInstaller build recipe. Run from the project root:
+#   pyinstaller packaging/stage9_tutor.spec --noconfirm
+# Produces dist/Stage9Tutor/Stage9Tutor.exe (a folder build; the installer wraps it).
+from PyInstaller.utils.hooks import collect_data_files
+import os
+
+ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
+
+datas = [(os.path.join(ROOT, "app", "data"), "app/data")]
+datas += collect_data_files("docx")
+datas += collect_data_files("pptx")
+
+# Qt modules the app does not use - keeps the install small.
+excludes = [
+    "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick", "PySide6.QtQml",
+    "PySide6.QtQuick", "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization",
+    "PySide6.QtBluetooth", "PySide6.QtNetworkAuth", "PySide6.QtSql", "PySide6.QtTest", "PySide6.QtPdf",
+    "tkinter", "matplotlib", "numpy", "pandas", "pytest",
+]
+
+a = Analysis(
+    [os.path.join(ROOT, "run_app.py")],
+    pathex=[ROOT],
+    binaries=[],
+    datas=datas,
+    hiddenimports=["app.ui.main_window", "lxml._elementpath", "openpyxl.cell._writer"],
+    hookspath=[],
+    runtime_hooks=[],
+    excludes=excludes,
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="Stage9Tutor",
+    icon=os.path.join(ROOT, "packaging", "icon.ico"),
+    console=False,
+    version=os.path.join(ROOT, "packaging", "version_info.txt"),
+)
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="Stage9Tutor")
