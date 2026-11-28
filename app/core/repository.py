@@ -140,8 +140,12 @@ def _new_key(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(4).upper()}"
 
 
-def import_file(db: Database, paths: Paths, settings: Settings, file_path: Path, meta: dict) -> dict:
+def import_file(db: Database, paths: Paths, settings: Settings, file_path: Path, meta: dict,
+                extractor=None) -> dict:
     """Register a source file, keep the original, extract text.
+
+    extractor: optional replacement for extract_text (v0.5.1: the window passes one that reads the file
+    on a background thread so the app keeps responding during long PDFs). It must return an Extraction.
 
     meta: title, subject_code, resource_role, source_type, edition, publication_date,
           year, paper, new_revision_of (source_id), retain_original (bool)
@@ -159,7 +163,7 @@ def import_file(db: Database, paths: Paths, settings: Settings, file_path: Path,
                      "VALUES (?,?,?,?,?)", (digest, file_path.name, now_iso(), "duplicate", dup["revision_id"]))
         return {"outcome": "duplicate", "source_id": dup["source_id"], "title": dup["title"]}
 
-    ex = extract_text(file_path)
+    ex = (extractor or extract_text)(file_path)
     retain = meta.get("retain_original")
     if retain is None:
         retain = settings.get("source_retention", "keep") == "keep"

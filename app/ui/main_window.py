@@ -205,6 +205,8 @@ class MainWindow(QMainWindow):
         page = self.pages[key]
         self.groups[gkey].select(key)
         self.stack.setCurrentWidget(self.groups[gkey])
+        import time
+        started = time.perf_counter()
         try:
             if key == "session":
                 if args is not None:
@@ -216,6 +218,10 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             show_error(self, f"The {key} page could not be shown.", exc)
         self._update_chrome()
+        took = time.perf_counter() - started
+        if took > 1.0:   # v0.5.1: slow screens are written to the log, so any future hang can be traced
+            from app.logging_setup import get_logger
+            get_logger().warning("Slow screen: %s took %.1f s", key, took)
 
     def _navigate(self, key, args):
         self.show_page(key, args if args is not None else ({} if key == "session" else None))

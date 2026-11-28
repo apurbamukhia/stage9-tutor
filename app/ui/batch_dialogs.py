@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
 
 from app.config import PROVIDERS, SUBJECTS
 from app.core import batch, curriculum, repository
-from app.ui.widgets import banner, button, copy_to_clipboard, hrow, label, show_error
+from app.ui.widgets import background_extractor, banner, button, copy_to_clipboard, hrow, label, show_error
 
 
 class BatchImportDialog(QDialog):
@@ -98,7 +98,7 @@ def run_batch_import(parent, ctx, files: list[Path]) -> bool:
     items = d.items()
     prog = QProgressDialog("Importing...", None, 0, len(items), parent)
     prog.setWindowTitle("Importing files")
-    prog.setWindowModality(Qt.WindowModal)
+    prog.setWindowModality(Qt.ApplicationModal)   # v0.5.1: nothing else can start mid-import
     prog.setMinimumDuration(0)
 
     def step(i, n, name):
@@ -106,7 +106,8 @@ def run_batch_import(parent, ctx, files: list[Path]) -> bool:
         prog.setValue(i - 1)
         QGuiApplication.processEvents()
 
-    results = batch.import_many(ctx.db, ctx.paths, ctx.settings, items, step)
+    results = batch.import_many(ctx.db, ctx.paths, ctx.settings, items, step,
+                               extractor=background_extractor(prog))
     prog.setValue(len(items))
     ctx.notify("repository")
     new = [r for r in results if r["outcome"] not in ("duplicate", "failed")]

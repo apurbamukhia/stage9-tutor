@@ -15,12 +15,23 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.5.1"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.5.1": [
+        "Much faster: the app no longer hangs when opening big lists. Learning objectives opened in seconds or even "
+        "minutes with a full curriculum - it now takes a fraction of a second. Verification, Repository and the "
+        "other tables are faster too.",
+        "Verification shows the 200 most important items first (with the total waiting), so Approve and Reject "
+        "respond straight away. The next ones move up as you work.",
+        "Importing long books no longer freezes the window: files are read in the background with a 'please wait' "
+        "box, and Windows no longer says 'Not responding'.",
+        "If a screen ever takes longer than a second, the app notes it in its log file, so any slowness left can be "
+        "traced.",
+    ],
     "0.5.0": [
         "Revision planner: Home now shows 'This week' - what to do today, with a Start button for each item, and "
         "the rest of the week at a glance. It mixes new objectives with revision checks on the day they fall due, "

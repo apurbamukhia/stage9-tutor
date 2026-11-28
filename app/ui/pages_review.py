@@ -17,7 +17,7 @@ from app.core import curriculum, repository, sessions
 from app.core.repository import BLOOM_LEVELS, ROLES, SOURCE_TYPES
 from app.ui.pages_progress import SessionDialog, subject_combo
 from app.ui.widgets import (AppContext, Page, Table, TextDialog, ask, banner, button, card, clear_layout,
-                            copy_to_clipboard, hrow, info, label, show_error, warn)
+                            background_extractor, copy_to_clipboard, hrow, info, label, show_error, warn)
 
 
 def reviewer_box(ctx) -> QLineEdit:
@@ -187,11 +187,15 @@ class ReportIssuesPage(Page):
 
 # ============================================================ VERIFICATION
 class VerificationPage(Page):
+    SHOW = 200
+
     def __init__(self, ctx: AppContext):
         super().__init__(ctx, "Repository verification",
                          "AI-proposed questions, mark schemes, objective mappings and prerequisites. Ordered by impact on "
                          "assessment validity, mapping issues, how often they are used and open flags. Proposals can be "
                          "used for practice meanwhile, clearly labelled as unverified.", scroll=False)
+        self.count_note = label("", "Small")
+        self.body.addWidget(self.count_note)
         split = QSplitter(Qt.Vertical)
         self.table = Table(["Priority", "Kind", "What", "Detail", "Confidence", "Used", "Flags"], stretch=3)
         self.table.itemSelectionChanged.connect(self._show)
@@ -212,7 +216,13 @@ class VerificationPage(Page):
         self.body.addWidget(split, 1)
 
     def refresh(self):
-        rows = repository.verification_queue(self.ctx.db)
+        allrows = repository.verification_queue(self.ctx.db)
+        # v0.5.1: show the highest-priority part of the queue only. Thousands of rows made this page (and every
+        # Approve / Reject, which refreshes it) freeze for seconds. The next ones move up as you work.
+        rows = allrows[:self.SHOW]
+        self.count_note.setText(f"Showing the {len(rows)} highest-priority of {len(allrows):,} waiting. The next ones "
+                                "move up as you approve or reject." if len(allrows) > len(rows) else
+                                (f"{len(allrows)} waiting." if allrows else ""))
         self.table.fill([[r["priority"], r["kind"], r["title"], r["detail"][:160], r["confidence"] or "-", r["uses"],
                           r["flags"]] for r in rows], rows)
         self.detail.setHtml("" if rows else "<p>Nothing is waiting for verification.</p>")
@@ -682,7 +692,8 @@ class RepositoryPage(Page):
 
     def _do_import(self, path, meta):
         try:
-            out = repository.import_file(self.ctx.db, self.ctx.paths, self.ctx.settings, path, meta)
+            out = repository.import_file(self.ctx.db, self.ctx.paths, self.ctx.settings, path, meta,
+                                         extractor=background_extractor(self, busy=True))
         except repository.RepositoryError as exc:
             warn(self, "Import", str(exc))
             return

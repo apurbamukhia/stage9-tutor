@@ -56,14 +56,14 @@ def guess_meta(filename: str) -> dict:
 
 
 def import_many(db: Database, paths: Paths, settings: Settings, files: list[tuple[Path, dict]],
-                progress=None) -> list[dict]:
+                progress=None, extractor=None) -> list[dict]:
     """Import each (path, meta). One failure never stops the others. Returns one result per file."""
     results = []
     for i, (path, meta) in enumerate(files, start=1):
         if progress:
             progress(i, len(files), path.name)
         try:
-            out = repository.import_file(db, paths, settings, Path(path), meta)
+            out = repository.import_file(db, paths, settings, Path(path), meta, extractor=extractor)
             results.append({"file": path.name, "outcome": out["outcome"], "title": out.get("title") or meta["title"],
                             "detail": out["extraction"].quality if out.get("extraction") else ""})
         except Exception as exc:  # noqa: BLE001 - reported per file

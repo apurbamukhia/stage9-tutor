@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 import traceback
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication, QPainter
@@ -200,24 +201,40 @@ BADGE_ROLE = Qt.UserRole + 41
 class BadgeDelegate(QStyledItemDelegate):
     """Draws cells that carry BADGE_ROLE=(background, foreground) as rounded badges (v0.3.1)."""
 
+    # v0.5.1: sizeHint is called for every cell whenever Qt re-measures a table, so measurements are
+    # cached by (font, width, text). Before this, a table of a few hundred rows could freeze the app.
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._cache: dict = {}
+
     def sizeHint(self, option, index):
-        base = super().sizeHint(option, index)
         from PySide6.QtCore import QRect, QSize
-        if not index.data(BADGE_ROLE):
-            table = self.parent()
-            text = str(index.data(Qt.DisplayRole) or "")
-            if text and isinstance(table, QTableWidget) and table.wordWrap():
-                # Account for the cell padding from the stylesheet so wrapped text is never cut off.
-                width = max(40, table.columnWidth(index.column()) - 22)
-                fm = QFontMetrics(option.font)
-                h = fm.boundingRect(QRect(0, 0, width, 100000), int(Qt.TextWordWrap), text).height() + 16
-                return QSize(base.width(), max(base.height(), h))
-            return base
-        f = QFont(option.font)
-        f.setBold(True)
-        fm = QFontMetrics(f)
         text = str(index.data(Qt.DisplayRole) or "")
-        return QSize(max(base.width(), fm.horizontalAdvance(text) + 34), max(base.height(), fm.height() + 14))
+        badge = bool(index.data(BADGE_ROLE))
+        table = self.parent()
+        wrap = (not badge and bool(text) and isinstance(table, QTableWidget) and table.wordWrap())
+        width = max(40, table.columnWidth(index.column()) - 22) if wrap else 0
+        key = (option.font.key(), badge, width, text)
+        hit = self._cache.get(key)
+        if hit is not None:
+            return hit
+        base = super().sizeHint(option, index)
+        if badge:
+            f = QFont(option.font)
+            f.setBold(True)
+            fm = QFontMetrics(f)
+            size = QSize(max(base.width(), fm.horizontalAdvance(text) + 34), max(base.height(), fm.height() + 14))
+        elif wrap:
+            # Account for the cell padding from the stylesheet so wrapped text is never cut off.
+            fm = QFontMetrics(option.font)
+            h = fm.boundingRect(QRect(0, 0, width, 100000), int(Qt.TextWordWrap), text).height() + 16
+            size = QSize(base.width(), max(base.height(), h))
+        else:
+            size = base
+        if len(self._cache) > 20000:
+            self._cache.clear()
+        self._cache[key] = size
+        return size
 
     def paint(self, painter, option, index):
         badge = index.data(BADGE_ROLE)
@@ -313,23 +330,80 @@ class Table(QTableWidget):
             it.setData(BADGE_ROLE, colours[k])
 
     def fill(self, rows: list[list], payloads: list | None = None) -> None:
-        self.setSortingEnabled(False)
-        self.setRowCount(len(rows))
-        for r, row in enumerate(rows):
-            for c, v in enumerate(row):
-                text = "" if v is None else str(v)
-                it = QTableWidgetItem(text)
-                it.setToolTip(text[:500])
-                self._decorate(it, text)
-                self.setItem(r, c, it)
-        self.payloads = payloads or []
-        self.resizeRowsToContents()
+        # v0.5.1: with "resize to contents" columns, Qt re-measured the whole table after every single
+        # cell was added (hundreds of thousands of measurements for a big table - the app looked hung).
+        # Columns are now frozen while filling and measured once at the end.
+        h = self.horizontalHeader()
+        modes = [h.sectionResizeMode(c) for c in range(self.columnCount())]
+        self.setUpdatesEnabled(False)
+        h.blockSignals(True)
+        try:
+            for c in range(self.columnCount()):
+                h.setSectionResizeMode(c, QHeaderView.Interactive)
+            self.setSortingEnabled(False)
+            self.setRowCount(0)
+            self.setRowCount(len(rows))
+            for r, row in enumerate(rows):
+                for c, v in enumerate(row):
+                    text = "" if v is None else str(v)
+                    it = QTableWidgetItem(text)
+                    it.setToolTip(text[:500])
+                    self._decorate(it, text)
+                    self.setItem(r, c, it)
+            self.payloads = payloads or []
+        finally:
+            for c, m in enumerate(modes):
+                h.setSectionResizeMode(c, m)
+            h.blockSignals(False)
+            self.resizeRowsToContents()
+            self.setUpdatesEnabled(True)
 
     def selected_payload(self):
         r = self.currentRow()
         if r < 0 or r >= len(self.payloads):
             return None
         return self.payloads[r]
+
+
+# ----------------------------------------------------------------- slow work
+def run_responsive(fn, *args, busy_text: str | None = None, parent=None):
+    """Run a slow, self-contained job (reading a file - never database work) on a background thread
+    while the window keeps redrawing. Returns the job's result or raises its error (v0.5.1).
+
+    With busy_text, a small window-blocking "please wait" box is shown, so nothing else can be
+    started meanwhile and the app cannot be closed half-way.
+    """
+    from concurrent.futures import ThreadPoolExecutor, wait
+    from PySide6.QtCore import QEventLoop
+    from PySide6.QtWidgets import QProgressDialog
+    dlg = None
+    if busy_text:
+        dlg = QProgressDialog(busy_text, None, 0, 0, parent)
+        dlg.setWindowTitle("Please wait")
+        dlg.setWindowModality(Qt.ApplicationModal)
+        dlg.setMinimumDuration(300)
+    QApplication.setOverrideCursor(Qt.BusyCursor)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            fut = pool.submit(fn, *args)
+            while not wait([fut], timeout=0.03).done:
+                QApplication.processEvents(QEventLoop.AllEvents, 30)
+            return fut.result()
+    finally:
+        QApplication.restoreOverrideCursor()
+        if dlg:
+            dlg.close()
+            dlg.deleteLater()
+
+
+def background_extractor(parent=None, busy: bool = False):
+    """An extractor for repository.import_file that reads the file without freezing the window."""
+    from app.core import repository
+
+    def run(path):
+        return run_responsive(repository.extract_text, path, parent=parent,
+                              busy_text=f"Reading {Path(path).name}...\nLong books can take a minute." if busy else None)
+    return run
 
 
 # ----------------------------------------------------------------- dialogs
