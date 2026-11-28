@@ -15,12 +15,25 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.2.2"
+APP_VERSION = "0.3.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.3.0": [
+        "Simpler menu: 6 entries instead of 13 - Home, Learn, Progress, Review, Library and Settings. Related pages "
+        "are tabs at the top (for example Library has Repository, Curriculum and Improvement log).",
+        "One Review place: Evidence, Report issues and Verification are tabs on a single Review page. The menu and "
+        "each tab show how many items are waiting, and Review opens on the first tab that needs attention.",
+        "Faster hand-off to the AI: 'Copy prompt & open ChatGPT/Claude/Gemini' copies the prompt, opens the website "
+        "and moves straight to the report step.",
+        "Paste report & check: copy the tutor's report in the chat, press one button, and it is pasted and checked "
+        "at once. When you come back to the app with the report already copied, the app offers to paste it.",
+        "Clearer Home: each subject shows how much of the curriculum is started, a coloured bar (mastered, "
+        "provisional, learning, needs review, not started), and the next objective in words. One 'Open Review' "
+        "button appears only when something is waiting.",
+    ],
     "0.2.2": [
         "Automatic updates: the app checks for a new version once a day (Settings > About this version > Check "
         "for updates now, any time). It shows what's new and you choose when to install. Your data is backed up "

@@ -1,4 +1,4 @@
-# Stage 9 Tutor - version 0.2.2
+# Stage 9 Tutor - version 0.3.0
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -172,6 +172,10 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.3.0** - Navigation reduced from 13 sidebar entries to 6 groups with tabs (Home, Learn, Progress,
+  Review, Library, Settings); one Review page with waiting counts; one-click *Copy prompt & open AI*;
+  *Paste report & check* straight from the clipboard (offered automatically on returning to the app);
+  clearer Home with coverage, a coloured progress bar and the next objective in words.
 - **0.2.2** - Automatic updates from GitHub Releases: a daily check (and *Check for updates now* in
   Settings), release notes shown first, install when you choose, data backed up before installing
   (`pre-update` backup), checksum-verified download, silent per-user install, and the app reopens.

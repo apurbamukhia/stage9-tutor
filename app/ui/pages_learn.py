@@ -5,7 +5,7 @@ import json
 from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
                                QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QPlainTextEdit, QProgressBar, QSpinBox, QStackedWidget, QTabWidget, QTableWidgetItem,
@@ -16,8 +16,8 @@ from app.core import curriculum, demo, pathway, repository, scoring, sessions
 from app.core.prompts import ENGLISH_SPEC_DEFAULT, SESSION_TYPES, default_plan
 from app.ui import theme
 from app.ui.guided_form import GuidedReportDialog
-from app.ui.widgets import (AppContext, Page, Table, ask, banner, button, card, chip, clear_layout,
-                            copy_to_clipboard, hrow, info, label, show_error, status_key, status_text, warn)
+from app.ui.widgets import (AppContext, Page, SegmentBar, Table, ask, banner, button, card, chip, clear_layout,
+                            copy_to_clipboard, hrow, info, label, legend_dot, show_error, status_key, status_text, warn)
 
 
 def greeting() -> str:
@@ -80,19 +80,28 @@ class HomePage(Page):
         grid.setSpacing(14)
         for col, (code, name, ccode) in enumerate(SUBJECTS):
             grid.addWidget(self._subject_card(code, name, ccode, student["student_id"]), 0, col)
+            grid.setColumnStretch(col, 1)
         self.dyn.addLayout(grid)
-        # Review queue for the parent/teacher
-        pend = sessions.pending_evidence(db)
-        issues = sessions.report_issues(db)
-        ver = repository.verification_queue(db)
-        f, lay = card("Waiting for review")
-        lay.addWidget(label("Reviews never block learning: uncertain evidence simply doesn't count until it is checked.", "Muted"))
-        lay.addLayout(hrow(
-            button(f"Evidence to review ({len(pend)})", None, lambda: self.ctx.navigate.emit("evidence", None)),
-            button(f"Report issues ({len(issues)})", None, lambda: self.ctx.navigate.emit("issues", None)),
-            button(f"Repository verification ({len(ver)})", None, lambda: self.ctx.navigate.emit("verification", None)),
-            None))
-        self.dyn.addWidget(f)
+        # One place for everything a parent/teacher needs to check (v0.3.0: single Review page).
+        counts = {"evidence": len(sessions.pending_evidence(db)), "issues": len(sessions.report_issues(db)),
+                  "verification": len(repository.verification_queue(db))}
+        total = sum(counts.values())
+        if total:
+            parts = ", ".join(f"{n} {lbl}" for n, lbl in ((counts["evidence"], "evidence item(s)"),
+                                                          (counts["issues"], "report issue(s)"),
+                                                          (counts["verification"], "repository item(s) to verify")) if n)
+            first = next(k for k in ("evidence", "issues", "verification") if counts[k])
+            self.dyn.addWidget(banner(f"<b>{total} item(s) waiting for review</b> - {parts}. Reviews never block learning: "
+                                      "uncertain evidence simply doesn't count until it is checked.", "info",
+                                      button(f"Open Review ({total})", "Primary",
+                                             lambda _=False, k=first: self.ctx.navigate.emit(k, None))))
+        else:
+            self.dyn.addWidget(label("Nothing is waiting for review.", "Muted"))
+
+    BAR = {"confirmed": "#2e9e5b", "provisional": "#9fd8b1", "learning": "#f0b429", "review": "#e5604d",
+           "not_started": "#dde1e8"}
+    BAR_HC = {"confirmed": "#ffffff", "provisional": "#ffff00", "learning": "#00ffff", "review": "#ff6666",
+              "not_started": "#444444"}
 
     def _subject_card(self, code, name, ccode, student_id):
         db = self.ctx.db
@@ -105,27 +114,51 @@ class HomePage(Page):
         top.addStretch(1)
         top.addWidget(label(f"{ccode}", "Small", False))
         lay.addLayout(top)
-        if not s["required_total"]:
+        total = s["required_total"]
+        if not total:
             lay.addWidget(label("No objectives loaded for this subject.", "Muted"))
             return f
-        bar = QProgressBar()
-        bar.setRange(0, s["required_total"])
-        bar.setValue(s["started"])
-        bar.setFormat("")
-        lay.addWidget(label(f"Coverage: {s['started']} of {s['required_total']} objectives started", "Muted"))
-        lay.addWidget(bar)
-        lay.addWidget(label(f"Mastery confirmed: <b>{s['confirmed']}</b> &nbsp; Provisional: <b>{s['provisional']}</b><br>"
-                            f"Needs review: <b>{s['by_status']['needs_review']}</b> &nbsp; Retention checks due: "
-                            f"<b>{s['retention_due']}</b>"))
+        col = self.BAR_HC if self.ctx.hc else self.BAR
+        review = s["by_status"]["needs_review"]
+        learning = max(0, s["started"] - s["confirmed"] - s["provisional"] - review)
+        pct = round(100 * s["started"] / total)
+        big = QHBoxLayout()
+        n = QLabel(f"{pct}%")
+        n.setObjectName("BigNumber")
+        big.addWidget(n)
+        sub_colour = "#ffffff" if self.ctx.hc else "#6b7280"
+        big.addWidget(label(f"of the curriculum started<br><span style='color:{sub_colour}'>{s['started']} of {total} "
+                            f"objectives</span>", None, False), 1)
+        lay.addLayout(big)
+        lay.addWidget(SegmentBar([(s["confirmed"], col["confirmed"]), (s["provisional"], col["provisional"]),
+                                  (learning, col["learning"]), (review, col["review"]),
+                                  (s["by_status"]["not_started"], col["not_started"])]))
+        leg = QGridLayout()
+        leg.setHorizontalSpacing(12)
+        leg.setVerticalSpacing(2)
+        items = [(col["confirmed"], f"{s['confirmed']} mastered"), (col["provisional"], f"{s['provisional']} provisional"),
+                 (col["learning"], f"{learning} learning"), (col["review"], f"{review} need review")]
+        for i, (c, txt) in enumerate(items):
+            leg.addWidget(legend_dot(c, txt), i // 2, i % 2)
+        lay.addLayout(leg)
+        if s["retention_due"]:
+            lay.addWidget(label(f"<b>{s['retention_due']} retention check(s) due</b> - quick reviews of mastered work.",
+                                "Small"))
         recs = pathway.recommend(db, code, limit=1)
         if recs:
             r = recs[0]
-            lay.addSpacing(4)
-            lay.addWidget(label(f"<b>Recommended next:</b> {r['action']} - {r['lo_code']}", None))
-            lay.addWidget(label(r["reason"], "Small"))
+            lay.addSpacing(6)
+            lay.addWidget(label(f"<b>Next:</b> {r['action']} &middot; {r['lo_code']}", None))
+            text = (r.get("lo_text") or "").strip()
+            if len(text) > 140:
+                text = text[:137].rsplit(" ", 1)[0] + "..."
+            lay.addWidget(label(text, "Small"))
+            lay.addWidget(label(r["reason"], "Muted"))
+            lay.addStretch(1)
             lay.addWidget(button(f"Start {name}", "Primary",
                                  lambda _=False, c=code: self.ctx.navigate.emit("session", {"subject": c})))
-        lay.addStretch(1)
+        else:
+            lay.addStretch(1)
         return f
 
     def _upload(self, sid):
@@ -780,10 +813,13 @@ class SessionPage(Page):
         self.prompt_text.setReadOnly(True)
         self.prompt_text.setMinimumHeight(300)
         v.addWidget(self.prompt_text, 1)
-        self.open_btn = button("Open AI website", None, self._open_provider)
+        # v0.3.0: one click copies the prompt, opens the AI website and moves on to the report step.
+        self.open_btn = button("Copy prompt && open AI", "Primary", self._copy_and_open,
+                               "Copies the prompt, opens the AI website in your browser and moves to the report step. "
+                               "Paste with Ctrl+V into a new chat.")
         v.addLayout(hrow(button("Back", None, lambda: self.go(1)), None,
-                         button("Copy prompt", "Primary", self._copy_prompt), self.open_btn,
-                         button("I've pasted it - next: report", "Primary", self._to_report)))
+                         button("Copy prompt only", None, self._copy_prompt),
+                         button("Skip to report", None, self._to_report), self.open_btn))
         self.stack.addWidget(w)
 
     def _regen(self):
@@ -797,7 +833,7 @@ class SessionPage(Page):
         s = sessions.get_session(self.ctx.db, self.session_id)
         pname = PROVIDERS[s["provider"]]["name"]
         self.prompt_head.setText(f"Prompt for {pname} - {s['session_ref']}")
-        self.open_btn.setText(f"Open {pname}")
+        self.open_btn.setText(f"Copy prompt && open {pname}")
         self.prompt_text.setPlainText(self.build.text)
         nq = sum(1 for i in self.build.included if i["kind"] == "repository question")
         self.prompt_meta.setText(f"{self.build.chars:,} characters - {nq} repository question(s) - template "
@@ -834,6 +870,17 @@ class SessionPage(Page):
         QDesktopServices.openUrl(QUrl(PROVIDERS[s["provider"]]["url"]))
         sessions.mark_started(self.ctx.db, self.session_id)
 
+    def _copy_and_open(self):
+        self._copy_prompt()
+        self._open_provider()
+        self._to_report()
+        s = sessions.get_session(self.ctx.db, self.session_id)
+        pname = PROVIDERS[s["provider"]]["name"]
+        self.report_hint.setText(f"The prompt is copied and {pname} is opening in your browser - paste it into a new chat "
+                                 "with <b>Ctrl+V</b>. When the session is finished, copy the tutor's whole report and press "
+                                 "<b>Paste report &amp; check</b> below.")
+        self.report_hint_frame.setVisible(True)
+
     def _to_report(self):
         sessions.mark_started(self.ctx.db, self.session_id)
         self._prep_report()
@@ -845,16 +892,30 @@ class SessionPage(Page):
         v = QVBoxLayout(w)
         self.report_head = label("", "H2")
         v.addWidget(self.report_head)
-        v.addWidget(label("Paste the whole report from the AI chat (everything it wrote is fine - the app finds the report "
-                          "inside). If you prefer, enter it with the guided form. Your paste is saved automatically.", "Muted"))
+        self.report_hint_frame = banner("", "info")
+        self.report_hint = self.report_hint_frame.findChild(QLabel)
+        self.report_hint_frame.setVisible(False)
+        v.addWidget(self.report_hint_frame)
+        # Shown when the clipboard already holds this session's report (checked when the app is reactivated).
+        self.clip_bar = banner("A report for this session is on the clipboard.", "ok",
+                               button("Paste report && check", "Primary", self._paste_and_check))
+        self.clip_bar.setVisible(False)
+        v.addWidget(self.clip_bar)
+        v.addWidget(label("Copy the tutor's whole final message (everything it wrote is fine - the app finds the report "
+                          "inside) and press <b>Paste report &amp; check</b>. You can also paste into the box yourself, or "
+                          "use the guided form. Your paste is saved automatically.", "Muted"))
+        v.addLayout(hrow(button("Paste report && check", "Primary", self._paste_and_check,
+                                "Takes the report from the clipboard, puts it in the box and checks it straight away."),
+                         None, button("Copy prompt again", None, self._copy_prompt),
+                         button("Open AI website", None, self._open_provider)))
         self.report_text = QPlainTextEdit()
-        self.report_text.setPlaceholderText("Paste the session report here...")
-        self.report_text.setMinimumHeight(240)
+        self.report_text.setPlaceholderText("...or paste the session report here yourself (Ctrl+V)")
+        self.report_text.setMinimumHeight(220)
         v.addWidget(self.report_text)
         self.demo_btn = button("Insert sample report (demo)", None, self._sample)
         v.addLayout(hrow(button("Back to prompt", None, lambda: self.go(2)), self.demo_btn, None,
                          button("Use guided form", None, self._guided),
-                         button("Check and submit", "Primary", self._submit)))
+                         button("Check and submit", None, self._submit)))
         v.addLayout(hrow(label("No report yet? You can end the session now and upload its report later from Home or "
                                "Session history.", "Small"), None,
                          button("End session - upload report later", None, self._end_later)))
@@ -870,7 +931,33 @@ class SessionPage(Page):
         if d and d.get("report_text") and not self.report_text.toPlainText().strip():
             self.report_text.setPlainText(d["report_text"])
         self.demo_btn.setVisible(self.ctx.db.demo)
+        self.report_hint_frame.setVisible(False)
         clear_layout(self.result_box)
+        self.check_clipboard()
+
+    def _paste_and_check(self):
+        text = QGuiApplication.clipboard().text() or ""
+        if not text.strip():
+            warn(self, "Nothing to paste", "The clipboard is empty. In the AI chat, copy the tutor's whole report first "
+                                           "(it contains the session reference), then press this button again.")
+            return
+        self.clip_bar.setVisible(False)
+        self.report_text.setPlainText(text)
+        self._submit()
+
+    def clipboard_has_report(self) -> bool:
+        """True if we're waiting for a report and the clipboard holds one for this session."""
+        if not self.session_id or self.stack.currentIndex() != 3 or self.report_text.toPlainText().strip():
+            return False
+        try:
+            ref = sessions.get_session(self.ctx.db, self.session_id)["session_ref"]
+        except Exception:
+            return False
+        text = QGuiApplication.clipboard().text() or ""
+        return bool(ref) and ref in text and "{" in text
+
+    def check_clipboard(self):
+        self.clip_bar.setVisible(self.clipboard_has_report())
 
     def _autosave(self):
         if self.session_id and self.stack.currentIndex() == 3:

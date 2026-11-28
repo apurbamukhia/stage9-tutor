@@ -61,10 +61,15 @@ QWidget#Sidebar {{ background: {c['side_bg']}; }}
 QLabel#Brand {{ color: {c['side_active_text'] if not high_contrast else '#ffff00'}; font-size: {font_pt + 3}pt; font-weight: 700; padding: 18px 16px 2px 16px; }}
 QLabel#BrandSub {{ color: {c['side_head']}; font-size: {small}pt; padding: 0 16px 14px 16px; }}
 QLabel#NavHead {{ color: {c['side_head']}; font-size: {small}pt; font-weight: 700; letter-spacing: 1px; padding: 14px 16px 4px 16px; }}
-QPushButton#Nav {{ background: transparent; color: {c['side_text']}; border: none; text-align: left; padding: 8px 16px 8px 22px; border-radius: 0; }}
+QPushButton#Nav {{ background: transparent; color: {c['side_text']}; border: none; text-align: left; padding: 12px 16px 12px 22px; border-radius: 0; font-size: {font_pt + 1}pt; }}
+QWidget#GroupTabBar {{ background: {c['bg']}; border-bottom: {bw} solid {c['border']}; }}
+QTabBar#GroupTabs::tab {{ background: transparent; padding: 9px 18px 10px 18px; margin-right: 4px; border: none; color: {c['muted']}; font-size: {font_pt + 0.5}pt; }}
+QTabBar#GroupTabs::tab:hover {{ color: {c['text']}; }}
+QTabBar#GroupTabs::tab:selected {{ color: {c['text']}; border-bottom: 3px solid {c['accent']}; font-weight: 600; }}
 QPushButton#Nav:hover {{ background: {c['side_active']}; color: {c['side_active_text']}; }}
 QPushButton#Nav:checked {{ background: {c['side_active']}; color: {c['side_active_text']}; font-weight: 600; border-left: 3px solid {c['accent'] if not high_contrast else '#000'}; }}
 QLabel#PageTitle {{ font-size: {big}pt; font-weight: 700; }}
+QLabel#BigNumber {{ font-size: {font_pt + 14}pt; font-weight: 700; padding-right: 8px; }}
 QLabel#PageSub {{ color: {c['muted']}; }}
 QLabel#H2 {{ font-size: {h2}pt; font-weight: 700; }}
 QLabel#Muted {{ color: {c['muted']}; }}

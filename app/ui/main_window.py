@@ -1,4 +1,7 @@
-"""Main window: sidebar navigation (Learn / Progress / Review / Settings - Decision 16B)."""
+"""Main window: sidebar navigation (Learn / Progress / Review / Settings - Decision 16B).
+
+v0.3.0: the 13 pages are grouped under 6 sidebar entries; related pages are tabs
+inside a group. Every page keeps its key, so links between pages still work."""
 from __future__ import annotations
 
 import faulthandler
@@ -7,7 +10,7 @@ import time
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
-                               QStackedWidget, QVBoxLayout, QWidget)
+                               QStackedWidget, QTabBar, QVBoxLayout, QWidget)
 
 from app.config import APP_NAME, APP_VERSION
 from app.core import backup, curriculum, demo, repository, scoring, sessions
@@ -21,13 +24,68 @@ from app.ui.pages_review import (CurriculumPage, ErrorLogPage, EvidenceReviewPag
 from app.ui.pages_settings import SettingsPage
 from app.ui.widgets import AppContext, show_error
 
-NAV = [
-    ("LEARN", [("home", "Home"), ("objectives", "Objectives"), ("session", "Session")]),
-    ("PROGRESS", [("progress", "Progress report"), ("history", "Session history"), ("parent", "Parent / teacher")]),
-    ("REVIEW", [("evidence", "Evidence review"), ("issues", "Report issues"), ("verification", "Verification"),
-                ("repository", "Repository"), ("curriculum", "Curriculum"), ("errorlog", "Improvement log")]),
-    ("", [("settings", "Settings")]),
+# Sidebar groups: (group key, sidebar label, [(page key, tab label), ...]). One page = no tabs.
+GROUPS = [
+    ("home", "Home", [("home", "Home")]),
+    ("learn", "Learn", [("session", "Session"), ("objectives", "Objectives")]),
+    ("progress", "Progress", [("progress", "Progress report"), ("history", "Session history"),
+                              ("parent", "Parent / teacher")]),
+    ("review", "Review", [("evidence", "Evidence"), ("issues", "Report issues"), ("verification", "Verification")]),
+    ("library", "Library", [("repository", "Repository"), ("curriculum", "Curriculum"),
+                            ("errorlog", "Improvement log")]),
+    ("settings", "Settings", [("settings", "Settings")]),
 ]
+PAGE_GROUP = {page: g for g, _, pages in GROUPS for page, _ in pages}
+
+
+class GroupPage(QWidget):
+    """Tabs across the top, the existing pages underneath."""
+
+    def __init__(self, window, key: str, tabs: list[tuple[str, str]], pages: dict):
+        super().__init__()
+        self.window_ = window
+        self.keys = [k for k, _ in tabs]
+        self.base_labels = dict(tabs)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.tabs = QTabBar()
+        self.tabs.setObjectName("GroupTabs")
+        self.tabs.setExpanding(False)
+        self.tabs.setDrawBase(False)
+        for _, label in tabs:
+            self.tabs.addTab(label)
+        self.tabs.setVisible(len(tabs) > 1)
+        bar = QWidget()
+        bar.setObjectName("GroupTabBar")
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(20, 10, 20, 0)
+        bl.addWidget(self.tabs)
+        bl.addStretch(1)
+        bar.setVisible(len(tabs) > 1)
+        lay.addWidget(bar)
+        self.stack = QStackedWidget()
+        for k in self.keys:
+            self.stack.addWidget(pages[k])
+        lay.addWidget(self.stack, 1)
+        self._switching = False
+        self.tabs.currentChanged.connect(self._tab_clicked)
+
+    def _tab_clicked(self, i: int):
+        if not self._switching and 0 <= i < len(self.keys):
+            self.window_.show_page(self.keys[i])
+
+    def select(self, page_key: str):
+        i = self.keys.index(page_key)
+        self._switching = True
+        self.tabs.setCurrentIndex(i)
+        self._switching = False
+        self.stack.setCurrentIndex(i)
+
+    def set_count(self, page_key: str, n: int):
+        i = self.keys.index(page_key)
+        base = self.base_labels[page_key]
+        self.tabs.setTabText(i, f"{base} ({n})" if n else base)
 
 
 def apply_theme(app: QApplication, settings) -> None:
@@ -67,22 +125,17 @@ class MainWindow(QMainWindow):
         self.navs: dict[str, QPushButton] = {}
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
-        for head, items in NAV:
-            if head:
-                h = QLabel(head)
-                h.setObjectName("NavHead")
-                sl.addWidget(h)
-            else:
+        for gkey, text, _ in GROUPS:
+            if gkey == "settings":
                 sl.addStretch(1)
-            for key, text in items:
-                btn = QPushButton(text)
-                btn.setObjectName("Nav")
-                btn.setCheckable(True)
-                btn.setCursor(Qt.PointingHandCursor)
-                btn.clicked.connect(lambda _=False, k=key: self.show_page(k))
-                self.group.addButton(btn)
-                self.navs[key] = btn
-                sl.addWidget(btn)
+            btn = QPushButton(text)
+            btn.setObjectName("Nav")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _=False, g=gkey: self.show_group(g))
+            self.group.addButton(btn)
+            self.navs[gkey] = btn
+            sl.addWidget(btn)
         root.addWidget(side)
 
         right = QWidget()
@@ -104,8 +157,13 @@ class MainWindow(QMainWindow):
             "repository": RepositoryPage(ctx), "curriculum": CurriculumPage(ctx), "errorlog": ErrorLogPage(ctx),
             "settings": SettingsPage(ctx),
         }
-        for p in self.pages.values():
-            self.stack.addWidget(p)
+        self.groups: dict[str, GroupPage] = {}
+        self.group_last: dict[str, str] = {}
+        for gkey, _, tabs in GROUPS:
+            gp = GroupPage(self, gkey, tabs, self.pages)
+            self.groups[gkey] = gp
+            self.group_last[gkey] = tabs[0][0]
+            self.stack.addWidget(gp)
         self.status_label = QLabel()
         self.statusBar().addPermanentWidget(self.status_label, 1)
         ctx.navigate.connect(self._navigate)
@@ -122,16 +180,29 @@ class MainWindow(QMainWindow):
         self.update_btn.setVisible(False)
         self.update_btn.clicked.connect(self._open_update)
         self.statusBar().addPermanentWidget(self.update_btn)
+        QApplication.instance().applicationStateChanged.connect(self._app_state)
         self.current = "home"
         self._update_chrome()
         self.show_page("home")
 
     # ----------------------------------------------------------- navigation
+    def show_group(self, gkey: str):
+        """Sidebar click: open the group on the tab used last."""
+        key = self.group_last.get(gkey, gkey)
+        if gkey == "review":
+            # Open the first review tab that has something waiting.
+            counts = self._review_counts()
+            key = next((k for k in ("evidence", "issues", "verification") if counts.get(k)), key)
+        self.show_page(key)
+
     def show_page(self, key: str, args=None):
         self.current = key
-        self.navs[key].setChecked(True)
+        gkey = PAGE_GROUP[key]
+        self.group_last[gkey] = key
+        self.navs[gkey].setChecked(True)
         page = self.pages[key]
-        self.stack.setCurrentWidget(page)
+        self.groups[gkey].select(key)
+        self.stack.setCurrentWidget(self.groups[gkey])
         try:
             if key == "session":
                 if args is not None:
@@ -169,21 +240,25 @@ class MainWindow(QMainWindow):
     def _update_chrome(self):
         db = self.ctx.db
         self.demo_bar.setVisible(db.demo)
-        try:
-            n_ev = len(sessions.pending_evidence(db))
-            n_is = len(sessions.report_issues(db))
-            n_ver = len(repository.verification_queue(db))
-        except Exception:
-            n_ev = n_is = n_ver = 0
-        for key, base, n in (("evidence", "Evidence review", n_ev), ("issues", "Report issues", n_is),
-                             ("verification", "Verification", n_ver)):
-            self.navs[key].setText(f"{base}  ({n})" if n else base)
+        counts = self._review_counts()
+        for key, n in counts.items():
+            self.groups["review"].set_count(key, n)
+        total = sum(counts.values())
+        self.navs["review"].setText(f"Review  ({total})" if total else "Review")
         b = self.ctx.settings.get("backup") or {}
         last = self.ctx.fmt_date(b.get("last_success"), True)
         fail = " - LAST BACKUP FAILED, see Settings" if b.get("last_failure") and (b.get("last_failure") or "") > (b.get("last_success") or "") else ""
         mode = "Demo data" if db.demo else "Real data"
         self.status_label.setText(f"{mode} - last automatic backup: {last}{fail} - data folder: {self.ctx.paths.root} - "
                                   f"v{APP_VERSION} - works offline; AI tutoring needs internet in your browser")
+
+    def _review_counts(self) -> dict[str, int]:
+        db = self.ctx.db
+        try:
+            return {"evidence": len(sessions.pending_evidence(db)), "issues": len(sessions.report_issues(db)),
+                    "verification": len(repository.verification_queue(db))}
+        except Exception:
+            return {"evidence": 0, "issues": 0, "verification": 0}
 
     # ---------------------------------------------------------------- data
     def maybe_backup(self):
@@ -235,6 +310,14 @@ class MainWindow(QMainWindow):
                 if f.exists():
                     f.unlink()
         self.switch_mode(True)
+
+    def _app_state(self, state):
+        """Coming back from the AI website: offer to paste a report that is already on the clipboard."""
+        if state == Qt.ApplicationActive and not self.ctx.closing and self.current == "session":
+            try:
+                self.pages["session"].check_clipboard()
+            except Exception:
+                pass
 
     # ----------------------------------------------------------- updates (v0.2.2)
     def maybe_check_updates(self):

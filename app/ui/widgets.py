@@ -135,6 +135,40 @@ def button(text: str, kind: str | None = None, slot=None, tip: str | None = None
     return b
 
 
+class SegmentBar(QWidget):
+    """Horizontal bar split into coloured segments: [(count, colour), ...] (v0.3.0 Home)."""
+
+    def __init__(self, segments: list[tuple[int, str]], height: int = 14):
+        super().__init__()
+        self.segments = segments
+        self.setFixedHeight(height)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def paintEvent(self, _event):
+        from PySide6.QtGui import QColor, QPainter, QPainterPath
+        total = sum(n for n, _ in self.segments) or 1
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = self.rect()
+        clip = QPainterPath()
+        clip.addRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.setClipPath(clip)
+        x = 0.0
+        for n, colour in self.segments:
+            if n <= 0:
+                continue
+            w = r.width() * n / total
+            p.fillRect(int(round(x)), 0, int(round(x + w)) - int(round(x)), r.height(), QColor(colour))
+            x += w
+        p.end()
+
+
+def legend_dot(colour: str, text: str) -> QLabel:
+    lab = QLabel(f"<span style='color:{colour}; font-size:14pt'>&#9679;</span>&nbsp;{text}")
+    lab.setObjectName("Small")
+    return lab
+
+
 def chip(text: str, key: str, hc: bool) -> QLabel:
     bg, fg = theme.status_colors(hc).get(key, ("#eee", "#333"))
     lab = QLabel(text)

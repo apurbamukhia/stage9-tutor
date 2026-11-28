@@ -86,6 +86,32 @@ app.processEvents()
 shot("session_5_summary")
 assert sp.stack.currentIndex() == 4, "summary step not reached"
 
+# --- v0.3.0 one-click hand-off: copy & open the AI, then paste the report from the clipboard
+from PySide6.QtGui import QDesktopServices, QGuiApplication  # noqa: E402
+_opened = []
+QDesktopServices.openUrl = staticmethod(lambda url: _opened.append(url.toString()) or True)
+visit("session", {"subject": "MATH"})
+sp._create()
+sp._to_prompt()
+sp._copy_and_open()
+app.processEvents()
+if not (sp.stack.currentIndex() == 3 and _opened and
+        QGuiApplication.clipboard().text() == sp.prompt_text.toPlainText()):
+    errors.append("copy & open did not copy the prompt, open the AI and move to the report step")
+shot("handoff_1_after_copy_open")
+QGuiApplication.clipboard().setText("Great work today!\n" + demo.sample_report(db, sp.session_id, "good"))
+sp.check_clipboard()
+app.processEvents()
+if not sp.clip_bar.isVisible():
+    errors.append("report on the clipboard was not offered")
+shot("handoff_2_clipboard_offer")
+sp._paste_and_check()
+app.processEvents()
+if sp.stack.currentIndex() != 4:
+    errors.append("paste report & check did not reach the summary")
+shot("handoff_3_summary")
+QGuiApplication.clipboard().setText("")
+
 # invalid report path
 visit("session", {"subject": "SCI"})
 sp._create()
