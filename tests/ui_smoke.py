@@ -269,6 +269,45 @@ except Exception as exc:  # noqa: BLE001
     traceback.print_exc()
     errors.append(f"dialogs: {exc}")
 
+# --- 0.5.0: revision planner on Home; Start opens the session with objective and type chosen
+try:
+    from app.core import planner as _planner
+    from PySide6.QtWidgets import QPushButton as _QPB
+    visit("home")
+    shot("v050_home_week_plan")
+    settings.set("planner", {"enabled": True, "sessions_per_day": 6})   # earlier steps used up today's slots
+    visit("home")
+    today = _planner.today_items(db, settings)
+    starts = [b for b in win.pages["home"].findChildren(_QPB) if b.text() == "Start"]
+    if not today:
+        errors.append("planner: no items planned for today in demo data")
+    elif len(starts) != sum(1 for i in today if not i.done):
+        errors.append(f"planner: {len(starts)} Start buttons for {len(today)} items")
+    else:
+        first = next(i for i in today if not i.done)
+        starts[0].click()
+        app.processEvents()
+        sp = win.pages["session"]
+        if sp.type_combo.currentData() != first.session_type:
+            errors.append(f"planner: session type {sp.type_combo.currentData()} != {first.session_type}")
+        shot("v050_start_from_plan")
+    settings.set("planner", {"enabled": True, "sessions_per_day": 3})
+    visit("home")
+    shot("v050_home_three_a_day")
+    visit("settings")
+    sp_set = win.pages["settings"]
+    sp_set.pl_on.setChecked(False)
+    import app.ui.pages_settings as _ps
+    _ps.info = lambda *a, **k: None
+    sp_set._save_planner()
+    visit("home")
+    if any(b.text() == "Start" for b in win.pages["home"].findChildren(_QPB)):
+        errors.append("planner: still shown after turning it off")
+    settings.set("planner", {"enabled": True, "sessions_per_day": 2})
+except Exception as exc:  # noqa: BLE001
+    import traceback
+    errors.append(f"planner: {exc} {traceback.format_exc()}")
+
 # --- switch to real (empty) data and back
 win.switch_mode(False)
 visit("home")

@@ -1,4 +1,4 @@
-# Stage 9 Tutor - version 0.4.0
+# Stage 9 Tutor - version 0.5.0
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -172,6 +172,9 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.5.0** - Revision planner: a 'This week' card on Home with today's plan (Start buttons open the session
+  with objective and type chosen) and a Mon-Sun strip; revision on its due day, subjects rotated, rest day kept free.
+  Settings > Revision planner (on/off, sessions per day). Worked out fresh each time - no new stored data.
 - **0.4.0** - Batch adding of books and tests: multi-file import (and drag-and-drop) with one checkable
   table of guessed details; *Process with AI* queue that splits sources into ~30,000-character parts,
   copies each part's extraction prompt, stores the pasted answer and moves on; progress is recorded per

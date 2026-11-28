@@ -7,12 +7,12 @@ from datetime import datetime
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
-                               QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QPlainTextEdit, QProgressBar, QSpinBox, QStackedWidget, QTabWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
-from app.config import PROVIDERS, SUBJECTS
-from app.core import curriculum, demo, pathway, repository, scoring, sessions
+from app.config import PROVIDERS, SUBJECT_NAMES, SUBJECTS
+from app.core import planner, curriculum, demo, pathway, repository, scoring, sessions
 from app.core.prompts import ENGLISH_SPEC_DEFAULT, SESSION_TYPES, default_plan
 from app.ui import theme
 from app.ui.guided_form import GuidedReportDialog
@@ -76,6 +76,12 @@ class HomePage(Page):
                 lay.addWidget(label(f"...and {len(missing) - 6} more in Session history (filter: report missing).", "Small"))
             lay.addLayout(hrow(None, button("Upload a report and find its session...", None, lambda: self._upload(None))))
             self.dyn.addWidget(f)
+        if planner.config(self.ctx.settings).get("enabled", True):
+            try:
+                self.dyn.addWidget(self._week_card())
+            except Exception as exc:  # noqa: BLE001 - the plan must never stop Home from showing
+                from app.logging_setup import log_error
+                log_error("Week plan could not be shown", exc)
         grid = QGridLayout()
         grid.setSpacing(14)
         for col, (code, name, ccode) in enumerate(SUBJECTS):
@@ -97,6 +103,83 @@ class HomePage(Page):
                                              lambda _=False, k=first: self.ctx.navigate.emit(k, None))))
         else:
             self.dyn.addWidget(label("Nothing is waiting for review.", "Muted"))
+
+    SHORT = {"MATH": "Maths", "ENG": "English", "SCI": "Science"}
+    KIND_COLOURS = {"Revise": "provisional", "Fix a gap": "needs_review", "Confirm mastery": "confirmed",
+                    "Practise": "practising", "New": "introduced", "Done": "confirmed"}
+
+    def _kind_chip(self, kind: str) -> QLabel:
+        return chip(kind, self.KIND_COLOURS.get(kind, "not_started"), self.ctx.hc)
+
+    def _week_card(self):
+        """v0.5.0 revision planner: today's plan with Start buttons, then the whole week at a glance."""
+        days = planner.week_plan(self.ctx.db, self.ctx.settings)
+        cfg = planner.config(self.ctx.settings)
+        today = next(d for d in days if d.is_today)
+        f, lay = card()
+        head = QHBoxLayout()
+        t = QLabel("This week")
+        t.setObjectName("H2")
+        head.addWidget(t)
+        head.addStretch(1)
+        wb = self.ctx.settings.get("wellbeing") or {}
+        rest = (["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][int(wb.get("rest_day", 6))]
+                if wb.get("enabled", True) else "none")
+        head.addWidget(label(f"{cfg['sessions_per_day']} session(s) a day - rest day: {rest} - the plan adapts as results "
+                             "come in", "Small", False))
+        head.addWidget(button("Change", None, lambda: self.ctx.navigate.emit("settings", None),
+                              "Sessions per day and the rest day are in Settings"))
+        lay.addLayout(head)
+        # Today
+        lay.addWidget(label(f"<b>Today - {today.day:%A %d %B}</b>", None, False))
+        if today.rest:
+            lay.addWidget(label("Rest day - nothing planned. Rest is part of learning.", "Muted"))
+        elif not today.items:
+            lay.addWidget(label("Nothing planned for today.", "Muted"))
+        elif all(it.done for it in today.items):
+            lay.addWidget(label("Today's plan is done - well done. Anything more today is optional.", "Muted"))
+        for it in today.items:
+            row = QHBoxLayout()
+            row.setSpacing(10)
+            row.addWidget(self._kind_chip("Done" if it.done else it.kind))
+            text = it.lo_text if len(it.lo_text) <= 110 else it.lo_text[:107].rsplit(" ", 1)[0] + "..."
+            lab = label(f"<b>{SUBJECT_NAMES.get(it.subject, it.subject)}</b> \u00b7 {it.lo_code} - {text}", None)
+            lab.setToolTip(it.reason)
+            row.addWidget(lab, 1)
+            if it.done:
+                row.addWidget(label("Done", "Muted", False))
+            else:
+                row.addWidget(button("Start", "Primary", lambda _=False, i=it: self.ctx.navigate.emit(
+                    "session", {"subject": i.subject, "lo_id": i.lo_id, "session_type": i.session_type}), it.reason))
+            lay.addLayout(row)
+        # The week
+        strip = QGridLayout()
+        strip.setHorizontalSpacing(8)
+        for col, d in enumerate(days):
+            box = QFrame()
+            box.setObjectName("DayToday" if d.is_today else "Day")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(8, 6, 8, 6)
+            bl.setSpacing(2)
+            bl.addWidget(label(f"<b>{d.day:%a}</b> {d.day:%d}", None, False))
+            if d.past:
+                bl.addWidget(label(f"{d.sessions_done} session(s) done" if d.sessions_done else "No sessions", "Small"))
+            elif d.rest:
+                bl.addWidget(label("Rest day", "Small"))
+            else:
+                for it in d.items:
+                    word = "Done" if it.done else it.kind
+                    small = label(f"{self.SHORT.get(it.subject, it.subject)} \u00b7 {word}", "Small", False)
+                    small.setToolTip(f"{it.lo_code} - {it.lo_text}\n{it.reason}")
+                    bl.addWidget(small)
+                if not d.items:
+                    bl.addWidget(label("-", "Small"))
+            bl.addStretch(1)
+            strip.addWidget(box, 0, col)
+            strip.setColumnStretch(col, 1)
+        lay.addSpacing(4)
+        lay.addLayout(strip)
+        return f
 
     BAR = {"confirmed": "#2e9e5b", "provisional": "#9fd8b1", "learning": "#f0b429", "review": "#e5604d",
            "not_started": "#dde1e8"}
@@ -531,6 +614,8 @@ class SessionPage(Page):
             if i >= 0:
                 self.subj.setCurrentIndex(i)
         self._load_choices(args.get("lo_id"))
+        if args.get("session_type"):
+            self.type_combo.setCurrentIndex(max(0, self.type_combo.findData(args["session_type"])))
         self.go(0)
 
     def refresh(self):

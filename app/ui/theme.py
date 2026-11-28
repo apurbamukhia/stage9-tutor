@@ -106,6 +106,8 @@ QListWidget#Cards::item {{ background: transparent; border: none; }}
 QListWidget#Cards::item:selected {{ background: transparent; }}
 QFrame#SourceCard {{ background: {c['panel']}; border: {bw} solid {c['border']}; border-radius: 10px; }}
 QFrame#SourceCard[selected="true"] {{ border: 2px solid {c['accent']}; background: {c['sel']}; }}
+QFrame#Day {{ background: {c['bg']}; border: {bw} solid {c['border']}; border-radius: 6px; }}
+QFrame#DayToday {{ background: {c['sel']}; border: 2px solid {c['accent']}; border-radius: 6px; }}
 QLabel#CardTitle {{ font-weight: 700; font-size: {font_pt + 1}pt; }}
 QLabel#Chip {{ border-radius: 9px; padding: 2px 9px; font-size: {small}pt; font-weight: 600; }}
 QTabWidget::pane {{ border: {bw} solid {c['border']}; border-radius: 6px; background: {c['panel']}; top: -1px; }}

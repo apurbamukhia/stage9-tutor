@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QListWidget, QRadioButton, QSpinBox, QVBoxLayout)
 
 from app.config import APP_VERSION, PROVIDERS, SUBJECTS, set_data_dir
-from app.core import backup, curriculum, export, repository
+from app.core import backup, curriculum, export, planner, repository
 from app.db.connection import integrity_check, now_iso
 from app.ui.widgets import (AppContext, Page, Table, ask, banner, button, card, hrow, info, label, show_error, warn)
 
@@ -194,6 +194,24 @@ class SettingsPage(Page):
         lay.addLayout(hrow(None, button("Save", "Primary", self._save_wb)))
         self.body.addWidget(f)
 
+        # Revision planner (v0.5.0)
+        f, lay = card("Revision planner")
+        pl = {**planner.DEFAULTS, **(s.get("planner") or {})}
+        self.pl_on = QCheckBox("Show a weekly plan on Home that mixes new objectives with due revision")
+        self.pl_on.setChecked(bool(pl.get("enabled", True)))
+        self.pl_n = QSpinBox()
+        self.pl_n.setRange(1, 4)
+        self.pl_n.setValue(int(pl.get("sessions_per_day", 2)))
+        form = QFormLayout()
+        form.addRow("", self.pl_on)
+        form.addRow("Sessions per study day", self.pl_n)
+        lay.addLayout(form)
+        lay.addWidget(label("The rest day comes from Wellbeing above. Revision checks are placed on the day they fall "
+                            "due; the rest is filled from the recommended next objectives. The plan is worked out "
+                            "fresh each time, so it adapts as results come in. Nothing is stored.", "Small"))
+        lay.addLayout(hrow(None, button("Save", "Primary", self._save_planner)))
+        self.body.addWidget(f)
+
         # Diagnostics and deletion
         f, lay = card("Diagnostics and deletion")
         lay.addLayout(hrow(button("Open log folder", None, lambda: self._open(ctx.paths.logs)),
@@ -290,6 +308,12 @@ class SettingsPage(Page):
         self._audit("wellbeing", self.ctx.settings.get("wellbeing"), new)
         self.ctx.settings.set("wellbeing", new)
         info(self, "Saved", "Wellbeing settings saved.")
+
+    def _save_planner(self):
+        new = {"enabled": self.pl_on.isChecked(), "sessions_per_day": self.pl_n.value()}
+        self._audit("planner", self.ctx.settings.get("planner"), new)
+        self.ctx.settings.set("planner", new)
+        info(self, "Saved", "Planner settings saved. Home shows the new plan.")
 
     def _mv(self, d):
         r = self.hier.currentRow()

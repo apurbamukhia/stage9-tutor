@@ -15,12 +15,20 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.5.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.5.0": [
+        "Revision planner: Home now shows 'This week' - what to do today, with a Start button for each item, and "
+        "the rest of the week at a glance. It mixes new objectives with revision checks on the day they fall due, "
+        "rotates the subjects, and keeps your rest day free.",
+        "Start opens the session with the objective and the right session type already chosen.",
+        "The plan is worked out fresh from your results each time, so it adapts as you go. Choose how many sessions "
+        "a day (1-4) or turn it off in Settings > Revision planner. Nothing new is stored in your data.",
+    ],
     "0.4.0": [
         "Add many books and tests at once: choose several files with 'Import files...' or drag them onto the "
         "Repository page. One form lists every file with its title (from the file name) and guessed subject, role, "
@@ -153,6 +161,7 @@ DEFAULT_SETTINGS: dict = {
         "worksheet",
         "other",
     ],
+    "planner": {"enabled": True, "sessions_per_day": 2},
     "wellbeing": {
         "enabled": True,
         "rest_day": 6,  # Monday=0 ... Sunday=6
