@@ -12,11 +12,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QVBoxLayout, QWidget)
 
 from app.config import PROVIDERS, SUBJECT_NAMES, SUBJECTS
-from app.core import planner, curriculum, demo, pathway, repository, scoring, sessions
+from app.core import chapters, curriculum, demo, pathway, planner, repository, scoring, sessions
 from app.core.prompts import ENGLISH_SPEC_DEFAULT, SESSION_TYPES, default_plan
 from app.ui import theme
 from app.ui.guided_form import GuidedReportDialog
-from app.ui.widgets import (AppContext, Page, SegmentBar, Table, ask, banner, button, card, chip, clear_layout,
+from app.ui.widgets import (AppContext, ChoiceCard, Page, SegmentBar, Table, ask, banner, button, card, chip, clear_layout,
                             copy_to_clipboard, hrow, info, label, legend_dot, show_error, status_key, status_text, warn)
 
 
@@ -627,21 +627,43 @@ class SessionPage(Page):
         w = QWidget()
         v = QVBoxLayout(w)
         v.setSpacing(12)
-        self.subj = QComboBox()
+        # v0.6.2: choose by subject -> strand -> chapter -> objective, with coverage and level on every card.
+        self.subj = QComboBox()                      # kept as the single source of the chosen subject
         for c, n, _ in SUBJECTS:
             self.subj.addItem(n, c)
         self.subj.currentIndexChanged.connect(lambda: self._load_choices())
-        f, lay = card("Subject")
-        lay.addWidget(self.subj)
-        lay.addWidget(label("One subject per session. To switch subject, finish or leave this session and start a new one.", "Small"))
-        v.addWidget(f)
-        f, lay = card("Recommended next steps")
-        lay.addWidget(label("Based on accepted evidence, verified prerequisites and the curriculum order. You can choose "
-                            "something else - the choice and your reason are recorded.", "Muted"))
-        self.rec_list = QListWidget()
-        self.rec_list.setMinimumHeight(170)
-        self.rec_list.currentRowChanged.connect(self._rec_selected)
-        lay.addWidget(self.rec_list)
+        self.subj.setVisible(False)
+        f, lay = card("What do you want to learn?")
+        self.subj_btns = {}
+        row = QHBoxLayout()
+        for c, n, _ in SUBJECTS:
+            b = button(n, None, lambda _=False, code=c: self.subj.setCurrentIndex(self.subj.findData(code)))
+            b.setCheckable(True)
+            b.setMinimumWidth(140)
+            self.subj_btns[c] = b
+            row.addWidget(b)
+        row.addStretch(1)
+        row.addWidget(self.subj)
+        lay.addLayout(row)
+        self.suggest_row = QHBoxLayout()
+        lay.addLayout(self.suggest_row)
+        self.strand_title = label("", "CardTitle", False)
+        lay.addWidget(self.strand_title)
+        self.strand_grid = QGridLayout()
+        self.strand_grid.setSpacing(10)
+        lay.addLayout(self.strand_grid)
+        self.chapter_title = label("", "CardTitle", False)
+        lay.addWidget(self.chapter_title)
+        self.chapter_grid = QGridLayout()
+        self.chapter_grid.setSpacing(10)
+        lay.addLayout(self.chapter_grid)
+        self.lo_title = label("", "CardTitle", False)
+        lay.addWidget(self.lo_title)
+        self.lo_box = QVBoxLayout()
+        self.lo_box.setSpacing(6)
+        lay.addLayout(self.lo_box)
+        lay.addWidget(label("Suggestions come from your accepted evidence, verified prerequisites and the curriculum "
+                            "order. You can choose anything - your choice and reason are recorded.", "Small"))
         v.addWidget(f)
         f, lay = card("Session")
         form = QFormLayout()
@@ -668,54 +690,187 @@ class SessionPage(Page):
         v.addLayout(hrow(None, button("Next: plan the session", "Primary", self._create)))
         v.addStretch(1)
         self.stack.addWidget(w)
+        self.ov: list = []
+        self.sel_strand: str | None = None
+        self.sel_topic: int | None = None
+
+    LEVEL_KEY = {"Not started": "not_started", "Getting started": "introduced", "Developing": "practising",
+                 "Secure": "provisional", "Mastered": "confirmed", "No objectives": "not_started"}
+
+    def _bar(self, g) -> SegmentBar:
+        col = HomePage.BAR_HC if self.ctx.hc else HomePage.BAR
+        c = g.counts
+        return SegmentBar([(c["mastered"], col["confirmed"]), (c["provisional"], col["provisional"]),
+                           (c["learning"], col["learning"]), (c["review"], col["review"]),
+                           (c["not_started"], col["not_started"])], height=10)
+
+    def _group_card(self, g, selected: bool, on_click) -> ChoiceCard:
+        cc = ChoiceCard()
+        cc.set_selected(selected)
+        cc.clicked.connect(on_click)
+        lay = QVBoxLayout(cc)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(5)
+        top = QHBoxLayout()
+        t = label(g.name, "CardTitle")
+        top.addWidget(t, 1)
+        score, word = g.level
+        top.addWidget(chip(word, self.LEVEL_KEY.get(word, "not_started"), self.ctx.hc), 0, Qt.AlignTop)
+        lay.addLayout(top)
+        lay.addWidget(self._bar(g))
+        extra = []
+        if g.counts["mastered"]:
+            extra.append(f"{g.counts['mastered']} mastered")
+        if g.counts["review"]:
+            extra.append(f"{g.counts['review']} to review")
+        if g.due:
+            extra.append(f"<b>{g.due} revision due</b>")
+        if g.suggested:
+            extra.append("<b>&#9733; suggested</b>")
+        lay.addWidget(label(f"<b>{g.coverage}%</b> covered - {g.started} of {g.total} objectives started"
+                            + ("<br>" + " &middot; ".join(extra) if extra else ""), "Small"))
+        for child in cc.findChildren(QLabel):
+            child.setTextInteractionFlags(Qt.NoTextInteraction)   # clicks go to the card
+        return cc
+
+    def _lo_card(self, o: dict, selected: bool) -> ChoiceCard:
+        cc = ChoiceCard()
+        cc.set_selected(selected)
+        cc.clicked.connect(lambda oid=o["lo_id"]: self._select_lo(oid, set_type=True))
+        lay = QHBoxLayout(cc)
+        lay.setContentsMargins(12, 8, 12, 8)
+        text = label(f"<b>{o['lo_code']}</b> &nbsp; {o['lo_text']}", None)
+        lay.addWidget(text, 1)
+        right = QVBoxLayout()
+        right.setSpacing(3)
+        right.addWidget(chip(status_text(o), status_key(o), self.ctx.hc), 0, Qt.AlignRight)
+        if o.get("rec"):
+            tag = ("\u2605 " if o.get("suggested") else "") + o["rec"]["action"]
+            right.addWidget(label(tag, "Small", False), 0, Qt.AlignRight)
+            cc.setToolTip(o["rec"]["reason"])
+        elif o.get("retention_status") == "due":
+            right.addWidget(label("Revision due", "Small", False), 0, Qt.AlignRight)
+        lay.addLayout(right)
+        for child in cc.findChildren(QLabel):
+            child.setTextInteractionFlags(Qt.NoTextInteraction)
+        return cc
+
+    @staticmethod
+    def _grid(grid: QGridLayout, widgets: list, cols: int = 3) -> None:
+        clear_layout(grid)
+        for i, wdg in enumerate(widgets):
+            grid.addWidget(wdg, i // cols, i % cols)
+        for c in range(cols):
+            grid.setColumnStretch(c, 1)
+
+    def _find(self, lo_id):
+        for s in self.ov:
+            for ch in s.chapters:
+                for o in ch.objectives:
+                    if o["lo_id"] == lo_id:
+                        return s, ch, o
+        return None, None, None
+
+    def _render_cards(self):
+        strand = next((s for s in self.ov if s.name == self.sel_strand), None)
+        chapter = next((c for c in (strand.chapters if strand else []) if c.topic_id == self.sel_topic), None)
+        lo_id = self.lo_combo.currentData()
+        self.strand_title.setText("Strands" if self.ov else "")
+        self._grid(self.strand_grid, [self._group_card(s, s is strand, lambda n=s.name: self._pick_strand(n))
+                                      for s in self.ov])
+        self.chapter_title.setText(f"Chapters in {strand.name}" if strand else "")
+        self._grid(self.chapter_grid, [self._group_card(c, c is chapter, lambda t=c.topic_id: self._pick_chapter(t))
+                                       for c in (strand.chapters if strand else [])])
+        clear_layout(self.lo_box)
+        self.lo_title.setText(f"Objectives in {chapter.name}" if chapter else "")
+        for o in (chapter.objectives if chapter else []):
+            self.lo_box.addWidget(self._lo_card(o, o["lo_id"] == lo_id))
+        clear_layout(self.suggest_row)
+        tops = [r for r in self.recs[:3]]
+        if tops:
+            self.suggest_row.addWidget(label("<b>Suggested next:</b>", None, False))
+            for r in tops:
+                b = button(f"{r['action']} - {r['lo_code']}", None,
+                           lambda _=False, oid=r["lo_id"]: self._select_lo(oid, set_type=True), r["reason"])
+                self.suggest_row.addWidget(b)
+            self.suggest_row.addStretch(1)
+
+    def _pick_strand(self, name: str):
+        self.sel_strand = name
+        strand = next(s for s in self.ov if s.name == name)
+        # open the chapter with the best suggestion, else the first one that is not mastered
+        ch = (next((c for c in strand.chapters if c.suggested), None)
+              or next((c for c in strand.chapters if c.level[1] != "Mastered"), None) or strand.chapters[0])
+        self.sel_topic = ch.topic_id
+        best = min((o for o in ch.objectives if o.get("rec")), key=lambda o: o["rec"]["rank"], default=None)
+        best = best or next((o for o in ch.objectives if chapters.bucket(o) != "mastered"), ch.objectives[0])
+        self._select_lo(best["lo_id"], set_type=True)
+
+    def _pick_chapter(self, topic_id: int):
+        self.sel_topic = topic_id
+        _, ch, _ = next(((s, c, None) for s in self.ov for c in s.chapters if c.topic_id == topic_id), (None, None, None))
+        if ch:
+            best = min((o for o in ch.objectives if o.get("rec")), key=lambda o: o["rec"]["rank"], default=None)
+            best = best or next((o for o in ch.objectives if chapters.bucket(o) != "mastered"), ch.objectives[0])
+            self._select_lo(best["lo_id"], set_type=True)
+
+    def _select_lo(self, lo_id, set_type: bool = False):
+        s, ch, o = self._find(lo_id)
+        if not o:
+            return
+        self.sel_strand, self.sel_topic = s.name, ch.topic_id
+        self.lo_combo.blockSignals(True)
+        self.lo_combo.setCurrentIndex(max(0, self.lo_combo.findData(lo_id)))
+        self.lo_combo.blockSignals(False)
+        if set_type:
+            self.type_combo.setCurrentIndex(max(0, self.type_combo.findData(o["session_type"])))
+        self._render_cards()
+        self._lo_changed(render=False)
 
     def _load_choices(self, lo_id: int | None = None):
         db = self.ctx.db
         code = self.subj.currentData()
+        for c, b in self.subj_btns.items():
+            b.setChecked(c == code)
         self.recs = pathway.recommend(db, code)
-        self.rec_list.blockSignals(True)
-        self.rec_list.clear()
-        for r in self.recs:
-            it = QListWidgetItem(f"{r['action']}: {r['lo_code']} - {r['lo_text'][:90]}\n    {r['reason']}")
-            self.rec_list.addItem(it)
-        self.rec_list.blockSignals(False)
+        self.ov = chapters.overview(db, code)
         self.lo_combo.blockSignals(True)
         self.lo_combo.clear()
-        for o in curriculum.objectives(db, code):
-            self.lo_combo.addItem(f"{o['lo_code']} - {o['lo_text'][:80]}  [{status_text(o)}]", o["lo_id"])
+        for s in self.ov:
+            for ch in s.chapters:
+                for o in ch.objectives:
+                    self.lo_combo.addItem(f"{o['lo_code']} - {o['lo_text'][:80]}  [{status_text(o)}]", o["lo_id"])
         self.lo_combo.blockSignals(False)
         prov = (self.ctx.settings.get("providers") or {}).get(code, "chatgpt")
         self.provider.setCurrentIndex(max(0, self.provider.findData(prov)))
-        if lo_id:
-            self.lo_combo.setCurrentIndex(max(0, self.lo_combo.findData(lo_id)))
-            match = next((i for i, r in enumerate(self.recs) if r["lo_id"] == lo_id), None)
-            if match is not None:
-                self.rec_list.setCurrentRow(match)
-            self._lo_changed()
-        elif self.recs:
-            self.rec_list.setCurrentRow(0)
+        target = lo_id or (self.recs[0]["lo_id"] if self.recs else None)
+        if target is None and self.ov:
+            target = self.ov[0].objectives[0]["lo_id"]
+        if target is not None:
+            # a recommendation sets its session type; an objective chosen elsewhere gets a sensible default
+            self._select_lo(target, set_type=True)
         else:
-            self._lo_changed()
+            self.sel_strand = self.sel_topic = None
+            self._render_cards()
+            self._lo_changed(render=False)
         clear_layout(self.wb_box)
         warns = sessions.wellbeing_warnings(db, self.ctx.settings)
         if warns:
             self.wb_box.addWidget(banner("<b>Wellbeing check:</b> " + " ".join(warns) +
                                          " Rest and breaks are part of the plan; you can still continue if you choose.", "warn"))
 
-    def _rec_selected(self, row):
-        if 0 <= row < len(self.recs):
-            r = self.recs[row]
-            self.lo_combo.blockSignals(True)
-            self.lo_combo.setCurrentIndex(max(0, self.lo_combo.findData(r["lo_id"])))
-            self.lo_combo.blockSignals(False)
-            self.type_combo.setCurrentIndex(max(0, self.type_combo.findData(r["session_type"])))
-            self._lo_changed()
-
-    def _lo_changed(self):
+    def _lo_changed(self, *_, render: bool = True):
         clear_layout(self.gap_box)
         lo_id = self.lo_combo.currentData()
         if lo_id is None:
             return
+        if render and self.ov:
+            # chosen from the list: show its strand and chapter too
+            s, ch, o = self._find(lo_id)
+            if o:
+                self.sel_strand, self.sel_topic = s.name, ch.topic_id
+                self.type_combo.setCurrentIndex(max(0, self.type_combo.findData(o["session_type"])))
+                self._render_cards()
         o = curriculum.objective(self.ctx.db, lo_id=lo_id)
         qs = repository.items_for_lo(self.ctx.db, self.ctx.settings, o["lo_code"], ("question",))
         if not qs:

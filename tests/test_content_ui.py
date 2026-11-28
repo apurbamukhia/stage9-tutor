@@ -198,3 +198,43 @@ def test_manual_paste_refuses_the_prompt_itself(tmp_path, quiet, monkeypatch):
     win.ctx.closing = True
     db.close()
     win.hide()
+
+
+def test_choose_by_strand_chapter_and_objective_cards(tmp_path, quiet):
+    """0.6.2: Session > Choose works from cards and shows coverage and level on each."""
+    from app.ui.widgets import ChoiceCard
+    app = QApplication.instance() or QApplication([])
+    win = _window(tmp_path / "pc")
+    db = win.ctx.db
+    curriculum.load_curriculum(db, {"source_ref": "t", "subjects": [{"subject_code": "SCI", "topics": [
+        {"topic_name": "Biology: Structure and function", "objectives": [
+            {"lo_code": "9Bs.01", "lo_text": "Cells and tissues"}, {"lo_code": "9Bs.02", "lo_text": "Organs"}]},
+        {"topic_name": "Chemistry: Changes to materials", "objectives": [
+            {"lo_code": "9Cc.01", "lo_text": "Word equations"}]},
+        {"topic_name": "Earth and Space: Planet Earth", "objectives": [
+            {"lo_code": "9ESp.01", "lo_text": "Tectonic plates"}]}]}]})
+    st = curriculum.get_student(db)["student_id"]
+    lo = curriculum.objective(db, lo_code="9Bs.01")
+    db.student.execute("UPDATE student_lo_progress SET status='practising' WHERE lo_id=? AND student_id=?",
+                       (lo["lo_id"], st))
+    win.ctx.navigate.emit("session", {"subject": "SCI"})
+    app.processEvents()
+    sp = win.pages["session"]
+    assert [s.name for s in sp.ov] == ["Biology", "Chemistry", "Earth and space"]
+    bio = sp.ov[0]
+    assert bio.coverage == 50 and bio.level[1] == "Getting started"
+    cards = [c for c in sp.findChildren(ChoiceCard) if c.isVisibleTo(sp)]
+    assert len(cards) >= 3 + 1 + 2           # strands + chapters of the chosen strand + its objectives
+    # choose Earth and space from its card: chapter and objective follow, with a sensible session type
+    sp._pick_strand("Earth and space")
+    app.processEvents()
+    assert sp.lo_combo.currentData() == curriculum.objective(db, lo_code="9ESp.01")["lo_id"]
+    assert sp.chapter_title.text() == "Chapters in Earth and space"
+    assert sp.lo_title.text() == "Objectives in Planet Earth"
+    # picking from the objective list keeps the cards in step
+    sp.lo_combo.setCurrentIndex(sp.lo_combo.findData(lo["lo_id"]))
+    app.processEvents()
+    assert sp.sel_strand == "Biology" and sp.type_combo.currentData() == "practice"
+    win.ctx.closing = True
+    db.close()
+    win.hide()

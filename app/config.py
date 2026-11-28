@@ -15,12 +15,21 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.6.1"
+APP_VERSION = "0.6.2"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.6.2": [
+        "Choosing what to learn is now done with cards: pick the subject, then a strand (Science: Biology, Chemistry, "
+        "Physics, Earth and space ...; English: Reading, Writing; Maths: Number, Algebra, Geometry and measure, "
+        "Statistics and probability), then a chapter, then the objective.",
+        "Every card shows how much is covered and the level you are at (Not started, Getting started, Developing, "
+        "Secure, Mastered), with a coloured bar, mastered and to-review counts, revision due and a star where the "
+        "app suggests going next. Choosing a card sets the right kind of session for it.",
+        "The three best suggestions are still one click away at the top.",
+    ],
     "0.6.1": [
         "Studio, hands-free: after you import files the AI queue opens by itself. Paste the prompt into a new chat, and "
         "when the AI replies just press its Copy button - the answer is stored at once and the next prompt is already "

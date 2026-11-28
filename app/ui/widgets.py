@@ -165,6 +165,27 @@ class SegmentBar(QWidget):
         p.end()
 
 
+class ChoiceCard(QFrame):
+    """A clickable card that can be selected (v0.6.2: strands, chapters and objectives on the Session page)."""
+    clicked = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("SourceCard")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setProperty("selected", False)
+
+    def set_selected(self, on: bool) -> None:
+        self.setProperty("selected", bool(on))
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(ev)
+
+
 def legend_dot(colour: str, text: str) -> QLabel:
     lab = QLabel(f"<span style='color:{colour}; font-size:14pt'>&#9679;</span>&nbsp;{text}")
     lab.setObjectName("Small")
