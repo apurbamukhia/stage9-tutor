@@ -94,6 +94,8 @@ def apply_theme(app: QApplication, settings) -> None:
     f.setPointSize(pt)
     app.setFont(f)
     app.setStyleSheet(theme.stylesheet(pt, bool(settings.get("high_contrast"))))
+    from app.ui.widgets import Table
+    Table.hc = bool(settings.get("high_contrast"))
 
 
 class MainWindow(QMainWindow):

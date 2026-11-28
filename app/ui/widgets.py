@@ -6,10 +6,11 @@ import traceback
 from datetime import datetime
 
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView, QLabel,
+from PySide6.QtGui import QFont, QFontMetrics, QGuiApplication, QPainter
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QHeaderView, QLabel,
                                QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout, QWidget)
+                               QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableWidgetItem, QVBoxLayout,
+                               QWidget)
 
 from app.config import Paths, Settings
 from app.db.connection import Database
@@ -193,6 +194,65 @@ def status_key(row: dict) -> str:
     return row.get("status") or "not_started"
 
 
+BADGE_ROLE = Qt.UserRole + 41
+
+
+class BadgeDelegate(QStyledItemDelegate):
+    """Draws cells that carry BADGE_ROLE=(background, foreground) as rounded badges (v0.3.1)."""
+
+    def sizeHint(self, option, index):
+        base = super().sizeHint(option, index)
+        from PySide6.QtCore import QRect, QSize
+        if not index.data(BADGE_ROLE):
+            table = self.parent()
+            text = str(index.data(Qt.DisplayRole) or "")
+            if text and isinstance(table, QTableWidget) and table.wordWrap():
+                # Account for the cell padding from the stylesheet so wrapped text is never cut off.
+                width = max(40, table.columnWidth(index.column()) - 22)
+                fm = QFontMetrics(option.font)
+                h = fm.boundingRect(QRect(0, 0, width, 100000), int(Qt.TextWordWrap), text).height() + 16
+                return QSize(base.width(), max(base.height(), h))
+            return base
+        f = QFont(option.font)
+        f.setBold(True)
+        fm = QFontMetrics(f)
+        text = str(index.data(Qt.DisplayRole) or "")
+        return QSize(max(base.width(), fm.horizontalAdvance(text) + 34), max(base.height(), fm.height() + 14))
+
+    def paint(self, painter, option, index):
+        badge = index.data(BADGE_ROLE)
+        if not badge:
+            return super().paint(painter, option, index)
+        from PySide6.QtCore import QRect
+        from PySide6.QtGui import QColor
+        opt = QStyleOptionViewItem(option)
+        self.initStyleOption(opt, index)
+        text = opt.text
+        opt.text = ""
+        widget = opt.widget
+        (widget.style() if widget else QApplication.style()).drawControl(QStyle.CE_ItemViewItem, opt, painter, widget)
+        bg, fg = badge
+        f = QFont(opt.font)
+        f.setBold(True)
+        fm = QFontMetrics(f)
+        avail = opt.rect.width() - 12
+        shown = fm.elidedText(text, Qt.ElideRight, max(20, avail - 16))
+        w = min(fm.horizontalAdvance(shown) + 18, avail)
+        h = fm.height() + 6
+        centered = bool(index.data(Qt.TextAlignmentRole) and (index.data(Qt.TextAlignmentRole) & Qt.AlignHCenter))
+        x = opt.rect.left() + (opt.rect.width() - w) // 2 if centered else opt.rect.left() + 6
+        r = QRect(x, opt.rect.center().y() - h // 2 + 1, w, h)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(bg))
+        painter.drawRoundedRect(r, h / 2, h / 2)
+        painter.setPen(QColor(fg))
+        painter.setFont(f)
+        painter.drawText(r, Qt.AlignCenter, shown)
+        painter.restore()
+
+
 class Table(QTableWidget):
     def __init__(self, headers: list[str], stretch: int | None = None):
         super().__init__(0, len(headers))
@@ -204,20 +264,63 @@ class Table(QTableWidget):
         self.setAlternatingRowColors(True)
         self.setWordWrap(True)
         self.setShowGrid(False)
+        self.verticalHeader().setMinimumSectionSize(32)
+        self.setItemDelegate(BadgeDelegate(self))
         h = self.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.ResizeToContents)
         if stretch is not None:
             h.setSectionResizeMode(stretch, QHeaderView.Stretch)
         h.setHighlightSections(False)
         self.payloads: list = []
+        # Re-measure row heights once column widths settle, so wrapped text is never cut off.
+        from PySide6.QtCore import QTimer
+        self._rows_timer = QTimer(self)
+        self._rows_timer.setSingleShot(True)
+        self._rows_timer.setInterval(60)
+        self._rows_timer.timeout.connect(self.resizeRowsToContents)
+        h.sectionResized.connect(lambda *_: self._rows_timer.start())
+
+    # v0.3.0: easier-to-read tables. Empty markers fade, statuses become coloured badges and
+    # percentages are coloured by band. Presentation only - the values themselves are unchanged.
+    hc = False                       # set by apply_theme
+    EMPTY = {"n/a", "-", "", "not assessed", "none", "unknown"}
+    STATUS_WORDS = {
+        "not started": "not_started", "introduced": "introduced", "practising": "practising",
+        "demonstrated": "demonstrated_understanding", "needs review": "needs_review", "mastery confirmed": "confirmed",
+        "provisional": "provisional", "verified": "confirmed", "usable": "provisional", "unverified": "not_started",
+        "rejected": "needs_review", "retention check due": "due", "open": "practising", "fixed": "confirmed",
+        "completed": "confirmed", "awaiting report": "due", "in progress": "introduced", "prepared": "introduced",
+        "partial": "practising", "abandoned": "not_started", "report missing": "needs_review",
+    }
+
+    def _decorate(self, it: QTableWidgetItem, text: str) -> None:
+        from PySide6.QtGui import QBrush, QColor
+        low = text.strip().lower()
+        colours = theme.status_colors(self.hc)
+        if low in self.EMPTY:
+            it.setForeground(QBrush(QColor("#ffffff" if self.hc else "#9aa1ad")))
+            it.setTextAlignment(Qt.AlignCenter)
+            return
+        key = self.STATUS_WORDS.get(low) or next((v for k, v in self.STATUS_WORDS.items()
+                                                  if low.startswith(k + " ") or low.startswith(k + " (")), None)
+        if key and key in colours and len(text) <= 40:
+            it.setData(BADGE_ROLE, colours[key])
+            return
+        if low.endswith("%") and low[:-1].replace(".", "", 1).isdigit() and len(low) <= 6:
+            pct = float(low[:-1])
+            k = "confirmed" if pct >= 80 else ("practising" if pct >= 60 else "needs_review")
+            it.setTextAlignment(Qt.AlignCenter)
+            it.setData(BADGE_ROLE, colours[k])
 
     def fill(self, rows: list[list], payloads: list | None = None) -> None:
         self.setSortingEnabled(False)
         self.setRowCount(len(rows))
         for r, row in enumerate(rows):
             for c, v in enumerate(row):
-                it = QTableWidgetItem("" if v is None else str(v))
-                it.setToolTip("" if v is None else str(v)[:500])
+                text = "" if v is None else str(v)
+                it = QTableWidgetItem(text)
+                it.setToolTip(text[:500])
+                self._decorate(it, text)
                 self.setItem(r, c, it)
         self.payloads = payloads or []
         self.resizeRowsToContents()

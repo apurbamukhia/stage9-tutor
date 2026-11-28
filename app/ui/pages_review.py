@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QSize, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
-                               QFormLayout, QLineEdit, QPlainTextEdit, QSpinBox, QSplitter, QTabWidget, QTextBrowser,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+                               QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget,
+                               QListWidgetItem, QMenu, QPlainTextEdit, QSpinBox, QSplitter, QTabWidget, QTextBrowser,
                                QVBoxLayout, QWidget)
 
 from app.config import CURRICULUM_EDITION, SUBJECT_NAMES, SUBJECTS
@@ -424,6 +425,66 @@ class ImportDialog(QDialog):
                 "retain_original": self.retain.isChecked()}
 
 
+VER_CHIP = {"verified": "confirmed", "usable": "provisional", "unverified": "not_started", "rejected": "needs_review"}
+LIFE_LABEL = {"retired": "Archived", "excluded": "Deactivated"}
+
+
+class SourceCard(QFrame):
+    """One repository source as a card (v0.3.1)."""
+
+    def __init__(self, r: dict, hc: bool):
+        super().__init__()
+        from app.ui import theme
+        self.setObjectName("SourceCard")
+        self.setProperty("selected", False)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(6)
+        t = QLabel(r["title"] or "(untitled)")
+        t.setObjectName("CardTitle")
+        t.setWordWrap(True)
+        t.setMaximumHeight(48)
+        lay.addWidget(t)
+        bits = [SUBJECT_NAMES.get(r["subject_code"] or "", "No subject"),
+                (r["resource_role"] or "").replace("_", " "), (r["source_type"] or "").replace("_", " ")]
+        if r.get("edition"):
+            bits.append(f"edition {r['edition']}")
+        meta = QLabel(" · ".join(b for b in bits if b))
+        meta.setObjectName("Small")
+        meta.setWordWrap(True)
+        lay.addWidget(meta)
+        if r["revision_no"]:
+            ext = f"Text found on {r['pages_with_text']} of {r['page_count']} pages ({r['extraction_status']})"
+        else:
+            ext = "No file attached"
+        e = QLabel(ext)
+        e.setObjectName("Small")
+        lay.addWidget(e)
+        lay.addStretch(1)
+        chips = QHBoxLayout()
+        chips.setSpacing(6)
+        colours = theme.status_colors(hc)
+
+        def chip_(text, key):
+            c = QLabel(text)
+            c.setObjectName("Chip")
+            bg, fg = colours.get(key, colours["not_started"])
+            c.setStyleSheet(f"background:{bg}; color:{fg};")
+            chips.addWidget(c)
+
+        chip_((r["verification_status"] or "unverified").capitalize(), VER_CHIP.get(r["verification_status"], "not_started"))
+        chip_(f"{r['item_count'] or 0} item(s)", "introduced")
+        if r.get("lifecycle_status") in LIFE_LABEL:
+            chip_(LIFE_LABEL[r["lifecycle_status"]], "due")
+        chips.addStretch(1)
+        lay.addLayout(chips)
+
+    def set_selected(self, on: bool):
+        self.setProperty("selected", on)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+
 class RepositoryPage(Page):
     def __init__(self, ctx: AppContext):
         super().__init__(ctx, "Repository", "Original sources, extracted text and AI-proposed questions. Supported files: "
@@ -453,26 +514,55 @@ class RepositoryPage(Page):
             c.currentIndexChanged.connect(self.refresh)
         self.q.textChanged.connect(self.refresh)
         v.addLayout(hrow(self.subject, self.role, self.vstatus, self.life, self.q))
+        # v0.3.1: sources as cards (default) or the original list. Both stay in step; actions use the selection.
+        self.view_cards = button("Cards", None, lambda: self._set_view("cards"))
+        self.view_list = button("List", None, lambda: self._set_view("list"))
+        for b in (self.view_cards, self.view_list):
+            b.setCheckable(True)
+        self.count_label = label("", "Muted", False)
+        v.addLayout(hrow(self.count_label, None, QLabel("View:"), self.view_cards, self.view_list))
         self.table = Table(["Title", "Subject", "Role", "Type", "Edition", "Rev", "Extraction", "Items", "Verification",
                             "Original"], stretch=0)
         self.table.doubleClicked.connect(self._items)
+        self.table.currentCellChanged.connect(lambda r, *_: self._sync_cards(r))
         v.addWidget(self.table, 1)
-        v.addLayout(hrow(button("Import file...", "Primary", self._import), button("New revision...", None, self._revision),
-                         button("Items...", None, self._items), button("Extraction prompt...", None, self._prompt),
-                         button("Paste AI proposals...", None, self._proposals), None))
+        self.cards = QListWidget()
+        self.cards.setObjectName("Cards")
+        self.cards.setViewMode(QListView.IconMode)
+        self.cards.setResizeMode(QListView.Adjust)
+        self.cards.setMovement(QListView.Static)
+        self.cards.setWrapping(True)
+        self.cards.setSpacing(8)
+        self.cards.setUniformItemSizes(True)
+        self.cards.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.cards.currentRowChanged.connect(self._card_changed)
+        self.cards.itemDoubleClicked.connect(lambda *_: self._items())
+        v.addWidget(self.cards, 1)
         self.vset = QComboBox()
         self.vset.addItems(["unverified", "usable", "verified", "rejected"])
-        v.addLayout(hrow(button("Open original", None, self._open_file), button("Notes...", None, self._notes),
-                         button("Add question...", None, self._add_q), None, self.vset,
-                         button("Set verification", None, self._set_ver)))
-        v.addLayout(hrow(None,
-                         button("Archive (retire)...", None, self._retire,
-                                "Keep it, but leave it out of future sessions; optionally name its replacement"),
-                         button("Deactivate (exclude)", None, self._exclude,
-                                "Keep it, but block all future use"),
-                         button("Reactivate", None, self._reactivate, "Make an archived or deactivated source usable again"),
-                         button("Delete permanently...", "Danger", self._delete,
-                                "Remove an incorrect or accidental upload and all its data")))
+        self.vset.setVisible(False)
+        more = button("More actions", None, None, "Revisions, notes, verification, archive and delete")
+        menu = QMenu(more)
+        menu.addAction("New revision...", self._revision)
+        menu.addAction("Open original file", self._open_file)
+        menu.addAction("Notes...", self._notes)
+        menu.addAction("Add question...", self._add_q)
+        menu.addSeparator()
+        ver = menu.addMenu("Set verification")
+        for status in ("verified", "usable", "unverified", "rejected"):
+            ver.addAction(status.capitalize(), lambda st=status: self._set_ver_to(st))
+        menu.addSeparator()
+        menu.addAction("Archive (retire)...", self._retire)
+        menu.addAction("Deactivate (exclude)", self._exclude)
+        menu.addAction("Reactivate", self._reactivate)
+        menu.addSeparator()
+        menu.addAction("Delete permanently...", self._delete)
+        more.setMenu(menu)
+        v.addLayout(hrow(button("Import file...", "Primary", self._import),
+                         button("Items...", None, self._items, "Questions and passages extracted from this source"),
+                         button("Extraction prompt...", None, self._prompt,
+                                "Copy a prompt that asks an AI to propose questions and objective mappings"),
+                         button("Paste AI proposals...", None, self._proposals), None, more))
         tabs.addTab(w, "Sources")
         # Search tab
         w = QWidget()
@@ -491,9 +581,54 @@ class RepositoryPage(Page):
         v.addWidget(self.results, 1)
         tabs.addTab(w, "Search")
 
+    def _set_view(self, mode: str):
+        self.ctx.settings.set("repository_view", mode)
+        self._apply_view()
+
+    def _apply_view(self):
+        mode = self.ctx.settings.get("repository_view") or "cards"
+        self.view_cards.setChecked(mode == "cards")
+        self.view_list.setChecked(mode == "list")
+        self.cards.setVisible(mode == "cards")
+        self.table.setVisible(mode == "list")
+
+    def _card_changed(self, row: int):
+        for i in range(self.cards.count()):
+            w = self.cards.itemWidget(self.cards.item(i))
+            if w:
+                w.set_selected(i == row)
+        if 0 <= row < self.table.rowCount() and self.table.currentRow() != row:
+            self.table.setCurrentCell(row, 0)
+
+    def _sync_cards(self, row: int):
+        if 0 <= row < self.cards.count() and self.cards.currentRow() != row:
+            self.cards.setCurrentRow(row)
+
+    def _fill_cards(self, rows):
+        self.cards.clear()
+        size = QSize(330, 168)
+        for r in rows:
+            it = QListWidgetItem()
+            it.setSizeHint(size)
+            self.cards.addItem(it)
+            w = SourceCard(r, self.ctx.hc)
+            w.setFixedSize(size - QSize(8, 8))
+            self.cards.setItemWidget(it, w)
+        if not rows:
+            it = QListWidgetItem("No sources match. Use 'Import file...' to add a book, test or worksheet.")
+            it.setFlags(Qt.NoItemFlags)
+            self.cards.addItem(it)
+
+    def _set_ver_to(self, status: str):
+        self.vset.setCurrentText(status)
+        self._set_ver()
+
     def refresh(self):
         rows = repository.list_sources(self.ctx.db, self.subject.currentData(), self.role.currentData(),
                                        self.vstatus.currentData(), self.life.currentData(), self.q.text().strip() or None)
+        self._apply_view()
+        self._fill_cards(rows)
+        self.count_label.setText(f"{len(rows)} source(s)")
         self.table.fill([[r["title"], SUBJECT_NAMES.get(r["subject_code"] or "", "-"), r["resource_role"], r["source_type"],
                           r["edition"] or "unknown", r["revision_no"] or "-",
                           f"{r['extraction_status']} ({r['pages_with_text']}/{r['page_count']} pages)"
@@ -504,7 +639,7 @@ class RepositoryPage(Page):
     def _sel(self):
         r = self.table.selected_payload()
         if not r:
-            info(self, "Choose a source", "Select a source in the table first.")
+            info(self, "Choose a source", "Select a source first (click its card or row).")
         return r
 
     def _import(self):

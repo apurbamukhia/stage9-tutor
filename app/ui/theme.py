@@ -98,7 +98,16 @@ QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QComboBox:focus {{ borde
 QComboBox QAbstractItemView {{ background: {c['panel']}; selection-background-color: {c['sel']}; }}
 QTableWidget, QTreeWidget, QListWidget {{ background: {c['panel']}; border: {bw} solid {c['border']}; border-radius: 6px;
     gridline-color: {c['border']}; selection-background-color: {c['sel']}; selection-color: {c['text']}; alternate-background-color: {c['bg']}; }}
-QHeaderView::section {{ background: {c['bg']}; border: none; border-bottom: {bw} solid {c['border']}; padding: 6px; font-weight: 600; }}
+QHeaderView::section {{ background: {c['bg']}; border: none; border-bottom: {bw} solid {c['border']}; padding: 8px 8px; font-weight: 600; }}
+QTableWidget::item {{ padding: 6px 8px; border-bottom: 1px solid {c['border']}; }}
+QPushButton:checked {{ background: {c['sel']}; border: 2px solid {c['accent']}; font-weight: 600; }}
+QListWidget#Cards {{ background: {c['bg']}; border: none; }}
+QListWidget#Cards::item {{ background: transparent; border: none; }}
+QListWidget#Cards::item:selected {{ background: transparent; }}
+QFrame#SourceCard {{ background: {c['panel']}; border: {bw} solid {c['border']}; border-radius: 10px; }}
+QFrame#SourceCard[selected="true"] {{ border: 2px solid {c['accent']}; background: {c['sel']}; }}
+QLabel#CardTitle {{ font-weight: 700; font-size: {font_pt + 1}pt; }}
+QLabel#Chip {{ border-radius: 9px; padding: 2px 9px; font-size: {small}pt; font-weight: 600; }}
 QTabWidget::pane {{ border: {bw} solid {c['border']}; border-radius: 6px; background: {c['panel']}; top: -1px; }}
 QTabBar::tab {{ background: transparent; padding: 7px 14px; border: none; color: {c['muted']}; }}
 QTabBar::tab:selected {{ color: {c['text']}; border-bottom: 3px solid {c['accent']}; font-weight: 600; }}
