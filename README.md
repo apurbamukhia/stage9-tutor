@@ -1,4 +1,4 @@
-# Stage 9 Tutor - version 0.3.1
+# Stage 9 Tutor - version 0.3.2
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -172,6 +172,10 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.3.2** - Attach original pages: the prompt step cuts the original PDF pages behind the included
+  repository questions and excerpts into `exports/attachments/<session>-pages.pdf` (max 20 pages; old
+  packs tidied after 60 days), adds an *Attached original pages* section to the prompt for each
+  provider, and offers *Show file* so the PDF can be dragged into the AI chat.
 - **0.3.1** - Repository sources as cards (with a Cards / List switch) and a *More actions* menu; tables
   everywhere get spacing, coloured status/score badges, faded empty markers and full wrapped text.
 - **0.3.0** - Navigation reduced from 13 sidebar entries to 6 groups with tabs (Home, Learn, Progress,

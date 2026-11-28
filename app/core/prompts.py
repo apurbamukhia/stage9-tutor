@@ -137,6 +137,7 @@ class PromptInputs:
     approach_change: str | None = None                      # repeated-failure instruction
     exclude_question_keys: list[str] = field(default_factory=list)
     char_limit: int = 30000
+    attachment: list[str] = field(default_factory=list)       # v0.3.2: lines describing attached original pages
 
 
 @dataclass
@@ -145,6 +146,7 @@ class PromptBuild:
     included: list[dict]
     omitted: list[dict]
     template_version: str = PROMPT_TEMPLATE_VERSION
+    pack: object = None          # v0.3.2: attachments.Pack with the original pages to attach, if any
 
     @property
     def chars(self) -> int:
@@ -335,6 +337,7 @@ def build_prompt(inp: PromptInputs) -> PromptBuild:
             "english": _english_spec_lines(inp.english_spec) if inp.subject == "ENG" else [],
             "questions": [q_note] + [_question_block(q, inp.session_type) for q in qs],
             "excerpts": [_excerpt_block(e) for e in exs],
+            "attachment": list(inp.attachment),
             "rules": _rules(inp),
             "report": _report_instructions(inp.provider, example, inp.session_type),
         }
@@ -397,9 +400,11 @@ TITLES = {
     "context": "Session", "objective": "Learning objective", "prerequisites": "Verified prerequisites",
     "evidence": "What the app already knows (relevant evidence only)", "plan": "Session plan",
     "english": "Text specification for original passages and tasks", "questions": "Questions",
-    "excerpts": "Source excerpts", "rules": "Tutoring rules", "report": "End-of-session report",
+    "excerpts": "Source excerpts", "attachment": "Attached original pages", "rules": "Tutoring rules",
+    "report": "End-of-session report",
 }
-ORDER = ["context", "objective", "prerequisites", "evidence", "plan", "english", "questions", "excerpts", "rules", "report"]
+ORDER = ["context", "objective", "prerequisites", "evidence", "plan", "english", "questions", "excerpts", "attachment",
+         "rules", "report"]
 
 
 def _format(provider: str, s: dict) -> str:

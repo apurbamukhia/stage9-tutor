@@ -15,12 +15,20 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.3.1"
+APP_VERSION = "0.3.2"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.3.2": [
+        "Original pages for the AI: when a session uses questions from your uploaded PDFs, the app now makes a small "
+        "PDF of exactly those pages (with their diagrams, graphs and tables). Drag it into the AI chat with the "
+        "prompt - 'Show file' opens the folder with it selected. The prompt tells the tutor to expect it.",
+        "This fixes questions that depend on a figure: until now the tutor only received the extracted text. You can "
+        "turn it off with 'Attach original pages' on the Prompt step. Word, PowerPoint and Excel sources are listed "
+        "so you can attach them whole if needed.",
+    ],
     "0.3.1": [
         "Repository as cards: each book, test or worksheet is a card showing its subject, type, edition, how much "
         "text was found, its verification status and how many items it holds. A Cards / List switch keeps the "

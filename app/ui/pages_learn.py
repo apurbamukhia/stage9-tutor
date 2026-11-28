@@ -789,6 +789,16 @@ class SessionPage(Page):
                            "info"))
         self.prompt_meta = label("", "Muted")
         v.addWidget(self.prompt_meta)
+        # v0.3.2: original pages (with their diagrams) cut into a PDF to attach to the AI chat.
+        self.attach_box = QCheckBox("Attach original pages (diagrams, graphs, tables) as a PDF")
+        self.attach_box.setChecked(bool(self.ctx.settings.get("attach_pages", True)))
+        self.attach_box.toggled.connect(self._attach_toggled)
+        self.attach_frame = banner("", "ok", button("Show file", None, self._show_pack,
+                                                    "Opens the folder with the PDF selected - drag it into the AI chat"))
+        self.attach_label = self.attach_frame.findChild(QLabel)
+        self.attach_frame.setVisible(False)
+        v.addWidget(self.attach_box)
+        v.addWidget(self.attach_frame)
         row = QHBoxLayout()
         self.included = QListWidget()
         self.included.setMaximumHeight(120)
@@ -825,7 +835,8 @@ class SessionPage(Page):
     def _regen(self):
         try:
             self.build = sessions.generate_prompt(self.ctx.db, self.ctx.settings, self.session_id, self.excluded,
-                                                  self.limit.value())
+                                                  self.limit.value(), paths=self.ctx.paths,
+                                                  with_pages=self.attach_box.isChecked())
             sessions.save_prompt(self.ctx.db, self.session_id, self.build)
         except Exception as exc:
             show_error(self, "The prompt could not be generated.", exc)
@@ -838,6 +849,7 @@ class SessionPage(Page):
         nq = sum(1 for i in self.build.included if i["kind"] == "repository question")
         self.prompt_meta.setText(f"{self.build.chars:,} characters - {nq} repository question(s) - template "
                                  f"{self.build.template_version}. The exact prompt is saved with the session.")
+        self._show_pack_status()
         self.included.clear()
         for i in self.build.included:
             it = QListWidgetItem(f"{i['kind']}: {i['ref']} ({i.get('status') or ''})")
@@ -848,6 +860,37 @@ class SessionPage(Page):
             self.omitted.addItem(f"{o['kind']}: {o['ref']} - {o['reason']}")
         for ref in sorted(self.excluded):
             self.omitted.addItem(f"{ref} - left out by you")
+
+    def _attach_toggled(self, on: bool):
+        self.ctx.settings.set("attach_pages", bool(on))
+        if self.session_id:
+            self._regen()
+
+    def _pack(self):
+        return getattr(getattr(self, "build", None), "pack", None)
+
+    def _show_pack_status(self):
+        pack = self._pack()
+        if pack is not None and pack.path:
+            extra = ("<br>" + "<br>".join(pack.notes)) if pack.notes else ""
+            self.attach_label.setText(f"<b>Attach this file to the chat:</b> {pack.path.name} - {pack.page_count} original "
+                                      f"page(s): {pack.summary}. The prompt tells the tutor to expect it.{extra}")
+            self.attach_frame.setVisible(True)
+        else:
+            self.attach_frame.setVisible(False)
+            if self.attach_box.isChecked() and pack is not None and pack.notes:
+                self.prompt_meta.setText(self.prompt_meta.text() + "<br>" + "<br>".join(pack.notes))
+
+    def _show_pack(self):
+        pack = self._pack()
+        if pack is None or not pack.path or not pack.path.exists():
+            return
+        import subprocess
+        import sys
+        if sys.platform == "win32":
+            subprocess.Popen(f'explorer /select,"{pack.path}"')  # noqa: S602,S607 - opens the folder, file selected
+        else:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(pack.path.parent)))
 
     def _exclude(self):
         it = self.included.currentItem()
@@ -876,9 +919,13 @@ class SessionPage(Page):
         self._to_report()
         s = sessions.get_session(self.ctx.db, self.session_id)
         pname = PROVIDERS[s["provider"]]["name"]
+        pack = self._pack()
+        attach = (f" Then drag <b>{pack.path.name}</b> (the original pages) into the chat - press <i>Show file</i>."
+                  if pack is not None and pack.path else "")
         self.report_hint.setText(f"The prompt is copied and {pname} is opening in your browser - paste it into a new chat "
-                                 "with <b>Ctrl+V</b>. When the session is finished, copy the tutor's whole report and press "
-                                 "<b>Paste report &amp; check</b> below.")
+                                 f"with <b>Ctrl+V</b>.{attach} When the session is finished, copy the tutor's whole report "
+                                 "and press <b>Paste report &amp; check</b> below.")
+        self.report_show_file.setVisible(bool(attach))
         self.report_hint_frame.setVisible(True)
 
     def _to_report(self):
@@ -892,7 +939,8 @@ class SessionPage(Page):
         v = QVBoxLayout(w)
         self.report_head = label("", "H2")
         v.addWidget(self.report_head)
-        self.report_hint_frame = banner("", "info")
+        self.report_show_file = button("Show file", None, self._show_pack)
+        self.report_hint_frame = banner("", "info", self.report_show_file)
         self.report_hint = self.report_hint_frame.findChild(QLabel)
         self.report_hint_frame.setVisible(False)
         v.addWidget(self.report_hint_frame)

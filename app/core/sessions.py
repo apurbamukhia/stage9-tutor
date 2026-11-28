@@ -140,9 +140,23 @@ def gather_prompt_inputs(db: Database, settings: Settings, session_id: int,
 
 
 def generate_prompt(db: Database, settings: Settings, session_id: int, excluded_refs: set[str] | None = None,
-                    char_limit: int | None = None) -> PromptBuild:
+                    char_limit: int | None = None, paths=None, with_pages: bool = False) -> PromptBuild:
+    """Build the session prompt. With with_pages (v0.3.2), the original pages behind the included repository
+    questions and excerpts are cut into a PDF to attach, and the prompt says so. The pack is on build.pack."""
     inp = gather_prompt_inputs(db, settings, session_id, excluded_refs, char_limit)
-    return build_prompt(inp)
+    build = build_prompt(inp)
+    build.pack = None
+    if with_pages and paths is not None:
+        from app.core import attachments
+        keys = [i["ref"] for i in build.included if i.get("kind") in attachments.ATTACH_KINDS and i.get("ref")]
+        pack = attachments.build_pack(db, paths, inp.session_ref, keys)
+        if pack.path:
+            inp.attachment = attachments.prompt_lines(pack)
+            build = build_prompt(inp)
+            build.included.append({"ref": pack.path.name, "kind": "attachment", "status": f"{pack.page_count} page(s)"})
+            build.template_version = f"{build.template_version}+pages"
+        build.pack = pack
+    return build
 
 
 def save_prompt(db: Database, session_id: int, build: PromptBuild, kind: str = "session") -> None:
