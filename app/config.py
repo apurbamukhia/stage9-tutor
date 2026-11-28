@@ -15,12 +15,22 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.8.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.8.0": [
+        "Brand-new Today and Learn screens, built from the approved design: less text, clear icons, each "
+        "objective with a short name and a colour-coded code badge.",
+        "Light and dark mode - switch with the sun/moon button at the bottom of the sidebar.",
+        "Learn: pick a subject, a strand, a chapter, then an objective on the path - with your progress on each "
+        "step and Start right there.",
+        "Short names for objectives: Library > Curriculum > Short names with AI (copy, paste, done).",
+        "Progress, Review, Library and Settings keep their current screens for now and follow the dark mode; "
+        "their redesign comes next. Settings > Classic layout brings back the old screens if you need them.",
+    ],
     "0.7.0": [
         "A new look: calmer colours, clearer type, a sidebar with icons and review counts, and each subject with its "
         "own colour throughout. Long explanations moved into tooltips.",

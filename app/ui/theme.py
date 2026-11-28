@@ -29,6 +29,20 @@ HIGH_CONTRAST = {
     "info_bg": "#000000", "info_text": "#00ffff", "info_border": "#00ffff",
     "demo_bg": "#000000", "demo_text": "#ff66ff", "demo_border": "#ff66ff", "input_bg": "#000000", "sel": "#333300",
 }
+# v0.8.0: classic pages shown beside the new dark screens use the same "Night study" colours.
+DARK = {
+    "bg": "#0b1020", "panel": "#11182a", "text": "#e9edf5", "muted": "#b7c0d4", "faint": "#95a0b8",
+    "border": "#1f2840", "border_strong": "#2a3452", "hover": "#161f35",
+    "side_bg": "#0a0e1c", "side_text": "#b7c0d4", "side_head": "#95a0b8", "side_active": "#161f35",
+    "side_active_text": "#ffffff", "side_line": "#1f2840",
+    "accent": "#ffd95a", "accent_hover": "#ffe27f", "accent_text": "#1a1500", "accent_soft": "#2a2410",
+    "highlight": "#ffd95a", "highlight_text": "#1a1500",
+    "warn_bg": "#2a2410", "warn_text": "#ffd95a", "warn_border": "#5a4c14",
+    "err_bg": "#2b1418", "err_text": "#f5a3a3", "err_border": "#5a2a2a",
+    "ok_bg": "#0e3024", "ok_text": "#43d399", "ok_border": "#1d5a44",
+    "info_bg": "#18224a", "info_text": "#aec0ff", "info_border": "#2a3a72",
+    "demo_bg": "#1c1630", "demo_text": "#cdb8ff", "demo_border": "#3a2c66", "input_bg": "#0e1424", "sel": "#22305a",
+}
 SUBJECT_COLOURS = {"MATH": "#2350b8", "ENG": "#a23b72", "SCI": "#1f8a70"}
 SUBJECT_COLOURS_HC = {"MATH": "#00ffff", "ENG": "#ff66ff", "SCI": "#7cfc00"}
 
@@ -55,16 +69,16 @@ RETENTION_LABELS = {"n/a": "-", "scheduled": "Check scheduled", "due": "Retentio
                     "retained": "Retained", "declined": "Declined - review"}
 
 
-def palette(high_contrast: bool) -> dict:
-    return HIGH_CONTRAST if high_contrast else STANDARD
+def palette(high_contrast: bool, dark: bool = False) -> dict:
+    return HIGH_CONTRAST if high_contrast else (DARK if dark else STANDARD)
 
 
 def status_colors(high_contrast: bool) -> dict:
     return STATUS_HC if high_contrast else STATUS_STD
 
 
-def stylesheet(font_pt: int, high_contrast: bool) -> str:
-    c = palette(high_contrast)
+def stylesheet(font_pt: int, high_contrast: bool, dark: bool = False) -> str:
+    c = palette(high_contrast, dark)
     title = font_pt + 9
     h2 = font_pt + 4
     h3 = font_pt + 1.5
@@ -74,6 +88,7 @@ def stylesheet(font_pt: int, high_contrast: bool) -> str:
 * {{ font-size: {font_pt}pt; color: {c['text']}; }}
 QMainWindow, QDialog, QWidget#Page, QScrollArea, QScrollArea > QWidget > QWidget {{ background: {c['bg']}; }}
 QWidget#Sidebar {{ background: {c['side_bg']}; }}
+QWidget#LegacyArea {{ background: {c['bg']}; }}
 QLabel#Brand {{ color: {c['side_active_text'] if not high_contrast else '#ffff00'}; font-size: {font_pt + 2.5}pt; font-weight: 600; }}
 QLabel#BrandSub {{ color: {c['side_head']}; font-size: {small}pt; }}
 QLabel#NavHead {{ color: {c['side_head']}; font-size: {small}pt; font-weight: 600; padding: 14px 16px 4px 16px; }}

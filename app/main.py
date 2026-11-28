@@ -129,7 +129,42 @@ def show_upgrade_notice(parent, info: dict) -> None:
                             f"{backup_line}What's new:\n{notes}\n\nYou can see the version any time in Settings > About.")
 
 
+def _prepare_web_engine() -> None:
+    """v0.8.0: Qt WebEngine must be imported, and GL contexts shared, before the QApplication exists.
+    If it is missing or broken the app simply uses the classic screens."""
+    try:
+        from PySide6.QtCore import QCoreApplication, Qt
+        QCoreApplication.setAttribute(Qt.AA_ShareOpenGLContexts, True)
+        import PySide6.QtWebEngineWidgets  # noqa: F401
+    except Exception:  # noqa: BLE001
+        pass
+    extra = os.environ.get("STAGE9_WEB_FLAGS")
+    if extra:   # used by the automatic build check, e.g. "--no-sandbox --disable-gpu"
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "") + " " + extra).strip()
+
+
+def _web_self_test(win, out: str) -> None:
+    """STAGE9_SELFTEST_WEB=<file>: the build check starts the packaged app, waits for the new screens to
+    finish loading, writes ok/fail to <file> and quits. Never used by students."""
+    import time
+    from PySide6.QtWidgets import QApplication as _A
+    start = time.monotonic()
+
+    def poll():
+        ready = bool(getattr(win, "web_ready", False))
+        if ready or time.monotonic() - start > 45:
+            web = getattr(win, "web", None)
+            status = "ok" if ready else ("fail: web screens did not load" if web is not None
+                                         else "fail: web engine unavailable")
+            Path(out).write_text(status, encoding="utf-8")
+            _A.instance().quit()
+            return
+        QTimer.singleShot(250, poll)
+    QTimer.singleShot(250, poll)
+
+
 def main() -> int:
+    _prepare_web_engine()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_ID)
@@ -190,6 +225,8 @@ def main() -> int:
         show_error(win, "An unexpected problem occurred.", ev)
     sys.excepthook = excepthook
     win.show()
+    if os.environ.get("STAGE9_SELFTEST_WEB"):
+        _web_self_test(win, os.environ["STAGE9_SELFTEST_WEB"])
     if upgraded:
         QTimer.singleShot(600, lambda: show_upgrade_notice(win, upgraded))
     QTimer.singleShot(1500, win.maybe_backup)

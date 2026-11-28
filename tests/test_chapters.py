@@ -36,3 +36,19 @@ def test_overview_groups_demo_curriculum(env):
     assert o["session_type"] in ("tutoring", "practice", "diagnosis", "reassessment", "retrieval")
     assert sum(s.total for s in st) == len(curriculum.objectives(db, "SCI"))
     assert any(o["suggested"] for s in st for o in s.objectives)
+
+
+def test_ai_short_names(env):
+    """0.8.0: objectives get 2-5 word names from the AI (plain_language); the screens use them."""
+    from app.ui.web_api import short_title
+    db, _, _ = env
+    p = curriculum.short_names_prompt(db)
+    assert "DEMO-M1.1" in p and "JSON" in p
+    res = curriculum.apply_short_names(db, 'Here you go: {"DEMO-M1.1": "Index laws", "NOPE": "x", '
+                                           '"DEMO-M1.2": "A name that is far far far far far too long to use"}')
+    assert res["saved"] == 1 and set(res["skipped"]) == {"NOPE", "DEMO-M1.2"}
+    o = curriculum.objective(db, lo_code="DEMO-M1.1")
+    assert short_title(o) == "Index laws"
+    assert "DEMO-M1.1" not in curriculum.short_names_prompt(db)      # only the ones still missing
+    assert short_title({"lo_text": "Describe the scientific theory of natural selection and how it relates to "
+                                   "genetic changes over time."}) == "Scientific theory of natural selection"

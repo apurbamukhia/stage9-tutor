@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("STAGE9_CLASSIC_UI", "1")   # the classic pages; tests/web_smoke.py covers the new screens
 tmp = tempfile.mkdtemp()
 os.environ["STAGE9_DATA_DIR"] = tmp
 

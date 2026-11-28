@@ -89,13 +89,38 @@ class GroupPage(QWidget):
         self.tabs.setTabText(i, f"{base} ({n})" if n else base)
 
 
-def apply_theme(app: QApplication, settings) -> None:
+class _WebCentral(QWidget):
+    """The web view fills the window; a classic page, when shown, covers the area right of the web sidebar."""
+
+    def __init__(self, web, legacy, sidebar: int):
+        super().__init__()
+        self.web, self.legacy, self.sidebar, self.zoom = web, legacy, sidebar, 1.0
+        web.setParent(self)
+        legacy.setParent(self)
+        web.show()
+
+    def relayout(self):
+        r = self.rect()
+        self.web.setGeometry(r)
+        x = int(round(self.sidebar * self.zoom))
+        self.legacy.setGeometry(x, 0, max(0, r.width() - x), r.height())
+
+    def resizeEvent(self, ev):  # noqa: N802 - Qt name
+        super().resizeEvent(ev)
+        self.relayout()
+
+
+def apply_theme(app: QApplication, settings, dark: bool | None = None) -> None:
+    """dark: the new screens' dark theme for the classic pages shown beside them (None = keep the last choice)."""
+    if dark is None:
+        dark = getattr(app, "_s9_dark", False)
+    app._s9_dark = dark
     pt = int(settings.get("font_size", 11))
     f = QFont()
     f.setFamilies(["Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", "sans-serif"])
     f.setPointSize(pt)
     app.setFont(f)
-    app.setStyleSheet(theme.stylesheet(pt, bool(settings.get("high_contrast"))))
+    app.setStyleSheet(theme.stylesheet(pt, bool(settings.get("high_contrast")), dark=dark))
     from app.ui.widgets import Table
     Table.hc = bool(settings.get("high_contrast"))
 
@@ -232,8 +257,77 @@ class MainWindow(QMainWindow):
         self.pending_content = None
         QApplication.instance().applicationStateChanged.connect(self._app_state)
         self.current = "home"
+        # v0.8.0: the new screens. Without the web engine (or with Settings > classic layout) the classic
+        # sidebar and pages are used exactly as before.
+        self.web = None
+        self.web_ready = False
+        self._side, self._right = side, right
+        from app.ui import webshell
+        if webshell.usable() and not ctx.settings.get("classic_ui"):
+            try:
+                self._setup_web()
+            except Exception as exc:  # noqa: BLE001
+                from app.logging_setup import log_error
+                log_error("The new screens could not start; using the classic layout", exc)
+                self.web = None
         self._update_chrome()
         self.show_page("home")
+
+    # ----------------------------------------------------------- new screens (v0.8.0)
+    WEB_GROUP = {"home": "today", "learn": "learn", "progress": "progress", "review": "review", "library": "library",
+                 "settings": "settings"}
+
+    def _setup_web(self):
+        from app.ui.webshell import SIDEBAR_WIDTH, WebShell
+        theme = self.ui_theme()
+        self.web = WebShell(self, theme)
+        self._right.setObjectName("LegacyArea")
+        self._right.setAttribute(Qt.WA_StyledBackground, True)
+        holder = _WebCentral(self.web, self._right, SIDEBAR_WIDTH)
+        self._side.setParent(holder)
+        self._side.hide()
+        self.setCentralWidget(holder)
+        self._right.hide()
+        self.statusBar().hide()
+        self._web_zoom()
+        apply_theme(QApplication.instance(), self.ctx.settings, dark=(theme == "dark"))
+
+    def ui_theme(self) -> str:
+        return "light" if self.ctx.settings.get("ui_theme") == "light" else "dark"
+
+    def _web_zoom(self):
+        z = max(0.8, min(1.6, int(self.ctx.settings.get("font_size", 11)) / 11))
+        self.web.setZoomFactor(z)
+        self.centralWidget().zoom = z
+        self.centralWidget().relayout()
+
+    def set_ui_theme(self, theme: str):
+        self.ctx.settings.set("ui_theme", theme)
+        apply_theme(QApplication.instance(), self.ctx.settings, dark=(theme == "dark" and self.web is not None))
+        if self.web:
+            self.web.set_background("hc" if self.ctx.settings.get("high_contrast") else theme)
+            self.web.bridge.send("shell", self.web.bridge.api_shell())
+
+    def show_web(self, screen: str = "today", notify_web: bool = True, **args):
+        if not self.web:
+            self.show_page("home" if screen == "today" else "session")
+            return
+        self._right.hide()
+        self.current = "home" if screen == "today" else "objectives"
+        if notify_web:
+            self.web.bridge.send("go", {"screen": screen, "args": args})
+
+    def open_legacy(self, page: str, card: str | None = None):
+        if page in ("progress", "review", "library"):
+            self.show_group(page)
+        else:
+            self.show_page(page)
+        if page == "settings" and card == "content":
+            self._open_settings_card()
+
+    def start_session(self, subject: str, lo_id: int, session_type: str | None):
+        self.show_page("session", {"subject": subject, "lo_id": lo_id, "session_type": session_type,
+                                   "auto_create": True})
 
     # ----------------------------------------------------------- navigation
     def show_group(self, gkey: str):
@@ -246,6 +340,17 @@ class MainWindow(QMainWindow):
         self.show_page(key)
 
     def show_page(self, key: str, args=None):
+        if self.web is not None:
+            page = self.pages["session"]
+            if key == "home":
+                self.show_web("today")
+                return
+            if key == "objectives" or (key == "session" and args is None and not page.has_open_session()):
+                self.show_web("learn")
+                return
+            self._right.show()
+            self._right.raise_()
+            self.web.bridge.send("active", {"group": self.WEB_GROUP.get(PAGE_GROUP[key], "today")})
         self.current = key
         gkey = PAGE_GROUP[key]
         self.group_last[gkey] = key
@@ -288,7 +393,11 @@ class MainWindow(QMainWindow):
             return
         elif what == "content":
             self.maybe_check_content()
-        if self.current != "session":
+        if self.web is not None:
+            self.web.bridge.send("data")
+            if what == "theme":
+                self._web_zoom()
+        if self.current != "session" and self.current in self.pages:
             try:
                 self.pages[self.current].refresh()
             except Exception as exc:  # noqa: BLE001
@@ -312,6 +421,11 @@ class MainWindow(QMainWindow):
                                   + f"   Version {APP_VERSION}")
         self.status_label.setToolTip(f"Data folder: {self.ctx.paths.root}\nWorks offline; AI tutoring needs internet "
                                      "in your browser.")
+        if self.web is not None:
+            try:
+                self.web.bridge.send("shell", self.web.bridge.api_shell())
+            except Exception:  # noqa: BLE001
+                pass
 
     def _review_counts(self) -> dict[str, int]:
         db = self.ctx.db

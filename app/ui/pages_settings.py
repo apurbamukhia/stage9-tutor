@@ -64,6 +64,9 @@ class SettingsPage(Page):
         form.addRow("Display name", self.name)
         form.addRow("Text size (pt)", self.font)
         form.addRow("", self.hc)
+        self.classic = QCheckBox("Classic layout (the pre-0.8 screens; takes effect after a restart)")
+        self.classic.setChecked(bool(s.get("classic_ui")))
+        form.addRow("", self.classic)
         form.addRow("Date format", self.datefmt)
         lay.addLayout(form)
         lay.addLayout(hrow(None, button("Apply", "Primary", self._apply_display)))
@@ -287,6 +290,7 @@ class SettingsPage(Page):
         s.data["display_name"] = self.name.text().strip()
         s.data["font_size"] = self.font.value()
         s.data["high_contrast"] = self.hc.isChecked()
+        s.data["classic_ui"] = self.classic.isChecked()
         s.data["date_format"] = self.datefmt.currentData()
         s.data["datetime_format"] = self.datefmt.currentData() + " %H:%M"
         s.save()

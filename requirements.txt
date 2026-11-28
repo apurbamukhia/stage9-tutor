@@ -2,6 +2,7 @@
 # Qt 6.8 is a long-term-support release. Qt 6.10+ additionally needs Unicode functions from newer
 # Windows builds (icuuc.dll), which stopped it loading on some PCs - so stay on 6.8 for broad compatibility.
 PySide6-Essentials==6.8.3
+PySide6-Addons==6.8.3          # v0.8.0: Qt WebEngine for the new screens
 pypdf==6.17.0
 python-docx==1.2.0
 python-pptx==1.0.2

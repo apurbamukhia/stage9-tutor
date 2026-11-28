@@ -1,5 +1,8 @@
+import os
 import sys
 from pathlib import Path
+
+os.environ.setdefault("STAGE9_CLASSIC_UI", "1")   # the web screens have their own test (tests/test_web.py)
 
 import pytest
 

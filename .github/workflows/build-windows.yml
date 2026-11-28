@@ -45,6 +45,28 @@ jobs:
       - name: Build app folder
         run: pyinstaller packaging/stage9_tutor.spec --noconfirm --clean
 
+      - name: Packaged app opens the new screens
+        shell: pwsh
+        run: |
+          $data = Join-Path $env:RUNNER_TEMP "s9-selftest"
+          New-Item -ItemType Directory -Force -Path $data | Out-Null
+          '{"demo_mode": true, "display_name": "Test"}' | Set-Content -Path (Join-Path $data "settings.json") -Encoding utf8
+          $out = Join-Path $env:RUNNER_TEMP "s9-selftest.txt"
+          $env:STAGE9_DATA_DIR = $data
+          $env:STAGE9_SELFTEST_WEB = $out
+          $env:STAGE9_WEB_FLAGS = "--disable-gpu"
+          $p = Start-Process -FilePath "dist/Stage9Tutor/Stage9Tutor.exe" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "The packaged app did not finish its self-test in 2 minutes" }
+          if (-not (Test-Path $out)) { throw "The packaged app wrote no self-test result" }
+          $res = Get-Content $out -Raw
+          Write-Host "Self-test: $res"
+          if ($res -ne "ok") { throw "Packaged app self-test failed: $res" }
+
+      - name: Web screens smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/web_smoke.py build/ui_shots/web
+
       - name: Build installer
         shell: pwsh
         run: |

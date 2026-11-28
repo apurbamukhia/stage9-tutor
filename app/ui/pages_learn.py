@@ -642,6 +642,8 @@ class SessionPage(Page):
         if args.get("session_type"):
             self.type_combo.setCurrentIndex(max(0, self.type_combo.findData(args["session_type"])))
         self.go(0)
+        if args.get("auto_create"):      # v0.8.0: chosen on the new Learn screen - go straight to the plan
+            self._create()
 
     def refresh(self):
         if self.stack.currentIndex() == 0:

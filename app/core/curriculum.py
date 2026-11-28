@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import secrets
 
 from app.config import CURRICULUM_EDITION, SUBJECT_NAMES
@@ -180,9 +181,10 @@ def load_curriculum(db: Database, data: dict, is_demo: bool = False, edition: di
                             stats["wording_changed"].append(o["lo_code"])
                         conn.execute(
                             "UPDATE learning_objectives SET topic_id=?, lo_text=?, source_ref=?, source_page=?, required=?, "
-                            "checkpoint_assessed=?, display_order=?, active=1 WHERE lo_id=?",
+                            "checkpoint_assessed=?, display_order=?, active=1, "
+                            "plain_language=COALESCE(?, plain_language) WHERE lo_id=?",
                             (topic_id, o["lo_text"], data.get("source_ref"), o.get("page"), int(o.get("required", True)),
-                             o.get("checkpoint_assessed"), order, existing["lo_id"]))
+                             o.get("checkpoint_assessed"), order, o.get("plain_language") or None, existing["lo_id"]))
                         stats["objectives_updated"] += 1
                     else:
                         conn.execute(
@@ -277,3 +279,42 @@ def topics(db: Database, subject_code: str) -> list[dict]:
     return [dict(r) for r in db.student.execute(
         "SELECT t.* FROM curriculum_topics t JOIN subjects s ON s.subject_id=t.subject_id "
         "WHERE s.subject_code=? AND t.active=1 ORDER BY t.display_order", (subject_code,))]
+
+
+# ------------------------------------------------------------ v0.8.0 short names
+def short_names_prompt(db: Database, only_missing: bool = True) -> str:
+    """A prompt asking an AI for a 2-5 word name for each objective (stored as plain_language)."""
+    rows = objectives(db)
+    if only_missing:
+        rows = [r for r in rows if not (r.get("plain_language") or "").strip()]
+    lines = "\n".join(f"{r['lo_code']}: {r['lo_text']}" for r in rows)
+    return (
+        "Give each Cambridge Lower Secondary Stage 9 learning objective below a short name a 13-year-old would "
+        "recognise: 2 to 5 words, sentence case, no full stop, no code, no verb like 'Describe' or 'Know'. "
+        "Name the topic, e.g. 'Natural selection', 'Index laws', 'Writer's viewpoint'.\n"
+        "Return ONLY one JSON object mapping each code to its name, for example "
+        '{"9Bp.04": "Natural selection", "9Ni.02": "Index laws"}.\n\n'
+        f"OBJECTIVES ({len(rows)})\n{lines}\n")
+
+
+def apply_short_names(db: Database, text: str) -> dict:
+    """Store names from the AI's answer. Unknown codes and over-long names are skipped. Returns counts."""
+    t = (text or "").strip()
+    m = re.search(r"\{.*\}", t, re.S)
+    if not m:
+        raise CurriculumError("No JSON object was found in the pasted text.")
+    try:
+        data = json.loads(m.group(0))
+    except ValueError as exc:
+        raise CurriculumError(f"The JSON could not be read: {exc}") from exc
+    known = {r["lo_code"] for r in objectives(db)}
+    saved, skipped = 0, []
+    with db.tx(db.student):
+        for code, name in data.items():
+            name = re.sub(r"\s+", " ", str(name or "")).strip().rstrip(".")
+            if code not in known or not name or len(name) > 48 or len(name.split()) > 7:
+                skipped.append(code)
+                continue
+            db.student.execute("UPDATE learning_objectives SET plain_language=? WHERE lo_code=?", (name, code))
+            saved += 1
+    return {"saved": saved, "skipped": skipped}

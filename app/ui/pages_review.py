@@ -1114,7 +1114,7 @@ class CurriculumPage(Page):
         lay.addLayout(hrow(self.subj, button("Extraction prompt...", None, self._prompt),
                            button("Paste curriculum JSON...", "Primary", self._paste),
                            button("Load CSV / JSON file...", None, self._file), button("Save CSV template...", None, self._tmpl),
-                           None))
+                           None, button("Short names with AI...", None, self._short_names)))
         self.load_card = f
         self.body.addWidget(f)
         self.table = Table(["Subject", "Topic", "Code", "Objective", "Required", "Checkpoint-sampled", "Page"], stretch=3)
@@ -1144,6 +1144,45 @@ class CurriculumPage(Page):
         self.table.fill([[r["subject_name"], r["topic_name"], r["lo_code"], r["lo_text"], "yes" if r["required"] else "no",
                           {None: "unknown", 1: "yes", 0: "no"}[r["checkpoint_assessed"]], r["source_page"] or ""]
                          for r in rows], rows)
+
+    def _short_names(self):
+        """v0.8.0: the new screens show a few plain words per objective; the AI writes them once."""
+        d = QDialog(self)
+        d.setWindowTitle("Short names for objectives")
+        d.resize(820, 640)
+        v = QVBoxLayout(d)
+        v.addWidget(label("1) Copy this prompt into an AI chat. 2) Paste its answer below. The official wording is not "
+                          "changed; the short names only label objectives on the Today and Learn screens.", "Muted"))
+        prompt = QPlainTextEdit()
+        prompt.setReadOnly(True)
+        only_missing = QCheckBox("Only objectives without a short name")
+        only_missing.setChecked(True)
+
+        def gen():
+            prompt.setPlainText(curriculum.short_names_prompt(self.ctx.db, only_missing.isChecked()))
+        only_missing.toggled.connect(gen)
+        v.addLayout(hrow(only_missing, None, button("Copy prompt", "Primary",
+                                                    lambda: copy_to_clipboard(prompt.toPlainText()))))
+        v.addWidget(prompt, 1)
+        answer = QPlainTextEdit()
+        answer.setPlaceholderText("Paste the AI's answer here")
+        v.addWidget(answer, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Save names")
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        v.addWidget(bb)
+        gen()
+        if d.exec() != QDialog.Accepted or not answer.toPlainText().strip():
+            return
+        try:
+            res = curriculum.apply_short_names(self.ctx.db, answer.toPlainText())
+        except Exception as exc:  # noqa: BLE001
+            warn(self, "Names not saved", f"Nothing was changed. The answer could not be read:\n\n{exc}")
+            return
+        info(self, "Short names saved", f"Saved {res['saved']} short name(s)."
+             + (f" Skipped {len(res['skipped'])} that were unknown codes or too long." if res["skipped"] else ""))
+        self.ctx.notify("curriculum")
 
     def _prompt(self):
         code = self.subj.currentData()

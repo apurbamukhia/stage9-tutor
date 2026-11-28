@@ -6,14 +6,15 @@ import os
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 
-datas = [(os.path.join(ROOT, "app", "data"), "app/data")]
+datas = [(os.path.join(ROOT, "app", "data"), "app/data"),
+         (os.path.join(ROOT, "app", "web"), "app/web")]          # v0.8.0: the new screens
 datas += collect_data_files("docx")
 datas += collect_data_files("pptx")
 
 # Qt modules the app does not use - keeps the install small.
+# v0.8.0: the new screens run in Qt WebEngine (which itself needs QtQml/QtQuick), so those stay in.
 excludes = [
-    "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick", "PySide6.QtQml",
-    "PySide6.QtQuick", "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization",
+    "PySide6.QtWebEngineQuick", "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization",
     "PySide6.QtBluetooth", "PySide6.QtNetworkAuth", "PySide6.QtSql", "PySide6.QtTest", "PySide6.QtPdf",
     "tkinter", "matplotlib", "numpy", "pandas", "pytest",
 ]
@@ -23,7 +24,8 @@ a = Analysis(
     pathex=[ROOT],
     binaries=[],
     datas=datas,
-    hiddenimports=["app.ui.main_window", "lxml._elementpath", "openpyxl.cell._writer"],
+    hiddenimports=["app.ui.main_window", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineCore",
+                   "PySide6.QtWebChannel", "lxml._elementpath", "openpyxl.cell._writer"],
     hookspath=[],
     runtime_hooks=[],
     excludes=excludes,
