@@ -1,4 +1,4 @@
-# Stage 9 Tutor - version 0.6.0
+# Stage 9 Tutor - version 0.6.1
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -172,6 +172,9 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.6.1** - Hands-free AI queue (clipboard watching), queue opens straight after import on a Studio,
+  automatic publish after processing and on close, install an earlier content version (skipped / based_on), fix:
+  the prompt's example answer is never stored (and old ones are rejected at start).
 - **0.6.0** - Shared content (app/core/content.py, app/ui/content_ui.py): roles standalone / studio / student;
   master folder (Google Drive for desktop) with releases/stage9-content-vNNNN.zip (+ .sha256) and sources/;
   publish with conflict check, install with pre-content backup, checksum, carried-over local log rows and curriculum

@@ -122,3 +122,79 @@ def test_studio_publishes_and_student_installs_through_the_screens(tmp_path, qui
         w.ctx.db.close()
         w.hide()
     app.processEvents()
+
+
+def test_hands_free_queue_stores_copied_answers_and_publishes(tmp_path, quiet, monkeypatch):
+    import json
+    from PySide6.QtGui import QDesktopServices, QGuiApplication
+    from app.core import batch
+    from app.ui.batch_dialogs import ProcessQueueDialog
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda *a: True)
+    app = QApplication.instance() or QApplication([])
+    master = tmp_path / "Stage9 Master"
+    master.mkdir()
+    win = _window(tmp_path / "studio")
+    db, paths, settings = win.ctx.db, win.ctx.paths, win.ctx.settings
+    curriculum.load_curriculum(db, DEMO_CURRICULUM)
+    content.save(settings, role="studio", folder=str(master))
+    for n in (1, 2):
+        f = tmp_path / f"paper{n}.txt"
+        f.write_text(f"1. Question {n} in this paper about index laws\n2. Another question {n}\n")
+        repository.import_file(db, paths, settings, f, {"title": f"Paper {n}", "subject_code": "MATH",
+                                                        "resource_role": "question", "source_type": "past_paper",
+                                                        "retain_original": True})
+    assert len(batch.pending_parts(db)) == 2
+    dlg = ProcessQueueDialog(win, win.ctx)
+    dlg.show()
+    dlg.hands_free.setChecked(True)
+    dlg._copy_open(True)
+    clip = QGuiApplication.clipboard()
+    first_prompt = clip.text()
+    assert "SOURCE TEXT" in first_prompt
+    answer = json.dumps({"items": [{"ref": "Q1", "item_type": "question", "body_text": "Question 1 in this paper",
+                                    "page_ref": "1", "confidence": "medium", "mappings": []}]})
+    clip.setText(answer)                      # the user presses Copy in the AI chat
+    app.processEvents()
+    assert dlg.stored_count == 1
+    second_prompt = clip.text()
+    assert second_prompt != answer and "SOURCE TEXT" in second_prompt and second_prompt != first_prompt
+    clip.setText("not an answer at all")      # unrelated copying is ignored
+    app.processEvents()
+    assert dlg.stored_count == 1
+    clip.setText(answer.replace("Question 1", "Question 2"))
+    app.processEvents()
+    assert dlg.stored_count == 2
+    assert batch.pending_parts(db) == []
+    dlg.done(0)                               # closing the queue publishes to the master folder
+    app.processEvents()
+    assert content.latest(master) and content.latest(master).version == 1
+    assert not content.unpublished_changes(db, settings)
+    win.ctx.closing = True
+    db.close()
+    win.hide()
+
+
+def test_manual_paste_refuses_the_prompt_itself(tmp_path, quiet, monkeypatch):
+    from PySide6.QtGui import QDesktopServices
+    from app.core import batch
+    from app.ui.batch_dialogs import ProcessQueueDialog
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda *a: True)
+    win = _window(tmp_path / "studio")
+    db, paths, settings = win.ctx.db, win.ctx.paths, win.ctx.settings
+    curriculum.load_curriculum(db, DEMO_CURRICULUM)
+    f = tmp_path / "paper.txt"
+    f.write_text("1. A question about index laws\n")
+    repository.import_file(db, paths, settings, f, {"title": "Paper", "subject_code": "MATH",
+                                                    "resource_role": "question", "source_type": "past_paper",
+                                                    "retain_original": True})
+    dlg = ProcessQueueDialog(win, win.ctx)
+    dlg.show()
+    dlg.hands_free.setChecked(False)
+    dlg._copy_open(True)
+    dlg._paste_store(False)
+    assert dlg.stored_count == 0 and "prompt" in dlg.result.text()
+    assert len(batch.pending_parts(db)) == 1
+    dlg.done(0)
+    win.ctx.closing = True
+    db.close()
+    win.hide()

@@ -141,9 +141,13 @@ _qd.show()
 app.processEvents()
 if _qd.total < 3:
     errors.append(f"queue should hold the 3 new files, has {_qd.total}")
+_qd.hands_free.setChecked(False)          # this step checks the manual paste button
 _qd._copy_open()
 app.processEvents()
 _qd.grab().save(str(out / "batch_3_queue.png"))
+_qd._paste_store()                        # the prompt is still on the clipboard: must be refused
+if _qd.stored_count != 0:
+    errors.append("queue stored the prompt itself as an answer")
 _p = _qd.current()
 QGuiApplication.clipboard().setText(_json.dumps({"items": [{"ref": "Q1", "item_type": "question",
     "body_text": f"0. Sample text from {Path(_p.stored_path or 'x').name} for the batch test.", "page_ref": "1",
@@ -152,7 +156,7 @@ _qd._paste_store()
 app.processEvents()
 _qd.grab().save(str(out / "batch_4_after_store.png"))
 if _qd.stored_count != 1 or _p.key not in _batch.done_parts(db, _p.source_id):
-    errors.append("queue did not store the pasted answer")
+    errors.append(f"queue did not store the pasted answer: stored {_qd.stored_count}, result {_qd.result.text()[:300]}")
 _qd.close()
 
 # invalid report path

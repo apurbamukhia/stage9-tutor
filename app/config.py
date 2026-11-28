@@ -15,12 +15,24 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.6.1"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.6.1": [
+        "Studio, hands-free: after you import files the AI queue opens by itself. Paste the prompt into a new chat, and "
+        "when the AI replies just press its Copy button - the answer is stored at once and the next prompt is already "
+        "on the clipboard. Stop whenever you like: every stored part is saved and the queue continues next time.",
+        "Google Drive updates by itself on the Studio: when you close the AI queue and when you close the app, any "
+        "new work is published as the next content pack (Settings > Shared content - can be turned off).",
+        "Install an earlier content version: go back to any published pack (Settings > Shared content). Learning "
+        "records are kept and old packs are never deleted. On the Studio you can publish it again as the newest, so "
+        "student computers go back too.",
+        "Fixed: pressing 'Paste AI answer & store' while the prompt was still on the clipboard stored the prompt's "
+        "example as questions. That is now refused, and any such entries are rejected automatically.",
+    ],
     "0.6.0": [
         "Shared content: keep one master copy of your books, questions, mark schemes and curriculum in a Google Drive "
         "folder. Settings > Shared content: set your main computer to Studio and a student's computer to Student.",

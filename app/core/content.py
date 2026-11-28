@@ -38,7 +38,7 @@ ROLES = ("standalone", "studio", "student")
 ROLE_NAMES = {"standalone": "This computer only", "studio": "Studio (publishes content)",
               "student": "Student (receives content)"}
 DEFAULTS = {"role": "standalone", "folder": "", "installed_version": 0, "installed_at": None, "based_on": 0,
-            "fingerprint": None, "last_check": None, "skipped": 0}
+            "fingerprint": None, "last_check": None, "skipped": 0, "auto_publish": True}
 PACK_RE = re.compile(r"^stage9-content-v(\d{4,})\.zip$")
 # Rows written on a student computer that must survive installing a new pack.
 LOCAL_TABLES = ("retrieval_log", "error_log", "config_audit")
@@ -129,7 +129,27 @@ def check(settings: Settings) -> Pack | None:
     except OSError:
         return None
     save(settings, last_check=now_iso())
-    return p if p and p.version > int(c["installed_version"] or 0) else None
+    # "skipped": after going back to an earlier version, the versions that were newer then are not offered
+    # again - only content published after that (v0.6.1).
+    floor = max(int(c["installed_version"] or 0), int(c["skipped"] or 0))
+    return p if p and p.version > floor else None
+
+
+def auto_publish_due(db: Database, settings: Settings) -> tuple[bool, str]:
+    """Should the Studio publish by itself now? Returns (yes, reason when not)."""
+    c = config(settings)
+    if role(settings) != "studio" or db.demo or not c.get("auto_publish", True):
+        return False, "off"
+    problem = folder_problem(c["folder"])
+    if problem:
+        return False, problem
+    if c["fingerprint"] is not None and not unpublished_changes(db, settings):
+        return False, "nothing new"
+    newest = latest(c["folder"])
+    if newest and newest.version > int(c["based_on"] or 0):
+        return False, (f"content v{newest.version} was published from another computer - get it first "
+                       "(Settings > Shared content)")
+    return True, ""
 
 
 def folder_problem(folder: str) -> str | None:
@@ -389,7 +409,7 @@ def _carry_over(old: sqlite3.Connection, new_path: Path) -> int:
     return moved
 
 
-def apply_install(db: Database, paths: Paths, settings: Settings, job: InstallJob) -> dict:
+def apply_install(db: Database, paths: Paths, settings: Settings, job: InstallJob, earlier: bool = False) -> dict:
     """Main-thread part: back up, keep this computer's own log rows, swap the repository, update the curriculum."""
     from app.core import backup, curriculum
     if db.demo:
@@ -406,10 +426,24 @@ def apply_install(db: Database, paths: Paths, settings: Settings, job: InstallJo
         shutil.rmtree(job.tmpdir, ignore_errors=True)
     v = job.pack.version
     changes = {"installed_version": v, "installed_at": now_iso(), "fingerprint": fingerprint(db)}
-    if role(settings) == "studio":
+    newest = None
+    if earlier:
+        # Going back (v0.6.1): don't offer the newer versions again. On the Studio the next publish then
+        # supersedes them, so student computers go back too.
+        try:
+            newest = latest(config(settings)["folder"])
+        except OSError:
+            newest = None
+        top = max(v, newest.version if newest else v)
+        changes["skipped"] = top
+        if role(settings) == "studio":
+            changes["based_on"] = top
+            changes["fingerprint"] = None        # differs from the newest pack: publish it again
+    elif role(settings) == "studio":
         changes["based_on"] = v
     save(settings, **changes)
-    db.log_app_event("content_installed", f"v{v}: {job.copied} original(s) copied, {carried} local log row(s) kept")
+    db.log_app_event("content_installed", f"v{v}{' (earlier version)' if earlier else ''}: {job.copied} original(s) "
+                                          f"copied, {carried} local log row(s) kept")
     return {"version": v, "backup": bk.name, "copied": job.copied, "unavailable": job.unavailable,
             "carried": carried, "curriculum": stats, "counts": job.manifest.get("counts") or {},
             "notes": job.manifest.get("notes") or ""}

@@ -168,6 +168,14 @@ def main() -> int:
         return 1
     from app.core import upgrade
     upgraded = upgrade.detect_and_record(db, settings, had_settings, getattr(db, "pre_migration_backup_path", None))
+    try:   # v0.6.1: example text from the AI prompt that 0.4.0-0.6.0 could store by mistake
+        from app.core import content, repository
+        if not content.repository_locked(settings, db):
+            n = repository.clean_placeholder_items(db)
+            if n:
+                get_logger().info("Rejected %s placeholder item(s) stored by mistake", n)
+    except Exception as exc:  # noqa: BLE001
+        get_logger().warning("Placeholder clean-up skipped: %s", exc)
     ctx = AppContext(paths, settings, db)
     win = MainWindow(ctx)
 

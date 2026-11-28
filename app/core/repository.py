@@ -315,6 +315,28 @@ SOURCE TEXT{' (truncated - process the rest in another run)' if truncated else '
 """
 
 
+PLACEHOLDER_RE = re.compile(r"^<[^<>]{3,80}>$")
+
+
+def _is_placeholder(body: str) -> bool:
+    return bool(PLACEHOLDER_RE.match((body or "").strip()))
+
+
+def clean_placeholder_items(db: Database) -> int:
+    """v0.6.1: reject items that are only the prompt's example text (stored by mistake in 0.4.0-0.6.0 when the
+    prompt itself was pasted back). Nothing is deleted; they are marked rejected with a reason."""
+    rows = [r["item_id"] for r in db.repo.execute(
+        "SELECT item_id, body_text FROM content_items WHERE is_current=1 AND review_status!='rejected' "
+        "AND provenance='ai_proposed' AND body_text LIKE '<%>'") if _is_placeholder(r["body_text"])]
+    if rows:
+        with db.tx(db.repo):
+            db.repo.executemany(
+                "UPDATE content_items SET review_status='rejected', correction_reason=?, updated_at=? WHERE item_id=?",
+                [("Example text from the AI prompt, stored by mistake - rejected automatically (0.6.1)", now_iso(), i)
+                 for i in rows])
+    return len(rows)
+
+
 def _parse_json_blob(text: str) -> dict:
     t = text.strip()
     m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", t, re.S)
@@ -365,6 +387,10 @@ def apply_proposals(db: Database, settings: Settings, source_id: int, text: str,
             body = (it.get("body_text") or "").strip()
             if not body:
                 stats["skipped"].append(f"{it.get('ref')}: empty body_text")
+                continue
+            if _is_placeholder(body):
+                # v0.6.1: the example answer inside the prompt - never a real question.
+                stats["skipped"].append(f"{it.get('ref')}: example text from the prompt, not a real item")
                 continue
             bref = it.get("bundle_ref")
             bundle_key = bundles.setdefault(bref, _new_key("BND")) if bref else None

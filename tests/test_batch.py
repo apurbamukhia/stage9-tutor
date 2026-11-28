@@ -96,3 +96,22 @@ def test_guess_meta_uses_app_vocabulary():
     assert batch.guess_meta("0862_MS_2023.pdf")["resource_role"] == "mark_scheme"
     assert batch.guess_meta("Checkpoint_Maths_2024_Paper1.pdf")["subject_code"] == "MATH"
     assert batch.guess_meta("Checkpoint_Maths_2024_Paper1.pdf")["year"] == 2024
+
+
+def test_prompt_example_is_never_stored_and_old_ones_are_cleaned(env, tmp_path):
+    """0.6.1: pasting the prompt back (it contains an example answer) must not create questions."""
+    db, paths, settings = env
+    batch.import_many(db, paths, settings, [(_text_file(tmp_path, "p.txt"), _meta("P"))])
+    sid = _source_id(db, "P")
+    codes = {o["lo_code"] for o in curriculum.objectives(db)}
+    prompt = repository.item_extraction_prompt(db, sid, [(c, "x") for c in sorted(codes)])
+    st = repository.apply_proposals(db, settings, sid, prompt, codes)
+    assert st["items"] == 0 and any("example text" in s for s in st["skipped"])
+    # one stored by an older version is rejected (not deleted) by the clean-up
+    db.repo.execute("INSERT INTO content_items(item_key, source_id, item_type, body_text, provenance, created_at, "
+                    "updated_at) VALUES ('ITM-OLD', ?, 'question', '<question wording exactly as printed>', "
+                    "'ai_proposed', datetime('now'), datetime('now'))", (sid,))
+    assert repository.clean_placeholder_items(db) == 1
+    row = db.repo.execute("SELECT review_status FROM content_items WHERE item_key='ITM-OLD'").fetchone()
+    assert row[0] == "rejected"
+    assert repository.clean_placeholder_items(db) == 0

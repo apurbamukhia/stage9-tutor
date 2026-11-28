@@ -133,3 +133,46 @@ def test_only_studio_can_publish_and_demo_never(two):
         content.prepare_publish(tdb, tpaths, tset)
     assert content.repository_locked(tset, tdb)
     assert not content.repository_locked(sset, sdb)
+
+
+def test_going_back_to_an_earlier_version(two, tmp_path):
+    master, (sdb, spaths, sset), (tdb, tpaths, tset) = two
+    k1 = _add_book(sdb, spaths, sset, tmp_path, "book1.txt", "1. Q one\n")
+    _publish(sdb, spaths, sset)
+    k2 = _add_book(sdb, spaths, sset, tmp_path, "book2.txt", "1. Q two\n")
+    _publish(sdb, spaths, sset)
+    _install(tdb, tpaths, tset, content.latest(master))
+    assert repository.get_item(tdb, item_key=k2)
+    # the student goes back to v1: book 2 disappears, v2 is not offered again, learning records stay
+    v1 = content.packs(master)[0]
+    job = content.InstallJob(v1, master, tpaths.root)
+    content.run_install_files(job)
+    content.apply_install(tdb, tpaths, tset, job, earlier=True)
+    assert repository.get_item(tdb, item_key=k1) and not repository.get_item(tdb, item_key=k2)
+    assert content.check(tset) is None
+    # the studio goes back to v1 as well and publishes it as v3, which students are offered again
+    job = content.InstallJob(v1, master, spaths.root)
+    content.run_install_files(job)
+    content.apply_install(sdb, spaths, sset, job, earlier=True)
+    assert content.auto_publish_due(sdb, sset)[0]          # differs from the newest pack: publish again
+    assert _publish(sdb, spaths, sset).version == 3
+    p3 = content.check(tset)
+    assert p3 and p3.version == 3
+
+
+def test_auto_publish_only_when_there_is_something_new(two, tmp_path):
+    master, (sdb, spaths, sset), (tdb, tpaths, tset) = two
+    _add_book(sdb, spaths, sset, tmp_path, "book1.txt", "1. Q\n")
+    assert content.auto_publish_due(sdb, sset) == (True, "")          # never published yet
+    _publish(sdb, spaths, sset)
+    assert content.auto_publish_due(sdb, sset) == (False, "nothing new")
+    _add_book(sdb, spaths, sset, tmp_path, "book2.txt", "1. Q2\n")
+    assert content.auto_publish_due(sdb, sset)[0]
+    content.save(sset, auto_publish=False)
+    assert content.auto_publish_due(sdb, sset) == (False, "off")
+    content.save(sset, auto_publish=True)
+    assert content.auto_publish_due(tdb, tset) == (False, "off")      # student computers never publish
+    # newer content from another studio: never overwritten automatically
+    content.save(sset, based_on=0)
+    due, why = content.auto_publish_due(sdb, sset)
+    assert not due and "another computer" in why

@@ -74,3 +74,26 @@ def test_upgrade_notice_from_020(tmp_path):
         assert upgrade.detect_and_record(db, s, True, None) is None
     finally:
         db.close()
+
+
+def test_studio_publishes_on_close_and_still_exits_promptly(tmp_path):
+    """0.6.1: closing a Studio computer with new work updates the master folder first, without hanging."""
+    data = tmp_path / "data"
+    data.mkdir()
+    master = tmp_path / "Stage9 Master"
+    (master / "releases").mkdir(parents=True)
+    from app.config import APP_VERSION
+    (data / "settings.json").write_text(json.dumps({
+        "demo_mode": False, "wellbeing": {"enabled": False}, "last_run_version": APP_VERSION,
+        "updates": {"auto_check": False},
+        "content": {"role": "studio", "folder": str(master), "auto_publish": True}}))
+    env = dict(os.environ, STAGE9_DATA_DIR=str(data), QT_QPA_PLATFORM="offscreen")
+    proc = subprocess.run([sys.executable, str(ROOT / "tests" / "shutdown_check.py"), "normal"], env=env,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out
+    assert "NOT EXITED" not in out
+    assert "DIALOG" not in out.split("CLOSING", 1)[-1], "a message box opened while closing"
+    assert (master / "releases" / "stage9-content-v0001.zip.sha256").exists(), out
+    log = (data / "logs" / "app.log").read_text(encoding="utf-8", errors="replace")
+    assert "Automatic publish: content v1" in log and "App closed (exit code 0)" in log

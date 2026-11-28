@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, 
 
 from app.config import APP_NAME, APP_VERSION
 from app.core import backup, curriculum, demo, repository, scoring, sessions
-from app.db.connection import Database
+from app.db.connection import Database, now_iso
 from app.logging_setup import get_logger
 from app.ui import theme
 from app.ui.pages_learn import HomePage, ObjectivesPage, SessionPage
@@ -403,6 +403,13 @@ class MainWindow(QMainWindow):
             if box.clickedButton() is stay:
                 event.ignore()
                 return
+        # v0.6.1: the Studio updates Google Drive with today's changes before closing (never blocks closing).
+        if not self.ctx.closing:
+            try:
+                from app.ui.content_ui import auto_publish
+                auto_publish(self, self.ctx, f"Changes made on {self.ctx.fmt_date(now_iso(), True)}", on_close=True)
+            except Exception as exc:  # noqa: BLE001
+                get_logger().warning("Closing: automatic publish skipped: %s", exc)
         self.shutdown()
         event.accept()
 

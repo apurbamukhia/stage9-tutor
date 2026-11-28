@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QProgressBar,
                                QProgressDialog, QTableWidget, QVBoxLayout)
 
@@ -123,6 +123,11 @@ def run_batch_import(parent, ctx, files: list[Path]) -> bool:
     v = QVBoxLayout(box)
     v.addWidget(label("<br>".join(line.replace("\n", "<br>") for line in lines)))
     pending = batch.pending_parts(ctx.db)
+    from app.core import content
+    if new and pending and not dup and not bad and content.role(ctx.settings) == "studio":
+        # v0.6.1 Studio: straight on to the AI processing - no extra step.
+        ProcessQueueDialog(parent, ctx).exec()
+        return True
     go = None
     if new and pending:
         v.addWidget(label(f"Next: let an AI propose the questions and objective links. {len(pending)} part(s) are "
@@ -173,13 +178,24 @@ class ProcessQueueDialog(QDialog):
         self.attach = QCheckBox("Attach the original pages as a PDF (recommended for diagrams and scans)")
         self.attach.setChecked(True)
         right.addLayout(hrow(QLabel("AI:"), self.provider, self.attach, None))
-        self.copy_btn = button("Copy prompt && open AI", "Primary", self._copy_open)
+        # v0.6.1 hands-free: an answer copied in the AI chat is stored at once and the next prompt is put on
+        # the clipboard, so the loop is just paste - wait - copy.
+        self.hands_free = QCheckBox("Hands-free: store each answer as soon as you copy it, then put the next "
+                                    "prompt on the clipboard")
+        self.hands_free.setChecked(bool(ctx.settings.get("hands_free_queue", True)))
+        self.hands_free.toggled.connect(lambda on: ctx.settings.set("hands_free_queue", bool(on)))
+        right.addWidget(self.hands_free)
+        self.waiting = False            # a prompt for the current part is out; its answer is expected
+        self._own_clip = ""             # text the app itself put on the clipboard
+        self.titles: list[str] = []
+        QGuiApplication.clipboard().dataChanged.connect(self._clipboard_changed)
+        self.copy_btn = button("Copy prompt && open AI", "Primary", lambda: self._copy_open(True))
         self.pdf_btn = button("Show pages PDF", None, self._show_pdf, "Opens the folder with the PDF selected")
         right.addLayout(hrow(self.copy_btn, self.pdf_btn, None))
         self.clip_hint = banner("An AI answer is on the clipboard.", "ok")
         self.clip_hint.setVisible(False)
         right.addWidget(self.clip_hint)
-        self.paste_btn = button("Paste AI answer && store", "Primary", self._paste_store)
+        self.paste_btn = button("Paste AI answer && store", "Primary", lambda: self._paste_store(False))
         self.skip_btn = button("Skip this part", None, self._skip)
         right.addLayout(hrow(self.paste_btn, self.skip_btn, None))
         self.result = label("", None)
@@ -231,8 +247,30 @@ class ProcessQueueDialog(QDialog):
             self.clip_hint.setVisible('"items"' in text and "{" in text and self.paste_btn.isEnabled())
         super().changeEvent(ev)
 
+    def _clipboard_changed(self):
+        if not (self.waiting and self.hands_free.isChecked() and self.isVisible()):
+            return
+        text = QGuiApplication.clipboard().text() or ""
+        if text == self._own_clip or '"items"' not in text or "{" not in text:
+            return
+        self.waiting = False
+        self._paste_store(auto=True)
+
+    def done(self, r):
+        try:
+            QGuiApplication.clipboard().dataChanged.disconnect(self._clipboard_changed)
+        except (RuntimeError, TypeError):
+            pass
+        super().done(r)
+        if self.stored_count:
+            # v0.6.1: the Studio updates Google Drive as soon as processing stops (finished or not).
+            from app.ui.content_ui import auto_publish
+            names = sorted(set(self.titles))
+            auto_publish(self.parent(), self.ctx, "Processed with AI: " + ", ".join(names[:6])
+                         + (f" and {len(names) - 6} more" if len(names) > 6 else ""))
+
     # ------------------------------------------------------------ actions
-    def _copy_open(self):
+    def _copy_open(self, open_browser: bool = True):
         p = self.current()
         if not p:
             return
@@ -247,12 +285,22 @@ class ProcessQueueDialog(QDialog):
         if self.pdf:
             text += (f"\n\nATTACHED: \"{self.pdf.name}\" contains the original pages {p.page_from}-{p.page_to}. Use it for "
                      "diagrams and anything the extracted text above is missing; keep page numbers as in the text.")
+        self._own_clip = text
         copy_to_clipboard(text)
-        QDesktopServices.openUrl(QUrl(PROVIDERS[self.provider.currentData()]["url"]))
+        if open_browser:
+            QDesktopServices.openUrl(QUrl(PROVIDERS[self.provider.currentData()]["url"]))
         self.pdf_btn.setEnabled(bool(self.pdf))
-        self.result.setText("Prompt copied - paste it into a new chat with <b>Ctrl+V</b>"
-                            + (" and drag in the pages PDF (<i>Show pages PDF</i>)" if self.pdf else "")
-                            + ". When the AI replies, copy its whole answer and press <b>Paste AI answer &amp; store</b>.")
+        self.waiting = True
+        if self.hands_free.isChecked():
+            self.result.setText("Prompt copied - paste it into a <b>new chat</b> with <b>Ctrl+V</b>"
+                                + (" and drag in the pages PDF (<i>Show pages PDF</i>)" if self.pdf else "")
+                                + ". When the AI replies, just press its <b>Copy</b> button - the answer is stored "
+                                  "here by itself and the next prompt is put on the clipboard.")
+        else:
+            self.result.setText("Prompt copied - paste it into a new chat with <b>Ctrl+V</b>"
+                                + (" and drag in the pages PDF (<i>Show pages PDF</i>)" if self.pdf else "")
+                                + ". When the AI replies, copy its whole answer and press <b>Paste AI answer &amp; "
+                                  "store</b>.")
 
     def _show_pdf(self):
         if self.pdf and self.pdf.exists():
@@ -263,7 +311,7 @@ class ProcessQueueDialog(QDialog):
             else:
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.pdf.parent)))
 
-    def _paste_store(self):
+    def _paste_store(self, auto: bool = False):
         p = self.current()
         if not p:
             return
@@ -272,12 +320,21 @@ class ProcessQueueDialog(QDialog):
             self.result.setText("<span style='color:#b42318'>The clipboard is empty - copy the AI's whole answer "
                                 "first.</span>")
             return
+        if text == self._own_clip or "SOURCE TEXT" in text:
+            # v0.6.1: the prompt itself contains an example answer - never store it as questions.
+            self.result.setText("<span style='color:#b42318'>The clipboard still holds the <b>prompt</b>, not the "
+                                "AI's answer. Paste the prompt into the AI chat, then copy the AI's reply.</span>")
+            return
         codes = {o["lo_code"] for o in curriculum.objectives(self.ctx.db)}
         try:
             st = batch.store_part(self.ctx.db, self.ctx.settings, p, text, codes)
         except repository.RepositoryError as exc:
+            self.waiting = True          # still expecting a usable answer for this part
             self.result.setText(f"<span style='color:#b42318'><b>Not stored:</b> {exc}</span><br>Tip: ask the AI "
-                                "\"Please send the result again as one JSON object only\", then copy and press again.")
+                                "\"Please send the result again as one JSON object only\", then copy "
+                                + ("it again." if auto else "and press again."))
+            if auto:
+                QApplication.beep()
             return
         except Exception as exc:  # noqa: BLE001
             show_error(self, "The answer could not be stored.", exc)
@@ -292,8 +349,11 @@ class ProcessQueueDialog(QDialog):
         item.setData(Qt.UserRole, True)
         item.setText("Done - " + p.label)
         self.stored_count += 1
+        self.titles.append(p.title)
+        self.waiting = False
         self.clip_hint.setVisible(False)
-        QGuiApplication.clipboard().clear()
+        if not (auto and self.hands_free.isChecked()):
+            QGuiApplication.clipboard().clear()
         self.ctx.notify("repository")
         self._update_progress()
         nxt = next((i for i in range(self.index + 1, self.list.count()) if not self.list.item(i).data(Qt.UserRole)),
@@ -305,6 +365,13 @@ class ProcessQueueDialog(QDialog):
                 b.setEnabled(False)
             return
         self.list.setCurrentRow(nxt)
+        if auto and self.hands_free.isChecked():
+            self._copy_open(open_browser=False)
+            self.setWindowTitle(f"Process with AI - stored, next prompt copied ({self.stored_count} done)")
+            QApplication.beep()
+            self.result.setText(msg + "<br><br><b>The next prompt is already on the clipboard</b> - paste it into a "
+                                "new chat with Ctrl+V" + (" and drag in its pages PDF" if self.pdf else "") + ".")
+            return
         self.result.setText(msg + "<br><br>Next part is ready - press <b>Copy prompt &amp; open AI</b>.")
 
     def _skip(self):

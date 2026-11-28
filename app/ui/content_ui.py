@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QLineEdit,
-                               QPlainTextEdit, QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QLineEdit,
+                               QListWidget, QListWidgetItem, QPlainTextEdit, QVBoxLayout)
 
 from app.core import content
+from app.logging_setup import get_logger, log_error
 from app.ui.widgets import ask, button, card, hrow, info, label, run_responsive, show_error, warn
 
 
@@ -38,7 +39,10 @@ class ContentCard:
         form.addRow("This computer is", self.role)
         form.addRow("Master folder", hrow(self.folder, button("Choose...", None, self._choose)))
         lay.addLayout(form)
-        lay.addLayout(hrow(None, button("Save", None, self._save)))
+        self.auto = QCheckBox("Studio: update Google Drive by itself - after processing with AI and when the app closes")
+        self.auto.setChecked(bool(c.get("auto_publish", True)))
+        self.auto.toggled.connect(lambda on: content.save(self.ctx.settings, auto_publish=bool(on)))
+        lay.addLayout(hrow(self.auto, None, button("Save", None, self._save)))
         self.status = label("")
         lay.addWidget(self.status)
         self.btn_get = button("Get latest content", None, self._get_latest,
@@ -47,7 +51,9 @@ class ContentCard:
                                   "Put this computer's repository in the master folder as the next content pack")
         self.btn_install = button("Install new content", "Primary", self._get_latest)
         self.btn_check = button("Check now", None, self.refresh)
-        lay.addLayout(hrow(self.btn_check, self.btn_get, self.btn_install, None, self.btn_publish))
+        self.btn_earlier = button("Install an earlier version...", None, self._earlier,
+                                  "Go back to an earlier content pack - learning records are kept")
+        lay.addLayout(hrow(self.btn_check, self.btn_get, self.btn_install, self.btn_earlier, None, self.btn_publish))
 
     # ------------------------------------------------------------------
     def _choose(self):
@@ -123,11 +129,23 @@ class ContentCard:
         self.btn_publish.setEnabled(ok)
         self.btn_get.setVisible(r == "studio")
         self.btn_get.setEnabled(ok and bool(newest) and newest.version > int(c["installed_version"] or 0))
+        floor = max(int(c["installed_version"] or 0), int(c["skipped"] or 0))
         self.btn_install.setVisible(r == "student")
-        self.btn_install.setEnabled(ok and bool(newest) and newest.version > int(c["installed_version"] or 0))
+        self.btn_install.setEnabled(ok and bool(newest) and newest.version > floor)
+        self.btn_earlier.setVisible(r != "standalone")
+        self.btn_earlier.setEnabled(ok and bool(newest))
+        self.auto.setVisible(r == "studio")
+        if r == "student" and int(c["skipped"] or 0) > int(c["installed_version"] or 0):
+            lines.append(f"Went back to v{c['installed_version']}: versions up to v{c['skipped']} are not offered again; "
+                         "newer content will be.")
+            self.status.setText("<br>".join(lines))
 
     def _publish(self):
         publish_flow(self.page, self.ctx)
+        self.refresh()
+
+    def _earlier(self):
+        earlier_flow(self.page, self.ctx)
         self.refresh()
 
     def _get_latest(self):
@@ -138,7 +156,7 @@ class ContentCard:
 
 
 # ---------------------------------------------------------------- flows
-def publish_flow(parent, ctx) -> bool:
+def publish_flow(parent, ctx, default_notes: str = "") -> bool:
     db, s = ctx.db, ctx.settings
     counts = content.summary_counts(db)
     d = QDialog(parent)
@@ -153,6 +171,7 @@ def publish_flow(parent, ctx) -> bool:
     notes = QPlainTextEdit()
     notes.setPlaceholderText("What changed? (optional - shown on the student computer, e.g. 'Added 2023 Maths paper 1')")
     notes.setFixedHeight(80)
+    notes.setPlainText(default_notes)
     v.addWidget(notes)
     bb = QDialogButtonBox()
     bb.addButton("Publish", QDialogButtonBox.AcceptRole)
@@ -184,7 +203,7 @@ def publish_flow(parent, ctx) -> bool:
     return True
 
 
-def install_flow(parent, ctx, pack) -> bool:
+def install_flow(parent, ctx, pack, earlier: bool = False) -> bool:
     db, s = ctx.db, ctx.settings
     try:
         man = pack.manifest()
@@ -192,7 +211,7 @@ def install_flow(parent, ctx, pack) -> bool:
         warn(parent, "Install content", f"The content pack cannot be read yet (is Google Drive still syncing?).\n\n{exc}")
         return False
     counts = man.get("counts") or {}
-    text = (f"Install content v{pack.version} from {man.get('publisher', 'the Studio')}, published "
+    text = (("Go back to" if earlier else "Install") + f" content v{pack.version} from {man.get('publisher', 'the Studio')}, published "
             f"{ctx.fmt_date(man.get('created_at'), True)}?\n\n"
             f"{counts.get('sources', '?')} book(s) and test(s), {counts.get('questions', '?')} question(s) "
             f"({counts.get('verified', '?')} verified).")
@@ -216,7 +235,7 @@ def install_flow(parent, ctx, pack) -> bool:
         job = content.InstallJob(pack, Path(content.config(s)["folder"]), ctx.paths.root)
         run_responsive(content.run_install_files, job, busy_text=f"Installing content v{pack.version}...",
                        parent=parent, with_progress=True)
-        res = content.apply_install(db, ctx.paths, s, job)
+        res = content.apply_install(db, ctx.paths, s, job, earlier=earlier)
     except content.ContentError as exc:
         warn(parent, "Install content", str(exc))
         return False
@@ -228,6 +247,88 @@ def install_flow(parent, ctx, pack) -> bool:
     if res["unavailable"]:
         msg += (f"\n\n{len(res['unavailable'])} original file(s) are not in the master folder yet (Google Drive may "
                 "still be syncing). Install again later to fetch them; everything else works now.")
-    info(parent, "Content installed", msg)
+    if earlier and studio:
+        if ask(parent, "Content restored",
+               msg + "\n\nThis computer now has the earlier content. Publish it now as the newest version, so the "
+                     "student computers go back too?", "Publish now", "Later"):
+            ctx.notify("content")
+            return publish_flow(parent, ctx, f"Went back to the content of v{res['version']}") or True
+    else:
+        info(parent, "Content installed", msg)
     ctx.notify("content")
+    return True
+
+
+def earlier_flow(parent, ctx) -> bool:
+    """Pick any published content pack and install it (v0.6.1 rollback)."""
+    c = content.config(ctx.settings)
+    found = list(reversed(content.packs(c["folder"])))
+    if not found:
+        info(parent, "Earlier versions", "No content has been published to the master folder yet.")
+        return False
+    d = QDialog(parent)
+    d.setWindowTitle("Install an earlier content version")
+    d.resize(640, 420)
+    v = QVBoxLayout(d)
+    v.addWidget(label("Choose the version to go back to. A backup is made first; learning records are not changed. "
+                      "Old versions are never deleted, so you can always come forward again."))
+    lst = QListWidget()
+    for p in found:
+        try:
+            m = p.manifest()
+            cnt = m.get("counts") or {}
+            text = (f"v{p.version} - {ctx.fmt_date(m.get('created_at'), True)} - {cnt.get('sources', '?')} book(s), "
+                    f"{cnt.get('questions', '?')} question(s)" + (f"\n     {m['notes']}" if m.get("notes") else ""))
+        except Exception:  # noqa: BLE001
+            text = f"v{p.version} - (cannot be read yet - still syncing?)"
+        if p.version == int(c["installed_version"] or 0):
+            text += "   (installed now)"
+        it = QListWidgetItem(text)
+        it.setData(256, p.version)
+        lst.addItem(it)
+    lst.setCurrentRow(min(1, lst.count() - 1))
+    v.addWidget(lst, 1)
+    bb = QDialogButtonBox()
+    bb.addButton("Install this version", QDialogButtonBox.AcceptRole)
+    bb.addButton("Cancel", QDialogButtonBox.RejectRole)
+    bb.accepted.connect(d.accept)
+    bb.rejected.connect(d.reject)
+    v.addWidget(bb)
+    if not d.exec() or not lst.currentItem():
+        return False
+    ver = lst.currentItem().data(256)
+    pack = next(p for p in found if p.version == ver)
+    newest = found[0]
+    return install_flow(parent, ctx, pack, earlier=pack.version < newest.version)
+
+
+def auto_publish(parent, ctx, notes: str = "", on_close: bool = False) -> bool:
+    """Studio: publish by itself when there is something new (v0.6.1). Never blocks or bothers on failure -
+    the changes stay on this computer and are published next time."""
+    try:
+        due, why = content.auto_publish_due(ctx.db, ctx.settings)
+    except Exception as exc:  # noqa: BLE001
+        log_error("Automatic publish check failed", exc)
+        return False
+    if not due:
+        if why not in ("off", "nothing new"):
+            get_logger().info("Automatic publish skipped: %s", why)
+            if not on_close and parent is not None and hasattr(parent.window(), "statusBar"):
+                parent.window().statusBar().showMessage(f"Google Drive not updated: {why}", 15000)
+        return False
+    try:
+        job = content.prepare_publish(ctx.db, ctx.paths, ctx.settings, notes or "Automatic update from the Studio")
+        run_responsive(content.run_publish, job, parent=parent, with_progress=True,
+                       busy_text="Updating Google Drive..." + (" (then the app closes)" if on_close else ""))
+        content.finish_publish(ctx.db, ctx.settings, job)
+    except Exception as exc:  # noqa: BLE001
+        log_error("Automatic publish failed", exc)
+        if not on_close and parent is not None and hasattr(parent.window(), "statusBar"):
+            parent.window().statusBar().showMessage(f"Google Drive could not be updated ({exc}). Your work is safe on "
+                                                    "this computer and will be published next time.", 20000)
+        return False
+    get_logger().info("Automatic publish: content v%s", job.version)
+    if not on_close and parent is not None and hasattr(parent.window(), "statusBar"):
+        parent.window().statusBar().showMessage(f"Google Drive updated: content v{job.version} published.", 15000)
+        ctx.notify("content")
     return True
