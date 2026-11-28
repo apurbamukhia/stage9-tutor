@@ -9,7 +9,7 @@
 ; On first start after an upgrade the app backs up the databases and then migrates them.
 
 #define AppName "Stage 9 Tutor"
-#define AppVersion "0.6.2"
+#define AppVersion "0.6.3"
 #define AppExe "Stage9Tutor.exe"
 
 [Setup]

@@ -223,18 +223,42 @@ def test_choose_by_strand_chapter_and_objective_cards(tmp_path, quiet):
     assert [s.name for s in sp.ov] == ["Biology", "Chemistry", "Earth and space"]
     bio = sp.ov[0]
     assert bio.coverage == 50 and bio.level[1] == "Getting started"
-    cards = [c for c in sp.findChildren(ChoiceCard) if c.isVisibleTo(sp)]
-    assert len(cards) >= 3 + 1 + 2           # strands + chapters of the chosen strand + its objectives
-    # choose Earth and space from its card: chapter and objective follow, with a sensible session type
+    def visible_cards():
+        app.processEvents()
+        return [c for c in sp.drill.findChildren(ChoiceCard) if c.isVisibleTo(sp)]
+    # level 0: only the strand cards
+    assert sp.level == 0 and len(visible_cards()) == 3
+    # click Biology: only Biology's chapter(s), under a "Science > Biology" trail
+    sp._pick_strand("Biology")
+    assert sp.level == 1 and len(visible_cards()) == 1
+    trail = [sp.crumbs.itemAt(i).widget() for i in range(sp.crumbs.count()) if sp.crumbs.itemAt(i).widget()]
+    texts = [w.text() for w in trail]
+    assert "\u2039 Back" in texts and "Science" in texts and any("Biology" in x for x in texts)
+    # click its chapter: only that chapter's objectives
+    sp._pick_chapter(bio.chapters[0].topic_id)
+    assert sp.level == 2 and len(visible_cards()) == 2
+    # back goes up one level; the subject crumb goes to the top
+    sp._go_level(1)
+    assert sp.level == 1
+    sp._go_level(0)
+    assert sp.level == 0 and len(visible_cards()) == 3
+    # choosing Earth and space then its chapter sets the objective
     sp._pick_strand("Earth and space")
+    sp._pick_chapter(sp.ov[2].chapters[0].topic_id)
+    cards = visible_cards()
+    assert len(cards) == 1
+    cards[0].clicked.emit()
     app.processEvents()
     assert sp.lo_combo.currentData() == curriculum.objective(db, lo_code="9ESp.01")["lo_id"]
-    assert sp.chapter_title.text() == "Chapters in Earth and space"
-    assert sp.lo_title.text() == "Objectives in Planet Earth"
-    # picking from the objective list keeps the cards in step
+    # picking from the Session box list opens that objective's chapter
     sp.lo_combo.setCurrentIndex(sp.lo_combo.findData(lo["lo_id"]))
     app.processEvents()
-    assert sp.sel_strand == "Biology" and sp.type_combo.currentData() == "practice"
+    assert sp.level == 2 and sp.sel_strand == "Biology" and sp.type_combo.currentData() == "practice"
+    # a suggestion opens its chapter too
+    sp._go_level(0)
+    r = sp.recs[0]
+    sp._select_lo(r["lo_id"], set_type=True, open_level=True)
+    assert sp.level == 2
     win.ctx.closing = True
     db.close()
     win.hide()

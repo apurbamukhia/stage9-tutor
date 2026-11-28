@@ -1,4 +1,4 @@
-# Stage 9 Tutor - version 0.6.2
+# Stage 9 Tutor - version 0.6.3
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -172,6 +172,8 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.6.3** - Choose as a drill-down (strands -> one strand's chapters -> one chapter's objectives) with a
+  breadcrumb trail and a sideways slide (widgets.SlideArea, fade_in).
 - **0.6.2** - Session > Choose by cards (app/core/chapters.py): strands from the objective codes (9Bs, 9ESp,
   9Rv, 9Ww, 9Ni ...; topic-name fallback), chapters = curriculum topics, coverage % and level word per card.
 - **0.6.1** - Hands-free AI queue (clipboard watching), queue opens straight after import on a Studio,

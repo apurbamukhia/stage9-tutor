@@ -186,6 +186,122 @@ class ChoiceCard(QFrame):
         super().mousePressEvent(ev)
 
 
+class SlideArea(QWidget):
+    """Content that slides sideways when it changes (v0.6.3): forward = the old view leaves to the left and the
+    new one comes in from the right; back = the other way. Pictures of both views are animated on top, so the
+    real widgets never move inside their layouts. The pictures live inside this widget, so they move with it
+    and are clipped to it."""
+    DURATION = 280
+    animate = True
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.inner = QWidget(self)
+        outer.addWidget(self.inner)
+        self.body = QVBoxLayout(self.inner)
+        self.body.setContentsMargins(0, 0, 0, 0)
+        self.body.setSpacing(10)
+        self._overlay = None
+        self._group = None
+
+    def change(self, rebuild, direction: int = 0) -> None:
+        """Run rebuild() (which refills self.body) and slide: direction 1 forward, -1 back, 0 no animation."""
+        from PySide6.QtCore import QEasingCurve, QEvent, QParallelAnimationGroup, QPoint, QPropertyAnimation
+        from PySide6.QtWidgets import QGraphicsOpacityEffect
+        self._finish()
+        if not (direction and self.animate and self.isVisible() and self.width() > 0 and self.height() > 0):
+            rebuild()
+            return
+        w = self.width()
+        old = self._snap()
+        rebuild()
+        # New widgets in a visible window are only shown on the next turn of the event loop; show them now
+        # and lay the new view out completely (nested grids and cards included) before taking its picture.
+        for child in self.inner.findChildren(QWidget):
+            if child.isHidden() and not child.testAttribute(Qt.WA_WState_ExplicitShowHide):
+                child.setVisible(True)
+        for _ in range(4):
+            QApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+            self.body.activate()
+            h_new = self.body.totalHeightForWidth(w) if self.body.hasHeightForWidth() else 0
+            self.inner.resize(w, max(h_new, self.body.sizeHint().height(), 1))
+        new = self._snap()
+        height = max(old.height(), new.height())
+        self.setMinimumHeight(height)
+        hide = QGraphicsOpacityEffect(self.inner)
+        hide.setOpacity(0.0)
+        self.inner.setGraphicsEffect(hide)
+        ov = QWidget(self)
+        ov.setGeometry(0, 0, w, height)
+        ov.setAttribute(Qt.WA_TransparentForMouseEvents)
+        a, b = QLabel(ov), QLabel(ov)
+        a.setPixmap(old)
+        b.setPixmap(new)
+        a.setGeometry(0, 0, w, old.height())
+        b.setGeometry(direction * w, 0, w, new.height())
+        fade = QGraphicsOpacityEffect(a)
+        a.setGraphicsEffect(fade)
+        ov.show()
+        ov.raise_()
+        group = QParallelAnimationGroup(self)
+        for target, prop, start, end in ((a, b"pos", QPoint(0, 0), QPoint(-direction * w, 0)),
+                                         (b, b"pos", QPoint(direction * w, 0), QPoint(0, 0)),
+                                         (fade, b"opacity", 1.0, 0.2)):
+            anim = QPropertyAnimation(target, prop, group)
+            anim.setDuration(self.DURATION)
+            anim.setStartValue(start)
+            anim.setEndValue(end)
+            anim.setEasingCurve(QEasingCurve.OutCubic)
+            group.addAnimation(anim)
+        group.finished.connect(self._finish)
+        self._overlay, self._group = ov, group
+        group.start()
+
+    def _snap(self):
+        """A picture of the content without the window background, so the card's own colour shows through."""
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QPixmap, QRegion
+        dpr = self.devicePixelRatioF()
+        pm = QPixmap(int(self.inner.width() * dpr), int(self.inner.height() * dpr))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.transparent)
+        self.inner.render(pm, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
+        return pm
+
+    def _finish(self):
+        if self._group is not None:
+            g, self._group = self._group, None
+            try:
+                g.finished.disconnect(self._finish)
+            except (RuntimeError, TypeError):
+                pass
+            g.stop()
+            g.deleteLater()
+        if self._overlay is not None:
+            self._overlay.deleteLater()
+            self._overlay = None
+            self.inner.setGraphicsEffect(None)
+            self.setMinimumHeight(0)
+
+
+def fade_in(widget: QWidget, duration: int = 350) -> None:
+    """Fade a freshly shown widget in (v0.6.3: the newest breadcrumb)."""
+    from PySide6.QtCore import QPropertyAnimation
+    from PySide6.QtWidgets import QGraphicsOpacityEffect
+    if not SlideArea.animate:
+        return
+    eff = QGraphicsOpacityEffect(widget)
+    widget.setGraphicsEffect(eff)
+    anim = QPropertyAnimation(eff, b"opacity", widget)
+    anim.setDuration(duration)
+    anim.setStartValue(0.0)
+    anim.setEndValue(1.0)
+    anim.finished.connect(lambda: widget.setGraphicsEffect(None))
+    anim.start()
+
+
 def legend_dot(colour: str, text: str) -> QLabel:
     lab = QLabel(f"<span style='color:{colour}; font-size:14pt'>&#9679;</span>&nbsp;{text}")
     lab.setObjectName("Small")

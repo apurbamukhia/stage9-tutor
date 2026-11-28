@@ -15,12 +15,20 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.6.2"
+APP_VERSION = "0.6.3"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.6.3": [
+        "Choosing what to learn now goes one level at a time: first only the strands (for example Biology, "
+        "Chemistry, Physics, Earth and space). Click Biology and the view slides over to Biology - its heading, "
+        "coverage and level at the top and only its chapters below. Click a chapter and only its objectives appear.",
+        "A trail at the top (Science > Biology > Life processes) shows where you are; click any part of it, or Back, "
+        "to go up again - the view slides back the other way.",
+        "Suggestions at the top, and objectives chosen from the list, open straight at their chapter.",
+    ],
     "0.6.2": [
         "Choosing what to learn is now done with cards: pick the subject, then a strand (Science: Biology, Chemistry, "
         "Physics, Earth and space ...; English: Reading, Writing; Maths: Number, Algebra, Geometry and measure, "

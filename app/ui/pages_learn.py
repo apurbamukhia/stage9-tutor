@@ -16,7 +16,7 @@ from app.core import chapters, curriculum, demo, pathway, planner, repository, s
 from app.core.prompts import ENGLISH_SPEC_DEFAULT, SESSION_TYPES, default_plan
 from app.ui import theme
 from app.ui.guided_form import GuidedReportDialog
-from app.ui.widgets import (AppContext, ChoiceCard, Page, SegmentBar, Table, ask, banner, button, card, chip, clear_layout,
+from app.ui.widgets import (AppContext, ChoiceCard, Page, SegmentBar, SlideArea, Table, fade_in, ask, banner, button, card, chip, clear_layout,
                             copy_to_clipboard, hrow, info, label, legend_dot, show_error, status_key, status_text, warn)
 
 
@@ -647,21 +647,14 @@ class SessionPage(Page):
         lay.addLayout(row)
         self.suggest_row = QHBoxLayout()
         lay.addLayout(self.suggest_row)
-        self.strand_title = label("", "CardTitle", False)
-        lay.addWidget(self.strand_title)
-        self.strand_grid = QGridLayout()
-        self.strand_grid.setSpacing(10)
-        lay.addLayout(self.strand_grid)
-        self.chapter_title = label("", "CardTitle", False)
-        lay.addWidget(self.chapter_title)
-        self.chapter_grid = QGridLayout()
-        self.chapter_grid.setSpacing(10)
-        lay.addLayout(self.chapter_grid)
-        self.lo_title = label("", "CardTitle", False)
-        lay.addWidget(self.lo_title)
-        self.lo_box = QVBoxLayout()
-        self.lo_box.setSpacing(6)
-        lay.addLayout(self.lo_box)
+        # v0.6.3: one level at a time - strands, then the chapters of one strand, then the objectives of one
+        # chapter - with a breadcrumb trail and a sideways slide, so it is always clear where you are.
+        self.crumbs = QHBoxLayout()
+        self.crumbs.setSpacing(4)
+        lay.addLayout(self.crumbs)
+        self.drill = SlideArea()
+        lay.addWidget(self.drill)
+        self.level = 0
         lay.addWidget(label("Suggestions come from your accepted evidence, verified prerequisites and the curriculum "
                             "order. You can choose anything - your choice and reason are recorded.", "Small"))
         v.addWidget(f)
@@ -756,12 +749,14 @@ class SessionPage(Page):
         return cc
 
     @staticmethod
-    def _grid(grid: QGridLayout, widgets: list, cols: int = 3) -> None:
-        clear_layout(grid)
+    def _grid(widgets: list, cols: int = 3) -> QGridLayout:
+        grid = QGridLayout()
+        grid.setSpacing(10)
         for i, wdg in enumerate(widgets):
             grid.addWidget(wdg, i // cols, i % cols)
         for c in range(cols):
             grid.setColumnStretch(c, 1)
+        return grid
 
     def _find(self, lo_id):
         for s in self.ov:
@@ -771,60 +766,125 @@ class SessionPage(Page):
                         return s, ch, o
         return None, None, None
 
-    def _render_cards(self):
+    def _current(self):
         strand = next((s for s in self.ov if s.name == self.sel_strand), None)
         chapter = next((c for c in (strand.chapters if strand else []) if c.topic_id == self.sel_topic), None)
+        return strand, chapter
+
+    def _header(self, g, kind: str) -> QWidget:
+        """The big heading of the level you are on: the strand or chapter with its coverage and level."""
+        f = QFrame()
+        f.setObjectName("SourceCard")
+        f.setProperty("selected", True)
+        lay = QVBoxLayout(f)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(6)
+        top = QHBoxLayout()
+        top.addWidget(label(kind, "Small", False))
+        top.addStretch(1)
+        score, word = g.level
+        top.addWidget(chip(word, self.LEVEL_KEY.get(word, "not_started"), self.ctx.hc))
+        lay.addLayout(top)
+        t = label(g.name, "H2", False)
+        lay.addWidget(t)
+        lay.addWidget(self._bar(g))
+        extra = [f"{g.counts['mastered']} mastered" if g.counts["mastered"] else "",
+                 f"{g.counts['review']} to review" if g.counts["review"] else "",
+                 f"{g.due} revision due" if g.due else ""]
+        lay.addWidget(label(f"<b>{g.coverage}%</b> covered - {g.started} of {g.total} objectives started"
+                            + "".join(f" &middot; {x}" for x in extra if x), "Small"))
+        return f
+
+    def _set_crumbs(self, new_crumb: bool):
+        clear_layout(self.crumbs)
+        strand, chapter = self._current()
+        subject = SUBJECT_NAMES.get(self.subj.currentData(), "")
+        trail = [(subject, 0)] + ([(strand.name, 1)] if strand and self.level >= 1 else []) \
+            + ([(chapter.name, 2)] if chapter and self.level >= 2 else [])
+        if self.level > 0:
+            self.crumbs.addWidget(button("\u2039 Back", None, lambda: self._go_level(self.level - 1),
+                                         "One level up"))
+            self.crumbs.addSpacing(8)
+        last = None
+        for i, (text, lvl) in enumerate(trail):
+            if i:
+                self.crumbs.addWidget(label("\u203a", "Muted", False))
+            if lvl == self.level:
+                last = label(f"<b>{text}</b>", "CardTitle", False)
+                self.crumbs.addWidget(last)
+            else:
+                b = button(text, None, lambda _=False, lv=lvl: self._go_level(lv))
+                b.setFlat(True)
+                self.crumbs.addWidget(b)
+        self.crumbs.addStretch(1)
+        if new_crumb and last is not None:
+            fade_in(last)
+
+    def _fill_level(self):
+        clear_layout(self.drill.body)
+        strand, chapter = self._current()
         lo_id = self.lo_combo.currentData()
-        self.strand_title.setText("Strands" if self.ov else "")
-        self._grid(self.strand_grid, [self._group_card(s, s is strand, lambda n=s.name: self._pick_strand(n))
-                                      for s in self.ov])
-        self.chapter_title.setText(f"Chapters in {strand.name}" if strand else "")
-        self._grid(self.chapter_grid, [self._group_card(c, c is chapter, lambda t=c.topic_id: self._pick_chapter(t))
-                                       for c in (strand.chapters if strand else [])])
-        clear_layout(self.lo_box)
-        self.lo_title.setText(f"Objectives in {chapter.name}" if chapter else "")
-        for o in (chapter.objectives if chapter else []):
-            self.lo_box.addWidget(self._lo_card(o, o["lo_id"] == lo_id))
+        if self.level == 0 or not strand:
+            self.level = 0
+            self.drill.body.addWidget(label("Choose a strand to see its chapters.", "Muted"))
+            self.drill.body.addLayout(self._grid(
+                [self._group_card(s, False, lambda n=s.name: self._pick_strand(n)) for s in self.ov]))
+        elif self.level == 1 or not chapter:
+            self.level = 1
+            self.drill.body.addWidget(self._header(strand, "Strand"))
+            self.drill.body.addWidget(label(f"Chapters in {strand.name} - choose one to see its objectives.", "Muted"))
+            self.drill.body.addLayout(self._grid(
+                [self._group_card(c, False, lambda t=c.topic_id: self._pick_chapter(t)) for c in strand.chapters]))
+        else:
+            self.drill.body.addWidget(self._header(chapter, f"Chapter in {strand.name}"))
+            self.drill.body.addWidget(label("Choose an objective - it is then set in the Session box below.", "Muted"))
+            for o in chapter.objectives:
+                self.drill.body.addWidget(self._lo_card(o, o["lo_id"] == lo_id))
+
+    def _render_cards(self, direction: int = 0):
+        self._set_crumbs(new_crumb=direction > 0)
+        self.drill.change(self._fill_level, direction)
         clear_layout(self.suggest_row)
-        tops = [r for r in self.recs[:3]]
-        if tops:
+        if self.recs:
             self.suggest_row.addWidget(label("<b>Suggested next:</b>", None, False))
-            for r in tops:
+            for r in self.recs[:3]:
                 b = button(f"{r['action']} - {r['lo_code']}", None,
-                           lambda _=False, oid=r["lo_id"]: self._select_lo(oid, set_type=True), r["reason"])
+                           lambda _=False, oid=r["lo_id"]: self._select_lo(oid, set_type=True, open_level=True),
+                           r["reason"])
                 self.suggest_row.addWidget(b)
             self.suggest_row.addStretch(1)
 
+    def _go_level(self, level: int):
+        old = self.level
+        self.level = max(0, min(level, 2))
+        self._render_cards(direction=(1 if self.level > old else -1 if self.level < old else 0))
+
     def _pick_strand(self, name: str):
         self.sel_strand = name
-        strand = next(s for s in self.ov if s.name == name)
-        # open the chapter with the best suggestion, else the first one that is not mastered
-        ch = (next((c for c in strand.chapters if c.suggested), None)
-              or next((c for c in strand.chapters if c.level[1] != "Mastered"), None) or strand.chapters[0])
-        self.sel_topic = ch.topic_id
-        best = min((o for o in ch.objectives if o.get("rec")), key=lambda o: o["rec"]["rank"], default=None)
-        best = best or next((o for o in ch.objectives if chapters.bucket(o) != "mastered"), ch.objectives[0])
-        self._select_lo(best["lo_id"], set_type=True)
+        self.sel_topic = None
+        self._go_level(1)
 
     def _pick_chapter(self, topic_id: int):
         self.sel_topic = topic_id
-        _, ch, _ = next(((s, c, None) for s in self.ov for c in s.chapters if c.topic_id == topic_id), (None, None, None))
-        if ch:
-            best = min((o for o in ch.objectives if o.get("rec")), key=lambda o: o["rec"]["rank"], default=None)
-            best = best or next((o for o in ch.objectives if chapters.bucket(o) != "mastered"), ch.objectives[0])
-            self._select_lo(best["lo_id"], set_type=True)
+        self._go_level(2)
 
-    def _select_lo(self, lo_id, set_type: bool = False):
+    def _select_lo(self, lo_id, set_type: bool = False, open_level: bool = False):
         s, ch, o = self._find(lo_id)
         if not o:
             return
-        self.sel_strand, self.sel_topic = s.name, ch.topic_id
         self.lo_combo.blockSignals(True)
         self.lo_combo.setCurrentIndex(max(0, self.lo_combo.findData(lo_id)))
         self.lo_combo.blockSignals(False)
         if set_type:
             self.type_combo.setCurrentIndex(max(0, self.type_combo.findData(o["session_type"])))
-        self._render_cards()
+        moved = (s.name, ch.topic_id) != (self.sel_strand, self.sel_topic)
+        self.sel_strand, self.sel_topic = s.name, ch.topic_id
+        if open_level or (self.level == 2 and moved):
+            old = self.level
+            self.level = 2
+            self._render_cards(direction=1 if old < 2 or moved else 0)
+        elif self.level == 2:
+            self._render_cards()             # just re-mark the chosen objective
         self._lo_changed(render=False)
 
     def _load_choices(self, lo_id: int | None = None):
@@ -843,14 +903,16 @@ class SessionPage(Page):
         self.lo_combo.blockSignals(False)
         prov = (self.ctx.settings.get("providers") or {}).get(code, "chatgpt")
         self.provider.setCurrentIndex(max(0, self.provider.findData(prov)))
+        # Start at the strands (nothing else shown) with the top suggestion ready in the Session box; an
+        # objective asked for (Home plan, Objectives tab) opens straight at its chapter.
         target = lo_id or (self.recs[0]["lo_id"] if self.recs else None)
         if target is None and self.ov:
             target = self.ov[0].objectives[0]["lo_id"]
+        self.level = 0
+        self.sel_strand = self.sel_topic = None
         if target is not None:
-            # a recommendation sets its session type; an objective chosen elsewhere gets a sensible default
-            self._select_lo(target, set_type=True)
-        else:
-            self.sel_strand = self.sel_topic = None
+            self._select_lo(target, set_type=True, open_level=bool(lo_id))
+        if not lo_id:
             self._render_cards()
             self._lo_changed(render=False)
         clear_layout(self.wb_box)
@@ -865,12 +927,9 @@ class SessionPage(Page):
         if lo_id is None:
             return
         if render and self.ov:
-            # chosen from the list: show its strand and chapter too
-            s, ch, o = self._find(lo_id)
-            if o:
-                self.sel_strand, self.sel_topic = s.name, ch.topic_id
-                self.type_combo.setCurrentIndex(max(0, self.type_combo.findData(o["session_type"])))
-                self._render_cards()
+            # chosen from the list: open its chapter, so the cards show where it belongs
+            self._select_lo(lo_id, set_type=True, open_level=True)
+            return
         o = curriculum.objective(self.ctx.db, lo_id=lo_id)
         qs = repository.items_for_lo(self.ctx.db, self.ctx.settings, o["lo_code"], ("question",))
         if not qs:
