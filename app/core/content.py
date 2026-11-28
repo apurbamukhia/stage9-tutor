@@ -1,0 +1,415 @@
+"""Content packs: one master repository in a shared folder (v0.6.0).
+
+The master lives in a folder that Google Drive for desktop keeps in sync (any shared folder works):
+
+    <master>/releases/stage9-content-v0001.zip   (+ .sha256)   one complete processed repository
+    <master>/sources/...                                        every original file, copied once
+
+Each computer has a role:
+  * standalone - as before: the repository is managed here and nothing is shared;
+  * studio     - books are added and processed here, then *published* as the next pack;
+  * student    - packs are *installed* here; the repository is read-only, learning records stay local.
+
+Learning records (student.db) are never part of a pack and are never replaced: they refer to questions by
+item_key and to objectives by lo_code, which stay the same from one pack to the next.
+
+Slow file work (hashing, copying, zipping) is kept free of database access so the window can run it on
+a background thread; the database steps are separate functions that run on the main thread.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform
+import re
+import shutil
+import sqlite3
+import tempfile
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from app.config import APP_VERSION, Paths, Settings
+from app.db.connection import Database, integrity_check, now_iso, schema_version
+
+FORMAT = 1
+ROLES = ("standalone", "studio", "student")
+ROLE_NAMES = {"standalone": "This computer only", "studio": "Studio (publishes content)",
+              "student": "Student (receives content)"}
+DEFAULTS = {"role": "standalone", "folder": "", "installed_version": 0, "installed_at": None, "based_on": 0,
+            "fingerprint": None, "last_check": None, "skipped": 0}
+PACK_RE = re.compile(r"^stage9-content-v(\d{4,})\.zip$")
+# Rows written on a student computer that must survive installing a new pack.
+LOCAL_TABLES = ("retrieval_log", "error_log", "config_audit")
+
+
+class ContentError(Exception):
+    pass
+
+
+def config(settings: Settings) -> dict:
+    return {**DEFAULTS, **(settings.get("content") or {})}
+
+
+def save(settings: Settings, **changes) -> dict:
+    c = config(settings)
+    c.update(changes)
+    settings.set("content", c)
+    return c
+
+
+def role(settings: Settings) -> str:
+    r = config(settings)["role"]
+    return r if r in ROLES else "standalone"
+
+
+def repository_locked(settings: Settings, db: Database | None = None) -> bool:
+    """Student computers do not change books, questions or mappings (demo data is never locked)."""
+    return role(settings) == "student" and not (db is not None and db.demo)
+
+
+# ------------------------------------------------------------------ folder
+def releases_dir(folder: Path) -> Path:
+    return Path(folder) / "releases"
+
+
+def _sha256(path: Path, chunk: int = 1 << 20) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(chunk), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _norm(stored_path: str) -> str:
+    return stored_path.replace("\\", "/")
+
+
+@dataclass
+class Pack:
+    version: int
+    path: Path
+
+    @property
+    def sha_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".sha256")
+
+    def manifest(self) -> dict:
+        with zipfile.ZipFile(self.path) as z:
+            return json.loads(z.read("manifest.json").decode("utf-8"))
+
+
+def packs(folder: str | Path) -> list[Pack]:
+    """Complete packs in the folder, oldest first. A pack counts only once its .sha256 is there,
+    so a pack that is still being written or synced is never picked up."""
+    rel = releases_dir(Path(folder))
+    if not folder or not rel.is_dir():
+        return []
+    out = []
+    for p in rel.iterdir():
+        m = PACK_RE.match(p.name)
+        if m and p.with_name(p.name + ".sha256").exists():
+            out.append(Pack(int(m.group(1)), p))
+    return sorted(out, key=lambda x: x.version)
+
+
+def latest(folder: str | Path) -> Pack | None:
+    found = packs(folder)
+    return found[-1] if found else None
+
+
+def check(settings: Settings) -> Pack | None:
+    """The newest pack this computer has not installed, or None."""
+    c = config(settings)
+    if not c["folder"]:
+        return None
+    try:
+        p = latest(c["folder"])
+    except OSError:
+        return None
+    save(settings, last_check=now_iso())
+    return p if p and p.version > int(c["installed_version"] or 0) else None
+
+
+def folder_problem(folder: str) -> str | None:
+    if not folder:
+        return "Choose the shared master folder first (for example G:\\My Drive\\Stage9 Master)."
+    if not Path(folder).is_dir():
+        return f"The folder {folder} is not available. Is Google Drive running and signed in?"
+    return None
+
+
+# ------------------------------------------------------------ fingerprint
+def fingerprint(db: Database) -> str:
+    """Changes whenever books, items, mappings, prerequisites or verification decisions change."""
+    q = db.repo.execute
+    parts = [
+        q("SELECT COUNT(*), COALESCE(MAX(updated_at),'') FROM sources").fetchone(),
+        q("SELECT COUNT(*), COALESCE(MAX(updated_at),''), COALESCE(MAX(item_id),0) FROM content_items").fetchone(),
+        q("SELECT COUNT(*), COALESCE(MAX(mapping_id),0), COALESCE(MAX(reviewed_at),'') FROM item_mappings").fetchone(),
+        q("SELECT COUNT(*) FROM source_revisions").fetchone(),
+        q("SELECT COUNT(*) FROM lo_prerequisites").fetchone(),
+        q("SELECT COUNT(*) FROM verification_events").fetchone(),
+    ]
+    return hashlib.sha1(json.dumps([list(p) for p in parts]).encode()).hexdigest()[:16]
+
+
+def unpublished_changes(db: Database, settings: Settings) -> bool:
+    fp = config(settings)["fingerprint"]
+    return fp is not None and fp != fingerprint(db)
+
+
+def summary_counts(db: Database) -> dict:
+    q = db.repo.execute
+    return {
+        "sources": q("SELECT COUNT(*) FROM sources WHERE lifecycle_status='active'").fetchone()[0],
+        "questions": q("SELECT COUNT(*) FROM content_items WHERE is_current=1 AND item_type='question'").fetchone()[0],
+        "verified": q("SELECT COUNT(*) FROM content_items WHERE is_current=1 AND item_type='question' "
+                      "AND review_status='verified'").fetchone()[0],
+        "mappings": q("SELECT COUNT(*) FROM item_mappings WHERE status IN ('proposed','verified')").fetchone()[0],
+    }
+
+
+# ---------------------------------------------------------------- publish
+def curriculum_export(db: Database) -> dict:
+    """The curriculum register in the format curriculum.load_curriculum reads."""
+    s = db.student
+    ed = s.execute("SELECT * FROM curriculum_editions WHERE is_demo=0 ORDER BY loaded_at DESC LIMIT 1").fetchone()
+    subjects = []
+    for sub in s.execute("SELECT subject_id, subject_code FROM subjects ORDER BY subject_id"):
+        topics = []
+        for t in s.execute("SELECT * FROM curriculum_topics WHERE subject_id=? AND active=1 ORDER BY display_order, "
+                           "topic_id", (sub["subject_id"],)):
+            objs = [{"lo_code": o["lo_code"], "lo_text": o["lo_text"], "plain_language": o["plain_language"],
+                     "page": o["source_page"], "required": bool(o["required"]),
+                     "checkpoint_assessed": o["checkpoint_assessed"]}
+                    for o in s.execute("SELECT * FROM learning_objectives WHERE topic_id=? AND active=1 "
+                                       "ORDER BY display_order, lo_id", (t["topic_id"],))]
+            if objs:
+                topics.append({"topic_name": t["topic_name"], "topic_code": t["topic_code"], "objectives": objs})
+        if topics:
+            subjects.append({"subject_code": sub["subject_code"], "topics": topics})
+    edition = dict(ed) if ed else None
+    return {"source_ref": (edition or {}).get("source_ref") or "Content pack", "subjects": subjects,
+            "edition": {k: edition[k] for k in ("edition_key", "title", "version_label")} if edition else None}
+
+
+@dataclass
+class PublishJob:
+    """Everything the background part of publishing needs - no database connections."""
+    folder: Path
+    version: int
+    snapshot: Path              # repository snapshot (temp file)
+    curriculum: dict
+    sources: list[dict]         # {"stored_path", "file_hash", "size", "local"}
+    manifest: dict
+    tmpdir: str
+    result: dict = field(default_factory=dict)
+
+
+def prepare_publish(db: Database, paths: Paths, settings: Settings, notes: str = "") -> PublishJob:
+    """Main-thread part: checks, a consistent repository snapshot and the list of files to copy."""
+    if db.demo:
+        raise ContentError("Demo data cannot be published. Switch to your real data in Settings first.")
+    if role(settings) != "studio":
+        raise ContentError("Only a computer set to Studio can publish content.")
+    c = config(settings)
+    problem = folder_problem(c["folder"])
+    if problem:
+        raise ContentError(problem)
+    newest = latest(c["folder"])
+    based_on = int(c["based_on"] or 0)
+    if newest and newest.version > based_on:
+        raise ContentError(
+            f"Content v{newest.version} was published after this computer last got the content "
+            f"(v{based_on or 'none'}). Get the latest content first, then add your changes, so nothing is "
+            "overwritten.")
+    version = (newest.version if newest else 0) + 1
+    tmpdir = tempfile.mkdtemp(prefix="stage9-publish-")
+    snap = Path(tmpdir) / "repository.db"
+    out = sqlite3.connect(str(snap))
+    try:
+        db.repo.backup(out)
+    finally:
+        out.close()
+    ok, msg = integrity_check(snap)
+    if not ok:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        raise ContentError(f"The repository snapshot failed its check: {msg}")
+    srcs = []
+    missing = []
+    for r in db.repo.execute("SELECT stored_path, file_hash, file_size FROM source_revisions "
+                             "WHERE stored_path IS NOT NULL AND original_retained=1"):
+        local = paths.root / Path(_norm(r["stored_path"]))
+        if local.exists():
+            srcs.append({"stored_path": _norm(r["stored_path"]), "file_hash": r["file_hash"],
+                         "size": local.stat().st_size, "local": str(local)})
+        else:
+            missing.append(_norm(r["stored_path"]))
+    cur = curriculum_export(db)
+    manifest = {
+        "format": FORMAT, "version": version, "created_at": now_iso(), "app_version": APP_VERSION,
+        "publisher": platform.node() or "studio", "notes": notes.strip(), "based_on": based_on,
+        "repo_schema": schema_version(snap), "counts": summary_counts(db),
+        "sources": [{k: s[k] for k in ("stored_path", "file_hash", "size")} for s in srcs],
+        "missing_originals": missing,
+    }
+    return PublishJob(Path(c["folder"]), version, snap, cur, srcs, manifest, tmpdir)
+
+
+def run_publish(job: PublishJob, progress=None) -> dict:
+    """Background part: copy new originals to the master folder, then write the pack and its checksum."""
+    try:
+        copied = 0
+        for i, s in enumerate(job.sources, start=1):
+            if progress:
+                progress(f"Copying originals {i} of {len(job.sources)}")
+            dest = job.folder / Path(s["stored_path"])
+            if dest.exists() and dest.stat().st_size == s["size"]:
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(dest.name + ".partial")
+            shutil.copy2(s["local"], tmp)
+            os.replace(tmp, dest)
+            copied += 1
+        if progress:
+            progress("Writing the content pack")
+        cur = json.dumps(job.curriculum, ensure_ascii=False, indent=1).encode("utf-8")
+        job.manifest["files"] = {"repository.db": _sha256(job.snapshot),
+                                 "curriculum.json": hashlib.sha256(cur).hexdigest()}
+        rel = releases_dir(job.folder)
+        rel.mkdir(parents=True, exist_ok=True)
+        name = f"stage9-content-v{job.version:04d}.zip"
+        tmp_zip = Path(job.tmpdir) / name
+        with zipfile.ZipFile(tmp_zip, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(job.snapshot, "repository.db")
+            z.writestr("curriculum.json", cur)
+            z.writestr("manifest.json", json.dumps(job.manifest, indent=1, ensure_ascii=False))
+        final = rel / name
+        if final.exists():
+            raise ContentError(f"{name} already exists in the master folder. Someone may be publishing at the "
+                               "same time - get the latest content and try again.")
+        shutil.copy2(tmp_zip, rel / (name + ".partial"))
+        os.replace(rel / (name + ".partial"), final)
+        sha = _sha256(final)
+        (rel / (name + ".sha256")).write_text(f"{sha}  {name}\n", encoding="utf-8")   # makes the pack visible
+        job.result = {"version": job.version, "path": str(final), "copied": copied, "size": final.stat().st_size,
+                      "missing": job.manifest["missing_originals"]}
+        return job.result
+    finally:
+        shutil.rmtree(job.tmpdir, ignore_errors=True)
+
+
+def finish_publish(db: Database, settings: Settings, job: PublishJob) -> None:
+    save(settings, based_on=job.version, installed_version=job.version, installed_at=now_iso(),
+         fingerprint=fingerprint(db))
+    db.log_app_event("content_published", f"v{job.version}: {job.result.get('copied', 0)} new original(s)")
+
+
+# ---------------------------------------------------------------- install
+@dataclass
+class InstallJob:
+    pack: Pack
+    folder: Path
+    data_root: Path
+    tmpdir: str = ""
+    repo_file: Path | None = None
+    curriculum: dict | None = None
+    manifest: dict = field(default_factory=dict)
+    copied: int = 0
+    unavailable: list = field(default_factory=list)
+
+
+def run_install_files(job: InstallJob, progress=None) -> InstallJob:
+    """Background part: check the pack, unpack it and copy any originals this computer does not have."""
+    if progress:
+        progress("Checking the content pack")
+    expected = job.pack.sha_path.read_text(encoding="utf-8").split()[0].strip().lower()
+    if _sha256(job.pack.path) != expected:
+        raise ContentError("The content pack is damaged or still syncing (its checksum does not match). "
+                           "Wait for Google Drive to finish and try again.")
+    job.tmpdir = tempfile.mkdtemp(prefix="stage9-install-")
+    with zipfile.ZipFile(job.pack.path) as z:
+        job.manifest = json.loads(z.read("manifest.json").decode("utf-8"))
+        if int(job.manifest.get("format", 0)) > FORMAT:
+            raise ContentError("This content pack needs a newer version of the app. Update the app first "
+                               "(Settings > About > Check for updates now).")
+        if int(job.manifest.get("repo_schema", 0)) > Database.REPO_TARGET:
+            raise ContentError("This content pack was made by a newer version of the app. Update the app first "
+                               "(Settings > About > Check for updates now).")
+        z.extract("repository.db", job.tmpdir)
+        cur = z.read("curriculum.json")
+    job.repo_file = Path(job.tmpdir) / "repository.db"
+    files = job.manifest.get("files") or {}
+    if files.get("repository.db") and _sha256(job.repo_file) != files["repository.db"]:
+        raise ContentError("The repository inside the content pack is damaged.")
+    if files.get("curriculum.json") and hashlib.sha256(cur).hexdigest() != files["curriculum.json"]:
+        raise ContentError("The curriculum inside the content pack is damaged.")
+    ok, msg = integrity_check(job.repo_file)
+    if not ok:
+        raise ContentError(f"The repository inside the content pack failed its check: {msg}")
+    job.curriculum = json.loads(cur.decode("utf-8"))
+    srcs = job.manifest.get("sources") or []
+    for i, s in enumerate(srcs, start=1):
+        if progress:
+            progress(f"Copying originals {i} of {len(srcs)}")
+        local = job.data_root / Path(s["stored_path"])
+        if local.exists() and local.stat().st_size == s.get("size"):
+            continue
+        remote = job.folder / Path(s["stored_path"])
+        if not remote.exists():
+            job.unavailable.append(s["stored_path"])
+            continue
+        local.parent.mkdir(parents=True, exist_ok=True)
+        tmp = local.with_name(local.name + ".partial")
+        shutil.copy2(remote, tmp)
+        os.replace(tmp, local)
+        job.copied += 1
+    return job
+
+
+def _carry_over(old: sqlite3.Connection, new_path: Path) -> int:
+    """Copy rows of LOCAL_TABLES that are not in the new repository (matched on every column but the id)."""
+    new = sqlite3.connect(str(new_path))
+    moved = 0
+    try:
+        for table in LOCAL_TABLES:
+            cols = [r[1] for r in old.execute(f"PRAGMA table_info({table})")][1:]
+            if not cols:
+                continue
+            have = {tuple(r) for r in new.execute(f"SELECT {','.join(cols)} FROM {table}")}
+            rows = [tuple(r) for r in old.execute(f"SELECT {','.join(cols)} FROM {table}")]
+            add = [r for r in rows if r not in have]
+            new.executemany(f"INSERT INTO {table}({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", add)
+            moved += len(add)
+        new.commit()
+    finally:
+        new.close()
+    return moved
+
+
+def apply_install(db: Database, paths: Paths, settings: Settings, job: InstallJob) -> dict:
+    """Main-thread part: back up, keep this computer's own log rows, swap the repository, update the curriculum."""
+    from app.core import backup, curriculum
+    if db.demo:
+        raise ContentError("Switch to your real data in Settings before installing content.")
+    try:
+        bk = backup.create_backup(db, paths, settings, "pre-content")
+        carried = _carry_over(db.repo, job.repo_file)
+        db.replace_repository(job.repo_file)
+        stats = {}
+        cur = job.curriculum or {}
+        if cur.get("subjects"):
+            stats = curriculum.load_curriculum(db, cur, edition=cur.get("edition") or None)
+    finally:
+        shutil.rmtree(job.tmpdir, ignore_errors=True)
+    v = job.pack.version
+    changes = {"installed_version": v, "installed_at": now_iso(), "fingerprint": fingerprint(db)}
+    if role(settings) == "studio":
+        changes["based_on"] = v
+    save(settings, **changes)
+    db.log_app_event("content_installed", f"v{v}: {job.copied} original(s) copied, {carried} local log row(s) kept")
+    return {"version": v, "backup": bk.name, "copied": job.copied, "unavailable": job.unavailable,
+            "carried": carried, "curriculum": stats, "counts": job.manifest.get("counts") or {},
+            "notes": job.manifest.get("notes") or ""}

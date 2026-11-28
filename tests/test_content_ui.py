@@ -1,0 +1,124 @@
+"""0.6.0: publishing and installing content through the real screens (Settings card, status-bar button)."""
+import os
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from app.config import Paths, Settings  # noqa: E402
+from app.core import content, curriculum, repository  # noqa: E402
+from app.core.demo import DEMO_CURRICULUM  # noqa: E402
+from app.db.connection import Database  # noqa: E402
+
+
+def _window(root):
+    from app.ui.main_window import MainWindow, apply_theme
+    from app.ui.widgets import AppContext
+    paths = Paths(root)
+    paths.ensure()
+    settings = Settings(paths.settings)
+    settings.set("wellbeing", {"enabled": False})
+    settings.set("updates", {"auto_check": False})
+    apply_theme(QApplication.instance(), settings)
+    db = Database(paths, demo=False)
+    db.open()
+    win = MainWindow(AppContext(paths, settings, db))
+    win.resize(1440, 920)
+    win.show()
+    return win
+
+
+def _shot(win, name):
+    out = os.environ.get("STAGE9_SHOTS")
+    if out:
+        page = win.pages.get(win.current)
+        if win.current == "settings":
+            from PySide6.QtWidgets import QScrollArea
+            area = page.findChild(QScrollArea)
+            if area:
+                area.verticalScrollBar().setValue(page.content_card.frame.y() - 20)
+        QApplication.processEvents()
+        Path(out).mkdir(parents=True, exist_ok=True)
+        win.grab().save(str(Path(out) / f"{name}.png"))
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    """Answer every question with yes and record messages instead of showing them."""
+    said = []
+    import app.ui.content_ui as cu
+    monkeypatch.setattr(cu, "ask", lambda *a, **k: True)
+    monkeypatch.setattr(cu, "info", lambda p, t, m: said.append(("info", t, m)))
+    monkeypatch.setattr(cu, "warn", lambda p, t, m: said.append(("warn", t, m)))
+    monkeypatch.setattr(cu, "show_error", lambda p, m, e=None: said.append(("error", m, str(e))))
+    monkeypatch.setattr(cu.QDialog, "exec", lambda self: 1)
+    import app.ui.pages_settings as ps
+    monkeypatch.setattr(ps, "info", lambda *a, **k: None)
+    return said
+
+
+def test_studio_publishes_and_student_installs_through_the_screens(tmp_path, quiet):
+    app = QApplication.instance() or QApplication([])
+    master = tmp_path / "Stage9 Master"
+    master.mkdir()
+    studio = _window(tmp_path / "studio")
+    sdb = studio.ctx.db
+    curriculum.load_curriculum(sdb, DEMO_CURRICULUM)
+    book = tmp_path / "Maths 2023 Paper 1.txt"
+    book.write_text("1. Simplify 3^4 x 3^5\n2. Solve 5x - 3 = 2x + 9\n")
+    out = repository.import_file(sdb, studio.ctx.paths, studio.ctx.settings, book, {
+        "title": "Maths 2023 Paper 1", "subject_code": "MATH", "resource_role": "question",
+        "source_type": "past_paper", "retain_original": True})
+    key = repository.add_manual_item(sdb, {"item_type": "question", "subject_code": "MATH",
+                                           "source_id": out["source_id"], "body_text": "Simplify 3^4 x 3^5",
+                                           "max_marks": 1}, [{"lo_code": "DEMO-M1.1", "bloom_level": "apply"}])
+
+    # Studio: choose the role and folder on the Settings card, then publish
+    studio.show_page("settings")
+    card = studio.pages["settings"].content_card
+    card.role.setCurrentIndex(card.role.findData("studio"))
+    card.folder.setText(str(master))
+    card._save()
+    assert content.role(studio.ctx.settings) == "studio"
+    assert card.btn_publish.isVisible() and card.btn_publish.isEnabled()
+    _shot(studio, "content_studio_before")
+    card._publish()
+    assert [m for m in quiet if m[0] != "info"] == [], quiet
+    assert content.latest(master).version == 1
+    _shot(studio, "content_studio_published")
+
+    # Student: set up, the status bar offers the content, install it
+    student = _window(tmp_path / "student")
+    student.show_page("settings")
+    scard = student.pages["settings"].content_card
+    scard.role.setCurrentIndex(scard.role.findData("student"))
+    scard.folder.setText(str(master))
+    scard._save()
+    student.maybe_check_content()
+    assert student.content_btn.isVisibleTo(student) and "v1" in student.content_btn.text()
+    _shot(student, "content_student_offered")
+    student._open_content()
+    assert [m for m in quiet if m[0] != "info"] == [], quiet
+    tdb = student.ctx.db
+    assert repository.get_item(tdb, item_key=key)
+    assert curriculum.curriculum_loaded(tdb)
+    assert not student.content_btn.isVisibleTo(student)
+
+    # Student computers only look: no import / process / editing, no verification queue
+    student.show_page("repository")
+    rp = student.pages["repository"]
+    assert not rp.import_btn.isVisibleTo(student) and rp.locked_note.isVisibleTo(student)
+    assert rp.cards.count() == 1
+    _shot(student, "content_student_repository")
+    student.show_page("verification")
+    assert not student.pages["verification"].actions.isVisibleTo(student)
+    assert student._review_counts()["verification"] == 0
+    student.show_page("settings")
+    _shot(student, "content_student_settings")
+    for w in (studio, student):
+        w.ctx.closing = True
+        w.ctx.db.close()
+        w.hide()
+    app.processEvents()

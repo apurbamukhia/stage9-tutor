@@ -163,6 +163,33 @@ class Database:
                 pass
         self.repo = self.student = None
 
+    def replace_repository(self, new_file: Path) -> None:
+        """Swap in another repository file (v0.6.0 content packs). The student database is untouched.
+        The caller has already backed up and checked the new file."""
+        if self.repo is not None:
+            try:
+                self.repo.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            except sqlite3.Error:
+                pass
+            self.repo.close()
+            self.repo = None
+        try:
+            for ext in ("-wal", "-shm"):
+                side = Path(str(self.repo_path) + ext)
+                if side.exists():
+                    side.unlink()
+            staged = Path(str(self.repo_path) + ".new")
+            shutil.copy2(new_file, staged)
+            staged.replace(self.repo_path)
+        finally:
+            self.repo = _connect(self.repo_path)
+        self._migrate(self.repo, REPO_MIGRATIONS, "repository")
+        try:
+            self.repo.executescript(REPO_FTS)
+            self.fts_available = True
+        except sqlite3.OperationalError:
+            self.fts_available = False
+
     @property
     def is_open(self) -> bool:
         return self.repo is not None and self.student is not None

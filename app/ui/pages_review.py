@@ -208,14 +208,26 @@ class VerificationPage(Page):
         self.reviewer = reviewer_box(ctx)
         self.comment = QLineEdit()
         self.comment.setPlaceholderText("Comment / reason")
-        lv.addLayout(hrow(self.reviewer, self.comment, None, button("Correct...", None, self._correct),
-                          button("Flag questionable", None, self._flagq), button("Reject", "Danger", self._reject),
-                          button("Approve", "Primary", self._approve)))
+        self.actions = QWidget()
+        self.actions.setLayout(hrow(self.reviewer, self.comment, None, button("Correct...", None, self._correct),
+                                    button("Flag questionable", None, self._flagq),
+                                    button("Reject", "Danger", self._reject), button("Approve", "Primary", self._approve)))
+        self.actions.layout().setContentsMargins(0, 0, 0, 0)
+        lv.addWidget(self.actions)
         split.addWidget(lower)
         split.setSizes([320, 380])
         self.body.addWidget(split, 1)
 
     def refresh(self):
+        from app.core import content
+        locked = content.repository_locked(self.ctx.settings, self.ctx.db)
+        self.actions.setVisible(not locked)
+        if locked:
+            self.count_note.setText("Verification is done on the Studio computer; approved content arrives here with "
+                                    "the next content pack.")
+            self.table.fill([], [])
+            self.detail.setHtml("")
+            return
         allrows = repository.verification_queue(self.ctx.db)
         # v0.5.1: show the highest-priority part of the queue only. Thousands of rows made this page (and every
         # Approve / Reject, which refreshes it) freeze for seconds. The next ones move up as you work.
@@ -575,9 +587,12 @@ class RepositoryPage(Page):
         # v0.4.0: several files at once (or drag files onto this page), then one queue for the AI work.
         self.process_btn = button("Process with AI", "Primary", lambda: self._process(False),
                                   "Work through every part waiting for the AI to propose questions and objective links")
-        v.addLayout(hrow(button("Import files...", "Primary", self._import,
-                                "Choose one or more files - or drag files onto this page"),
-                         self.process_btn,
+        self.import_btn = button("Import files...", "Primary", self._import,
+                                 "Choose one or more files - or drag files onto this page")
+        self.more_btn = more
+        self.locked_note = banner("This is a <b>Student</b> computer: books, questions and mark schemes come from your Studio as content packs and are managed there (Settings &gt; Shared content).", "info")
+        v.insertWidget(0, self.locked_note)
+        v.addLayout(hrow(self.import_btn, self.process_btn,
                          button("Items...", None, self._items, "Questions and passages extracted from this source"),
                          None, more))
         self.setAcceptDrops(True)
@@ -641,12 +656,20 @@ class RepositoryPage(Page):
         self.vset.setCurrentText(status)
         self._set_ver()
 
+    def _locked(self) -> bool:
+        from app.core import content
+        return content.repository_locked(self.ctx.settings, self.ctx.db)
+
     def refresh(self):
+        locked = self._locked()          # v0.6.0: Student computers only look
+        self.locked_note.setVisible(locked)
+        for w in (self.import_btn, self.process_btn, self.more_btn):
+            w.setVisible(not locked)
         rows = repository.list_sources(self.ctx.db, self.subject.currentData(), self.role.currentData(),
                                        self.vstatus.currentData(), self.life.currentData(), self.q.text().strip() or None)
         self._apply_view()
         self._fill_cards(rows)
-        self.count_label.setText(f"{len(rows)} source(s) - drag files here to import them")
+        self.count_label.setText(f"{len(rows)} source(s)" + ("" if locked else " - drag files here to import them"))
         try:
             from app.core import batch
             n = len(batch.pending_parts(self.ctx.db))
@@ -683,6 +706,8 @@ class RepositoryPage(Page):
             ev.acceptProposedAction()
 
     def dropEvent(self, ev):
+        if self._locked():
+            return
         files = [Path(u.toLocalFile()) for u in ev.mimeData().urls() if u.isLocalFile()]
         files = [f for f in files if f.is_file()]
         if files:
@@ -1075,6 +1100,7 @@ class CurriculumPage(Page):
                            button("Paste curriculum JSON...", "Primary", self._paste),
                            button("Load CSV / JSON file...", None, self._file), button("Save CSV template...", None, self._tmpl),
                            None))
+        self.load_card = f
         self.body.addWidget(f)
         self.table = Table(["Subject", "Topic", "Code", "Objective", "Required", "Checkpoint-sampled", "Page"], stretch=3)
         self.table.setMinimumHeight(360)
@@ -1083,6 +1109,12 @@ class CurriculumPage(Page):
     def refresh(self):
         clear_layout(self.dyn)
         db = self.ctx.db
+        from app.core import content
+        locked = content.repository_locked(self.ctx.settings, db)    # v0.6.0: the curriculum comes with content packs
+        self.load_card.setVisible(not locked)
+        if locked:
+            self.dyn.addWidget(banner("The curriculum on this Student computer comes with each content pack from your "
+                                      "Studio.", "info"))
         ed = db.student.execute("SELECT * FROM curriculum_editions ORDER BY loaded_at DESC LIMIT 1").fetchone()
         counts = {c: len(curriculum.objectives(db, c)) for c, _, _ in SUBJECTS}
         if ed:

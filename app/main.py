@@ -186,6 +186,7 @@ def main() -> int:
         QTimer.singleShot(600, lambda: show_upgrade_notice(win, upgraded))
     QTimer.singleShot(1500, win.maybe_backup)
     QTimer.singleShot(5000, win.maybe_check_updates)
+    QTimer.singleShot(8000, win.maybe_check_content)
     rc = app.exec()
     return finish(win, rc)
 

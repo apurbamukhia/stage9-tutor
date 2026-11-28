@@ -15,12 +15,21 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.5.1"
+APP_VERSION = "0.6.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.6.0": [
+        "Shared content: keep one master copy of your books, questions, mark schemes and curriculum in a Google Drive "
+        "folder. Settings > Shared content: set your main computer to Studio and a student's computer to Student.",
+        "On the Studio, 'Publish content' puts the whole processed repository in the folder as a numbered content "
+        "pack (originals are copied once). It refuses to overwrite newer content published from another computer.",
+        "On a Student computer, 'New content' appears at the bottom right when a pack is ready. Installing makes a "
+        "backup first, checks the pack, copies any new PDFs and keeps all learning records. Books and questions are "
+        "read-only there - they are managed on the Studio.",
+    ],
     "0.5.1": [
         "Much faster: the app no longer hangs when opening big lists. Learning objectives opened in seconds or even "
         "minutes with a full curriculum - it now takes a fraction of a second. Verification, Repository and the "

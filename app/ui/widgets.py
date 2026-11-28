@@ -366,13 +366,16 @@ class Table(QTableWidget):
 
 
 # ----------------------------------------------------------------- slow work
-def run_responsive(fn, *args, busy_text: str | None = None, parent=None):
+def run_responsive(fn, *args, busy_text: str | None = None, parent=None, with_progress: bool = False):
     """Run a slow, self-contained job (reading a file - never database work) on a background thread
     while the window keeps redrawing. Returns the job's result or raises its error (v0.5.1).
 
     With busy_text, a small window-blocking "please wait" box is shown, so nothing else can be
-    started meanwhile and the app cannot be closed half-way.
+    started meanwhile and the app cannot be closed half-way. With with_progress, the job gets a
+    progress=callable(text) keyword whose latest text is shown in that box (v0.6.0).
     """
+    status = [None]
+    kwargs = {"progress": lambda text: status.__setitem__(0, text)} if with_progress else {}
     from concurrent.futures import ThreadPoolExecutor, wait
     from PySide6.QtCore import QEventLoop
     from PySide6.QtWidgets import QProgressDialog
@@ -385,8 +388,12 @@ def run_responsive(fn, *args, busy_text: str | None = None, parent=None):
     QApplication.setOverrideCursor(Qt.BusyCursor)
     try:
         with ThreadPoolExecutor(max_workers=1) as pool:
-            fut = pool.submit(fn, *args)
+            fut = pool.submit(fn, *args, **kwargs)
+            shown = None
             while not wait([fut], timeout=0.03).done:
+                if dlg and status[0] and status[0] != shown:
+                    shown = status[0]
+                    dlg.setLabelText(f"{busy_text}\n{shown}")
                 QApplication.processEvents(QEventLoop.AllEvents, 30)
             return fut.result()
     finally:

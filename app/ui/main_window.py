@@ -182,6 +182,17 @@ class MainWindow(QMainWindow):
         self.update_btn.setVisible(False)
         self.update_btn.clicked.connect(self._open_update)
         self.statusBar().addPermanentWidget(self.update_btn)
+        # v0.6.0: new content from the Studio (Student computers)
+        self.content_btn = QPushButton("New content")
+        self.content_btn.setObjectName("Primary")
+        self.content_btn.setVisible(False)
+        self.content_btn.clicked.connect(self._open_content)
+        self.statusBar().addPermanentWidget(self.content_btn)
+        self.content_timer = QTimer(self)
+        self.content_timer.setInterval(3 * 60 * 60 * 1000)
+        self.content_timer.timeout.connect(self.maybe_check_content)
+        self.content_timer.start()
+        self.pending_content = None
         QApplication.instance().applicationStateChanged.connect(self._app_state)
         self.current = "home"
         self._update_chrome()
@@ -238,6 +249,8 @@ class MainWindow(QMainWindow):
         elif what == "restored":
             self.show_page("home")
             return
+        elif what == "content":
+            self.maybe_check_content()
         if self.current != "session":
             try:
                 self.pages[self.current].refresh()
@@ -263,8 +276,10 @@ class MainWindow(QMainWindow):
     def _review_counts(self) -> dict[str, int]:
         db = self.ctx.db
         try:
+            from app.core import content
+            locked = content.repository_locked(self.ctx.settings, db)   # verification happens on the Studio
             return {"evidence": len(sessions.pending_evidence(db)), "issues": len(sessions.report_issues(db)),
-                    "verification": len(repository.verification_queue(db))}
+                    "verification": 0 if locked else len(repository.verification_queue(db))}
         except Exception:
             return {"evidence": 0, "issues": 0, "verification": 0}
 
@@ -326,6 +341,26 @@ class MainWindow(QMainWindow):
                 self.pages["session"].check_clipboard()
             except Exception:
                 pass
+
+    # ----------------------------------------------------------- shared content (v0.6.0)
+    def maybe_check_content(self):
+        from app.core import content
+        if self.ctx.closing or self.ctx.db.demo or content.role(self.ctx.settings) != "student":
+            self.content_btn.setVisible(False)
+            return
+        try:
+            p = content.check(self.ctx.settings)
+        except Exception:  # noqa: BLE001 - a missing drive must never disturb the student
+            p = None
+        self.pending_content = p
+        self.content_btn.setText(f"New content v{p.version}" if p else "New content")
+        self.content_btn.setVisible(bool(p))
+
+    def _open_content(self):
+        from app.ui.content_ui import install_flow
+        if self.pending_content and install_flow(self, self.ctx, self.pending_content):
+            self.content_btn.setVisible(False)
+            self.pending_content = None
 
     # ----------------------------------------------------------- updates (v0.2.2)
     def maybe_check_updates(self):

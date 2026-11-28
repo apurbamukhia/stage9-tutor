@@ -15,8 +15,9 @@ from app.ui.widgets import (AppContext, Page, Table, ask, banner, button, card, 
 
 PRIVACY = (
     "<b>Privacy and access - please read.</b><br>"
-    "&bull; Everything is stored on this computer only, in the data folder shown below. Nothing is synchronised or sent "
-    "anywhere by this app, and it makes no AI API calls.<br>"
+    "&bull; Everything is stored on this computer, in the data folder shown below, and the app makes no AI API calls. "
+    "Nothing is synchronised or sent anywhere - except that, if you turn on <i>Shared content</i>, books, questions, mark "
+    "schemes and the curriculum (never learning records) are written to or read from the master folder you choose.<br>"
     "&bull; There are no separate logins. Anyone who can use this Windows account can open the app and see or change the "
     "same student records, including the parent/teacher view.<br>"
     "&bull; The database files and backups are <b>not encrypted</b>. Windows account protection is not encryption. Turning on "
@@ -98,6 +99,11 @@ class SettingsPage(Page):
         lay.addLayout(hrow(button("Switch real / demo data", "Primary", self._toggle_demo),
                            button("Reset demo data", None, self._reset_demo), None))
         self.body.addWidget(f)
+
+        # Shared content (v0.6.0)
+        from app.ui.content_ui import ContentCard
+        self.content_card = ContentCard(self)
+        self.body.addWidget(self.content_card.frame)
 
         # Backups
         f, lay = card("Backups")
@@ -223,6 +229,11 @@ class SettingsPage(Page):
     # ---------------------------------------------------------------- refresh
     def refresh(self):
         db = self.ctx.db
+        try:
+            self.content_card.refresh()
+        except Exception as exc:  # noqa: BLE001 - the rest of Settings must still show
+            from app.logging_setup import log_error
+            log_error("Shared content status could not be shown", exc)
         from app.config import WHATS_NEW
         from app.core import upgrade
         sv = upgrade.schema_versions(db)
