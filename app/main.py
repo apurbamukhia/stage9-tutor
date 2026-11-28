@@ -260,6 +260,17 @@ def finish(win, rc: int) -> int:
         sys.stderr and sys.stderr.flush()
     except Exception:
         pass
+    if sys.platform == "win32":
+        # v0.8.0: with Qt WebEngine loaded, the normal Windows exit runs every DLL's teardown, and Chromium's
+        # can crash there. Everything is saved and closed by now, so end the process directly instead.
+        try:
+            import ctypes
+            k32 = ctypes.windll.kernel32
+            k32.GetCurrentProcess.restype = ctypes.c_void_p
+            k32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+            k32.TerminateProcess(k32.GetCurrentProcess(), rc & 0xFFFFFFFF)
+        except Exception:  # noqa: BLE001
+            pass
     os._exit(rc)
 
 
