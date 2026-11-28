@@ -543,6 +543,10 @@ class RepositoryPage(Page):
         self.vset.setVisible(False)
         more = button("More actions", None, None, "Revisions, notes, verification, archive and delete")
         menu = QMenu(more)
+        menu.addAction("Extraction prompt for this source...", self._prompt)
+        menu.addAction("Paste AI proposals for this source...", self._proposals)
+        menu.addAction("Process with AI, including sources done before...", lambda: self._process(True))
+        menu.addSeparator()
         menu.addAction("New revision...", self._revision)
         menu.addAction("Open original file", self._open_file)
         menu.addAction("Notes...", self._notes)
@@ -558,11 +562,15 @@ class RepositoryPage(Page):
         menu.addSeparator()
         menu.addAction("Delete permanently...", self._delete)
         more.setMenu(menu)
-        v.addLayout(hrow(button("Import file...", "Primary", self._import),
+        # v0.4.0: several files at once (or drag files onto this page), then one queue for the AI work.
+        self.process_btn = button("Process with AI", "Primary", lambda: self._process(False),
+                                  "Work through every part waiting for the AI to propose questions and objective links")
+        v.addLayout(hrow(button("Import files...", "Primary", self._import,
+                                "Choose one or more files - or drag files onto this page"),
+                         self.process_btn,
                          button("Items...", None, self._items, "Questions and passages extracted from this source"),
-                         button("Extraction prompt...", None, self._prompt,
-                                "Copy a prompt that asks an AI to propose questions and objective mappings"),
-                         button("Paste AI proposals...", None, self._proposals), None, more))
+                         None, more))
+        self.setAcceptDrops(True)
         tabs.addTab(w, "Sources")
         # Search tab
         w = QWidget()
@@ -628,7 +636,13 @@ class RepositoryPage(Page):
                                        self.vstatus.currentData(), self.life.currentData(), self.q.text().strip() or None)
         self._apply_view()
         self._fill_cards(rows)
-        self.count_label.setText(f"{len(rows)} source(s)")
+        self.count_label.setText(f"{len(rows)} source(s) - drag files here to import them")
+        try:
+            from app.core import batch
+            n = len(batch.pending_parts(self.ctx.db))
+        except Exception:
+            n = 0
+        self.process_btn.setText(f"Process with AI ({n})" if n else "Process with AI")
         self.table.fill([[r["title"], SUBJECT_NAMES.get(r["subject_code"] or "", "-"), r["resource_role"], r["source_type"],
                           r["edition"] or "unknown", r["revision_no"] or "-",
                           f"{r['extraction_status']} ({r['pages_with_text']}/{r['page_count']} pages)"
@@ -643,14 +657,28 @@ class RepositoryPage(Page):
         return r
 
     def _import(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Import resource", "",
-                                              "Supported (*.pdf *.docx *.pptx *.xlsx *.txt *.md *.csv)")
-        if not path:
-            return
-        d = ImportDialog(self, self.ctx, Path(path))
-        if not d.exec():
-            return
-        self._do_import(Path(path), d.meta())
+        paths, _ = QFileDialog.getOpenFileNames(self, "Import books, tests and worksheets", "",
+                                                "Supported (*.pdf *.docx *.pptx *.xlsx *.txt *.md *.csv)")
+        if paths:
+            from app.ui.batch_dialogs import run_batch_import
+            run_batch_import(self, self.ctx, [Path(p) for p in paths])
+
+    def _process(self, include_processed: bool):
+        from app.ui.batch_dialogs import ProcessQueueDialog
+        ProcessQueueDialog(self, self.ctx, include_processed).exec()
+        self.ctx.notify("repository")
+
+    def dragEnterEvent(self, ev):
+        if ev.mimeData().hasUrls() and any(u.isLocalFile() for u in ev.mimeData().urls()):
+            ev.acceptProposedAction()
+
+    def dropEvent(self, ev):
+        files = [Path(u.toLocalFile()) for u in ev.mimeData().urls() if u.isLocalFile()]
+        files = [f for f in files if f.is_file()]
+        if files:
+            ev.acceptProposedAction()
+            from app.ui.batch_dialogs import run_batch_import
+            run_batch_import(self, self.ctx, files)
 
     def _do_import(self, path, meta):
         try:

@@ -329,7 +329,8 @@ def _norm(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "")).strip().lower()
 
 
-def apply_proposals(db: Database, settings: Settings, source_id: int, text: str, valid_lo_codes: set[str]) -> dict:
+def apply_proposals(db: Database, settings: Settings, source_id: int, text: str, valid_lo_codes: set[str],
+                    part: tuple[int, int] | None = None) -> dict:
     """Store AI-proposed items/mappings/prerequisites as unverified drafts.
 
     Confidence-based auto-approval (v1.7) only applies to categories enabled in
@@ -350,7 +351,8 @@ def apply_proposals(db: Database, settings: Settings, source_id: int, text: str,
     ts = now_iso()
     with db.tx(db.repo):
         run_id = db.repo.execute("INSERT INTO import_runs(revision_id, kind, started_at, extractor_version) "
-                                 "VALUES (?,?,?,?)", (rev[0] if rev else None, "ai_proposals", ts, "paste")).lastrowid
+                                 "VALUES (?,?,?,?)", (rev[0] if rev else None, "ai_proposals", ts,
+                                                      f"paste:p{part[0]}-{part[1]}" if part else "paste")).lastrowid
         for it in items:
             itype = it.get("item_type")
             if itype not in ("question", "mark_scheme", "solution", "explanation", "objective_text", "other"):

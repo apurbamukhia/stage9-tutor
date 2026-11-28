@@ -15,12 +15,22 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.3.2"
+APP_VERSION = "0.4.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.4.0": [
+        "Add many books and tests at once: choose several files with 'Import files...' or drag them onto the "
+        "Repository page. One form lists every file with its title (from the file name) and guessed subject, role, "
+        "type and year - check them and import them all together.",
+        "Process with AI: a queue that works through every part waiting for the AI. The app splits long books into "
+        "parts that fit one chat, and for each part you just press 'Copy prompt & open AI', then 'Paste AI answer & "
+        "store' - the next part opens by itself. It remembers what's done, so you can stop and continue later.",
+        "Sources you processed by hand before are recognised and not asked again. For PDFs, the original pages of "
+        "each part can be attached so the AI sees diagrams and scans.",
+    ],
     "0.3.2": [
         "Original pages for the AI: when a session uses questions from your uploaded PDFs, the app now makes a small "
         "PDF of exactly those pages (with their diagrams, graphs and tables). Drag it into the AI chat with the "

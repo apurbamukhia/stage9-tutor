@@ -112,6 +112,49 @@ if sp.stack.currentIndex() != 4:
 shot("handoff_3_summary")
 QGuiApplication.clipboard().setText("")
 
+# --- v0.4.0 batch import + Process with AI queue
+import json as _json  # noqa: E402
+from app.core import batch as _batch, curriculum as _cur  # noqa: E402
+from app.ui.batch_dialogs import BatchImportDialog, ProcessQueueDialog  # noqa: E402
+_files = []
+for _n in ("Checkpoint_Maths_2024_Paper1.txt", "0862_MS_2024.txt", "Science Workbook Unit 3.txt"):
+    _f = Path(tmp) / _n
+    _f.write_text("".join(f"{i}. Sample text from {_n} for the batch test.\n" * 40 for i in range(4)))
+    _files.append(_f)
+_bd = BatchImportDialog(win, ctx, _files)
+_bd.show()
+app.processEvents()
+_bd.grab().save(str(out / "batch_1_import.png"))
+_items = _bd.items()
+if [m["resource_role"] for _, m in _items][:2] != ["question", "mark_scheme"]:
+    errors.append(f"batch import guesses wrong: {[m['resource_role'] for _, m in _items]}")
+_bd.close()
+_res = _batch.import_many(db, paths, settings, _items)
+if any(r["outcome"] == "failed" for r in _res):
+    errors.append(f"batch import failed: {_res}")
+ctx.notify("repository")
+visit("repository")
+shot("batch_2_repository")
+QDesktopServices.openUrl = staticmethod(lambda url: True)
+_qd = ProcessQueueDialog(win, ctx)
+_qd.show()
+app.processEvents()
+if _qd.total < 3:
+    errors.append(f"queue should hold the 3 new files, has {_qd.total}")
+_qd._copy_open()
+app.processEvents()
+_qd.grab().save(str(out / "batch_3_queue.png"))
+_p = _qd.current()
+QGuiApplication.clipboard().setText(_json.dumps({"items": [{"ref": "Q1", "item_type": "question",
+    "body_text": f"0. Sample text from {Path(_p.stored_path or 'x').name} for the batch test.", "page_ref": "1",
+    "confidence": "medium", "mappings": []}]}))
+_qd._paste_store()
+app.processEvents()
+_qd.grab().save(str(out / "batch_4_after_store.png"))
+if _qd.stored_count != 1 or _p.key not in _batch.done_parts(db, _p.source_id):
+    errors.append("queue did not store the pasted answer")
+_qd.close()
+
 # invalid report path
 visit("session", {"subject": "SCI"})
 sp._create()
