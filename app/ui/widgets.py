@@ -61,19 +61,27 @@ class Page(QWidget):
         body = QWidget()
         body.setObjectName("Page")
         self.body = QVBoxLayout(body)
-        self.body.setContentsMargins(28, 22, 28, 22)
-        self.body.setSpacing(14)
+        self.body.setContentsMargins(32, 26, 32, 26)
+        self.body.setSpacing(16)
+        # v0.7.0 header: title and one short line on the left, the page's main actions on the right.
+        top = QHBoxLayout()
+        top.setSpacing(10)
         head = QVBoxLayout()
-        head.setSpacing(2)
+        head.setSpacing(3)
         self.title_label = QLabel(title)
         self.title_label.setObjectName("PageTitle")
         head.addWidget(self.title_label)
-        if subtitle:
-            sub = QLabel(subtitle)
-            sub.setObjectName("PageSub")
-            sub.setWordWrap(True)
-            head.addWidget(sub)
-        self.body.addLayout(head)
+        self.subtitle_label = QLabel(subtitle)
+        self.subtitle_label.setObjectName("PageSub")
+        self.subtitle_label.setWordWrap(True)
+        self.subtitle_label.setVisible(bool(subtitle))
+        head.addWidget(self.subtitle_label)
+        top.addLayout(head, 1)
+        self.header_actions = QHBoxLayout()
+        self.header_actions.setSpacing(8)
+        top.addLayout(self.header_actions)
+        self.body.addLayout(top)
+        self.body.addSpacing(4)
         if scroll:
             sa = QScrollArea()
             sa.setWidgetResizable(True)
@@ -92,11 +100,11 @@ def card(title: str | None = None) -> tuple[QFrame, QVBoxLayout]:
     f = QFrame()
     f.setObjectName("Card")
     lay = QVBoxLayout(f)
-    lay.setContentsMargins(16, 14, 16, 14)
-    lay.setSpacing(8)
+    lay.setContentsMargins(18, 16, 18, 16)
+    lay.setSpacing(9)
     if title:
         t = QLabel(title)
-        t.setObjectName("H2")
+        t.setObjectName("SectionTitle")
         lay.addWidget(t)
     return f, lay
 
@@ -163,6 +171,192 @@ class SegmentBar(QWidget):
             p.fillRect(int(round(x)), 0, int(round(x + w)) - int(round(x)), r.height(), QColor(colour))
             x += w
         p.end()
+
+
+# ------------------------------------------------------------ v0.7.0 building blocks
+def panel(title: str | None = None, action: QWidget | None = None, margins=(18, 16, 18, 16)) -> tuple[QFrame, QVBoxLayout]:
+    """A white panel with an optional heading row (title left, one action right)."""
+    f = QFrame()
+    f.setObjectName("Panel")
+    lay = QVBoxLayout(f)
+    lay.setContentsMargins(*margins)
+    lay.setSpacing(10)
+    if title or action:
+        row = QHBoxLayout()
+        if title:
+            t = QLabel(title)
+            t.setObjectName("SectionTitle")
+            row.addWidget(t)
+        row.addStretch(1)
+        if action:
+            row.addWidget(action)
+        lay.addLayout(row)
+    return f, lay
+
+
+def stat(value: str, caption: str, tip: str = "") -> QWidget:
+    """A number with a plain caption underneath (no box of its own - it sits inside a panel)."""
+    w = QWidget()
+    lay = QVBoxLayout(w)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(1)
+    v = QLabel(value)
+    v.setObjectName("StatValue")
+    c = QLabel(caption)
+    c.setObjectName("StatLabel")
+    c.setWordWrap(True)
+    lay.addWidget(v)
+    lay.addWidget(c)
+    if tip:
+        w.setToolTip(tip)
+    return w
+
+
+class ProgressRing(QWidget):
+    """A ring showing a percentage, with the number in the middle (v0.7.0 subject progress)."""
+
+    def __init__(self, pct: int, colour: str, size: int = 64, track: str = "#e3e6ec", text: str | None = None):
+        super().__init__()
+        self.pct, self.colour, self.track, self.text = max(0, min(100, pct)), colour, track, text
+        self.setFixedSize(size, size)
+
+    def paintEvent(self, _ev):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QPen
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w = max(5.0, self.width() / 10)
+        r = QRectF(w / 2 + 1, w / 2 + 1, self.width() - w - 2, self.height() - w - 2)
+        pen = QPen(QColor(self.track), w)
+        pen.setCapStyle(Qt.RoundCap)
+        p.setPen(pen)
+        p.drawEllipse(r)
+        if self.pct:
+            pen.setColor(QColor(self.colour))
+            p.setPen(pen)
+            p.drawArc(r, 90 * 16, int(-self.pct / 100 * 360 * 16))
+        f = QFont(self.font())
+        f.setPointSizeF(max(8.0, self.width() / 6.2))
+        f.setWeight(QFont.DemiBold)
+        p.setFont(f)
+        p.setPen(QColor(self.palette().color(self.foregroundRole())))
+        p.drawText(self.rect(), Qt.AlignCenter, self.text if self.text is not None else f"{self.pct}%")
+        p.end()
+
+
+def empty_state(title: str, text: str = "", action: QWidget | None = None, icon_name: str = "check") -> QWidget:
+    """Shown instead of an empty table: what this means and what to do next."""
+    from app.ui import icons
+    w = QFrame()
+    w.setObjectName("Panel")
+    lay = QVBoxLayout(w)
+    lay.setContentsMargins(24, 40, 24, 40)
+    lay.setSpacing(8)
+    ic = QLabel()
+    ic.setPixmap(icons.pixmap(icon_name, "#8a93a5", 34))
+    ic.setAlignment(Qt.AlignCenter)
+    lay.addWidget(ic)
+    t = QLabel(title)
+    t.setObjectName("EmptyTitle")
+    t.setAlignment(Qt.AlignCenter)
+    lay.addWidget(t)
+    if text:
+        d = QLabel(text)
+        d.setObjectName("Muted")
+        d.setWordWrap(True)
+        d.setAlignment(Qt.AlignCenter)
+        lay.addWidget(d)
+    if action:
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(action)
+        row.addStretch(1)
+        lay.addSpacing(6)
+        lay.addLayout(row)
+    return w
+
+
+class Segmented(QFrame):
+    """A row of mutually exclusive options (v0.7.0: subject filters)."""
+    changed = Signal(object)
+
+    def __init__(self, options: list[tuple[str, object]], current=None):
+        super().__init__()
+        self.setObjectName("SegBar")
+        self.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(3, 3, 3, 3)
+        lay.setSpacing(2)
+        self.buttons = {}
+        self._value = current if current is not None else options[0][1]
+        for text, value in options:
+            b = QPushButton(text)
+            b.setObjectName("Seg")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setChecked(value == self._value)
+            b.clicked.connect(lambda _=False, v=value: self.set_value(v, emit=True))
+            self.buttons[value] = b
+            lay.addWidget(b)
+
+    def value(self):
+        return self._value
+
+    def set_value(self, value, emit: bool = False):
+        self._value = value
+        for v, b in self.buttons.items():
+            b.setChecked(v == value)
+        if emit:
+            self.changed.emit(value)
+
+
+class NavButton(QPushButton):
+    """Sidebar entry with an icon and a count badge on the right."""
+
+    def __init__(self, text: str, icon_name: str, colours: dict):
+        super().__init__(text)
+        from PySide6.QtCore import QSize
+        from app.ui import icons
+        self.setObjectName("Nav")
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setIcon(icons.icon(icon_name, colours["side_text"], colours["side_active_text"]))
+        self.setIconSize(QSize(19, 19))
+        self.count = 0
+
+    def set_count(self, n: int):
+        self.count = n
+        self.update()
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        if not self.count:
+            return
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        f = QFont(self.font())
+        f.setPointSizeF(max(7.5, f.pointSizeF() - 2))
+        f.setWeight(QFont.DemiBold)
+        p.setFont(f)
+        txt = str(self.count) if self.count < 100 else "99+"
+        tw = QFontMetrics(f).horizontalAdvance(txt) + 14
+        h = QFontMetrics(f).height() + 4
+        r = QRectF(self.width() - tw - 12, (self.height() - h) / 2, tw, h)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.palette(False)["highlight"]))
+        p.drawRoundedRect(r, h / 2, h / 2)
+        p.setPen(QColor(theme.palette(False)["highlight_text"]))
+        p.drawText(r, Qt.AlignCenter, txt)
+        p.end()
+
+
+def subject_dot(code: str, hc: bool = False, size: int = 10) -> QLabel:
+    lab = QLabel()
+    lab.setFixedSize(size, size)
+    lab.setStyleSheet(f"background:{theme.subject_colour(code, hc)}; border-radius:{size // 2}px;")
+    return lab
 
 
 class ChoiceCard(QFrame):
@@ -418,7 +612,7 @@ class Table(QTableWidget):
         self.setAlternatingRowColors(True)
         self.setWordWrap(True)
         self.setShowGrid(False)
-        self.verticalHeader().setMinimumSectionSize(32)
+        self.verticalHeader().setMinimumSectionSize(38)
         self.setItemDelegate(BadgeDelegate(self))
         h = self.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.ResizeToContents)
@@ -494,6 +688,22 @@ class Table(QTableWidget):
             h.blockSignals(False)
             self.resizeRowsToContents()
             self.setUpdatesEnabled(True)
+
+    empty_text = ""                 # v0.7.0: shown in the middle when the table has no rows
+
+    def set_empty_text(self, text: str) -> None:
+        self.empty_text = text
+        self.viewport().update()
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        if self.rowCount() == 0 and self.empty_text:
+            from PySide6.QtGui import QColor
+            p = QPainter(self.viewport())
+            p.setPen(QColor("#ffffff" if self.hc else "#8a93a5"))
+            r = self.viewport().rect().adjusted(24, 24, -24, -24)
+            p.drawText(r, int(Qt.AlignCenter | Qt.TextWordWrap), self.empty_text)
+            p.end()
 
     def selected_payload(self):
         r = self.currentRow()

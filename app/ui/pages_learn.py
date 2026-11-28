@@ -16,7 +16,8 @@ from app.core import chapters, curriculum, demo, pathway, planner, repository, s
 from app.core.prompts import ENGLISH_SPEC_DEFAULT, SESSION_TYPES, default_plan
 from app.ui import theme
 from app.ui.guided_form import GuidedReportDialog
-from app.ui.widgets import (AppContext, ChoiceCard, Page, SegmentBar, SlideArea, Table, fade_in, ask, banner, button, card, chip, clear_layout,
+from app.ui.widgets import (AppContext, ChoiceCard, Page, ProgressRing, SegmentBar, SlideArea, Table, empty_state,
+                            fade_in, panel, subject_dot, ask, banner, button, card, chip, clear_layout,
                             copy_to_clipboard, hrow, info, label, legend_dot, show_error, status_key, status_text, warn)
 
 
@@ -27,12 +28,27 @@ def greeting() -> str:
 
 # =================================================================== HOME
 class HomePage(Page):
+    """v0.7.0: today first. Left: today's plan and the week. Right: one row per subject with a progress ring."""
+
     def __init__(self, ctx: AppContext):
         super().__init__(ctx, "Home")
+        self.start_btn = button("Start a session", "Primary", lambda: self.ctx.navigate.emit("session", {}),
+                                "Choose a subject, strand and objective")
+        from app.ui import icons
+        self.start_btn.setIcon(icons.icon("play", theme.palette(bool(ctx.settings.get("high_contrast")))["accent_text"]))
+        self.header_actions.addWidget(self.start_btn)
         self.dyn = QVBoxLayout()
-        self.dyn.setSpacing(14)
+        self.dyn.setSpacing(16)
         self.body.addLayout(self.dyn)
         self.body.addStretch(1)
+
+    SHORT = {"MATH": "Maths", "ENG": "English", "SCI": "Science"}
+    KIND_COLOURS = {"Revise": "provisional", "Fix a gap": "needs_review", "Confirm mastery": "confirmed",
+                    "Practise": "practising", "New": "introduced", "Done": "confirmed"}
+    BAR = {"confirmed": "#2e9e5b", "provisional": "#9fd8b1", "learning": "#f0b429", "review": "#e5604d",
+           "not_started": "#e3e6ec"}
+    BAR_HC = {"confirmed": "#ffffff", "provisional": "#ffff00", "learning": "#00ffff", "review": "#ff6666",
+              "not_started": "#444444"}
 
     def refresh(self):
         clear_layout(self.dyn)
@@ -40,208 +56,217 @@ class HomePage(Page):
         student = curriculum.get_student(db)
         name = student.get("display_name") or self.ctx.settings.get("display_name") or ""
         self.title_label.setText(f"{greeting()}{', ' + name if name else ''}")
-        self.dyn.addWidget(label(f"{datetime.now():%A %d %B %Y}. Choose a subject below, or continue an unfinished "
-                                 "session.", "PageSub"))
         if not curriculum.curriculum_loaded(db):
-            self.dyn.addWidget(banner(
-                "<b>No curriculum is loaded yet.</b> Load the official Stage 9 framework objectives before starting. "
-                "Codes are never invented, so the app needs the framework file (or switch to Demo data in Settings to try it out).",
-                "err", button("Load curriculum", "Primary", lambda: self.ctx.navigate.emit("curriculum", None))))
+            self.subtitle_label.setText(f"{datetime.now():%A %d %B}")
+            self.subtitle_label.setVisible(True)
+            self.start_btn.setVisible(False)
+            self.dyn.addWidget(empty_state(
+                "Load the curriculum to begin",
+                "The app needs the official Stage 9 framework objectives before the first session - codes are never "
+                "invented. To look around first, switch to demo data with the button at the bottom left.",
+                button("Load curriculum", "Primary", lambda: self.ctx.navigate.emit("curriculum", None)), "learn"))
             return
-        for s in sessions.unfinished_sessions(db):
-            b1 = button("Resume", "Primary", lambda _=False, sid=s["session_id"]: self.ctx.navigate.emit("session", {"resume": sid}))
-            row = QWidget()
-            rl = QHBoxLayout(row)
-            rl.setContentsMargins(0, 0, 0, 0)
-            rl.addWidget(b1)
-            rl.addWidget(button("End - report later", None, lambda _=False, sid=s["session_id"]: self._end_later(sid),
-                                "End the session now and upload its report afterwards"))
-            rl.addWidget(button("Abandon", None, lambda _=False, sid=s["session_id"]: self._abandon(sid)))
-            self.dyn.addWidget(banner(
-                f"<b>Unfinished session {s['session_ref']}</b> - {s['subject_name']}, {s['lo_codes'] or ''} "
-                f"({s['status'].replace('_', ' ')}, last saved {self.ctx.fmt_date(s['updated_at'], True)}). "
-                "Accepted evidence from earlier sessions is safe either way.", "warn", row))
-        missing = sessions.missing_reports(db)
-        if missing:
-            f, lay = card(f"Sessions waiting for their report ({len(missing)})")
-            lay.addWidget(label("These sessions were ended without a report. Nothing from them counts until the report is "
-                                "uploaded. Each report can only be attached to the session it names.", "Muted"))
-            for s in missing[:6]:
-                row = QHBoxLayout()
-                row.addWidget(label(f"<b>{s['session_ref']}</b> - {s['subject_name']}, {s['lo_codes'] or ''} - "
-                                    f"ended {self.ctx.fmt_date(s['ended_at'], True)}"), 1)
-                row.addWidget(button("Upload report...", "Primary", lambda _=False, sid=s["session_id"]: self._upload(sid)))
-                lay.addLayout(row)
-            if len(missing) > 6:
-                lay.addWidget(label(f"...and {len(missing) - 6} more in Session history (filter: report missing).", "Small"))
-            lay.addLayout(hrow(None, button("Upload a report and find its session...", None, lambda: self._upload(None))))
-            self.dyn.addWidget(f)
+        self.start_btn.setVisible(True)
+        days = []
+        today = None
         if planner.config(self.ctx.settings).get("enabled", True):
             try:
-                self.dyn.addWidget(self._week_card())
+                days = planner.week_plan(db, self.ctx.settings)
+                today = next(d for d in days if d.is_today)
             except Exception as exc:  # noqa: BLE001 - the plan must never stop Home from showing
                 from app.logging_setup import log_error
                 log_error("Week plan could not be shown", exc)
-        grid = QGridLayout()
-        grid.setSpacing(14)
-        for col, (code, name, ccode) in enumerate(SUBJECTS):
-            grid.addWidget(self._subject_card(code, name, ccode, student["student_id"]), 0, col)
-            grid.setColumnStretch(col, 1)
-        self.dyn.addLayout(grid)
-        # One place for everything a parent/teacher needs to check (v0.3.0: single Review page).
-        counts = {"evidence": len(sessions.pending_evidence(db)), "issues": len(sessions.report_issues(db)),
-                  "verification": len(repository.verification_queue(db))}
-        total = sum(counts.values())
-        if total:
-            parts = ", ".join(f"{n} {lbl}" for n, lbl in ((counts["evidence"], "evidence item(s)"),
-                                                          (counts["issues"], "report issue(s)"),
-                                                          (counts["verification"], "repository item(s) to verify")) if n)
-            first = next(k for k in ("evidence", "issues", "verification") if counts[k])
-            self.dyn.addWidget(banner(f"<b>{total} item(s) waiting for review</b> - {parts}. Reviews never block learning: "
-                                      "uncertain evidence simply doesn't count until it is checked.", "info",
-                                      button(f"Open Review ({total})", "Primary",
-                                             lambda _=False, k=first: self.ctx.navigate.emit(k, None))))
-        else:
-            self.dyn.addWidget(label("Nothing is waiting for review.", "Muted"))
+        sub = f"{datetime.now():%A %d %B}"
+        if today and today.items and not today.rest:
+            done = sum(1 for i in today.items if i.done)
+            sub += (f". {done} of {len(today.items)} planned sessions done today." if done < len(today.items)
+                    else ". Today's plan is done.")
+        elif today and today.rest:
+            sub += ". Rest day."
+        self.subtitle_label.setText(sub)
+        self.subtitle_label.setVisible(True)
+        for s in sessions.unfinished_sessions(db):
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.addWidget(button("Resume", "Primary",
+                                lambda _=False, sid=s["session_id"]: self.ctx.navigate.emit("session", {"resume": sid})))
+            rl.addWidget(button("End, report later", None, lambda _=False, sid=s["session_id"]: self._end_later(sid),
+                                "End the session now and upload its report afterwards"))
+            rl.addWidget(button("Abandon", None, lambda _=False, sid=s["session_id"]: self._abandon(sid)))
+            self.dyn.addWidget(banner(
+                f"<b>Unfinished {s['subject_name']} session</b> on {s['lo_codes'] or ''}, last saved "
+                f"{self.ctx.fmt_date(s['updated_at'], True)}.", "warn", row))
+        missing = sessions.missing_reports(db)
+        if missing:
+            f, lay = panel(f"{len(missing)} session(s) waiting for their report",
+                           button("Find a report's session...", "Ghost", lambda: self._upload(None)))
+            lay.addWidget(label("Nothing from these counts until the report is uploaded.", "Muted"))
+            for s in missing[:4]:
+                row = QHBoxLayout()
+                row.addWidget(subject_dot(s.get("subject_code") or "", self.ctx.hc))
+                row.addWidget(label(f"<b>{s['subject_name']}</b> {s['lo_codes'] or ''}, ended "
+                                    f"{self.ctx.fmt_date(s['ended_at'], True)}"), 1)
+                row.addWidget(button("Upload report...", None, lambda _=False, sid=s["session_id"]: self._upload(sid)))
+                lay.addLayout(row)
+            self.dyn.addWidget(f)
+        cols = QHBoxLayout()
+        cols.setSpacing(16)
+        left = QVBoxLayout()
+        left.setSpacing(16)
+        if days:
+            left.addWidget(self._today_panel(today, days))
+        right = QVBoxLayout()
+        right.setSpacing(16)
+        right.addWidget(self._subjects_panel(student["student_id"]))
+        rv = self._review_panel()
+        if rv:
+            right.addWidget(rv)
+        right.addStretch(1)
+        left.addStretch(1)
+        cols.addLayout(left, 3)
+        cols.addLayout(right, 2)
+        self.dyn.addLayout(cols)
 
-    SHORT = {"MATH": "Maths", "ENG": "English", "SCI": "Science"}
-    KIND_COLOURS = {"Revise": "provisional", "Fix a gap": "needs_review", "Confirm mastery": "confirmed",
-                    "Practise": "practising", "New": "introduced", "Done": "confirmed"}
-
+    # ------------------------------------------------------------- today
     def _kind_chip(self, kind: str) -> QLabel:
         return chip(kind, self.KIND_COLOURS.get(kind, "not_started"), self.ctx.hc)
 
-    def _week_card(self):
-        """v0.5.0 revision planner: today's plan with Start buttons, then the whole week at a glance."""
-        days = planner.week_plan(self.ctx.db, self.ctx.settings)
+    def _today_panel(self, today, days):
         cfg = planner.config(self.ctx.settings)
-        today = next(d for d in days if d.is_today)
-        f, lay = card()
-        head = QHBoxLayout()
-        t = QLabel("This week")
-        t.setObjectName("H2")
-        head.addWidget(t)
-        head.addStretch(1)
-        wb = self.ctx.settings.get("wellbeing") or {}
-        rest = (["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][int(wb.get("rest_day", 6))]
-                if wb.get("enabled", True) else "none")
-        head.addWidget(label(f"{cfg['sessions_per_day']} session(s) a day - rest day: {rest} - the plan adapts as results "
-                             "come in", "Small", False))
-        head.addWidget(button("Change", None, lambda: self.ctx.navigate.emit("settings", None),
-                              "Sessions per day and the rest day are in Settings"))
-        lay.addLayout(head)
-        # Today
-        lay.addWidget(label(f"<b>Today - {today.day:%A %d %B}</b>", None, False))
+        f, lay = panel("Today", button("Plan settings", "Ghost", lambda: self.ctx.navigate.emit("settings", None),
+                                       f"{cfg['sessions_per_day']} session(s) a day. Change the number and the rest "
+                                       "day in Settings."))
         if today.rest:
-            lay.addWidget(label("Rest day - nothing planned. Rest is part of learning.", "Muted"))
+            lay.addWidget(label("Rest day. Nothing planned - rest is part of learning.", "Muted"))
         elif not today.items:
             lay.addWidget(label("Nothing planned for today.", "Muted"))
-        elif all(it.done for it in today.items):
-            lay.addWidget(label("Today's plan is done - well done. Anything more today is optional.", "Muted"))
         for it in today.items:
-            row = QHBoxLayout()
-            row.setSpacing(10)
-            row.addWidget(self._kind_chip("Done" if it.done else it.kind))
-            text = it.lo_text if len(it.lo_text) <= 110 else it.lo_text[:107].rsplit(" ", 1)[0] + "..."
-            lab = label(f"<b>{SUBJECT_NAMES.get(it.subject, it.subject)}</b> \u00b7 {it.lo_code} - {text}", None)
-            lab.setToolTip(it.reason)
-            row.addWidget(lab, 1)
-            if it.done:
-                row.addWidget(label("Done", "Muted", False))
-            else:
-                row.addWidget(button("Start", "Primary", lambda _=False, i=it: self.ctx.navigate.emit(
-                    "session", {"subject": i.subject, "lo_id": i.lo_id, "session_type": i.session_type}), it.reason))
-            lay.addLayout(row)
-        # The week
-        strip = QGridLayout()
-        strip.setHorizontalSpacing(8)
-        for col, d in enumerate(days):
+            row = QFrame()
+            row.setObjectName("Row")
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 10, 0, 2)
+            rl.setSpacing(10)
+            rl.addWidget(subject_dot(it.subject, self.ctx.hc), 0, Qt.AlignTop)
+            text = it.lo_text if len(it.lo_text) <= 120 else it.lo_text[:117].rsplit(" ", 1)[0] + "..."
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            head = QHBoxLayout()
+            head.setSpacing(8)
+            head.addWidget(label(f"<b>{SUBJECT_NAMES.get(it.subject, it.subject)}</b>", None, False))
+            head.addWidget(self._kind_chip("Done" if it.done else it.kind))
+            head.addWidget(label(it.lo_code, "Faint", False))
+            head.addStretch(1)
+            col.addLayout(head)
+            body = label(text, "Muted")
+            body.setToolTip(it.reason)
+            col.addWidget(body)
+            rl.addLayout(col, 1)
+            if not it.done:
+                rl.addWidget(button("Start", "Primary", lambda _=False, i=it: self.ctx.navigate.emit(
+                    "session", {"subject": i.subject, "lo_id": i.lo_id, "session_type": i.session_type}), it.reason),
+                    0, Qt.AlignVCenter)
+            lay.addWidget(row)
+        if today.items and all(i.done for i in today.items):
+            lay.addWidget(label("All done for today. Anything more is optional.", "Muted"))
+        lay.addSpacing(6)
+        lay.addWidget(label("This week", "CardTitle", False))
+        strip = QHBoxLayout()
+        strip.setSpacing(6)
+        for d in days:
             box = QFrame()
             box.setObjectName("DayToday" if d.is_today else "Day")
             bl = QVBoxLayout(box)
-            bl.setContentsMargins(8, 6, 8, 6)
-            bl.setSpacing(2)
-            bl.addWidget(label(f"<b>{d.day:%a}</b> {d.day:%d}", None, False))
+            bl.setContentsMargins(8, 6, 8, 7)
+            bl.setSpacing(3)
+            bl.addWidget(label(f"<b>{d.day:%a}</b> <span style='color:#8a93a5'>{d.day:%d}</span>", None, False))
+            dots = QHBoxLayout()
+            dots.setSpacing(3)
             if d.past:
-                bl.addWidget(label(f"{d.sessions_done} session(s) done" if d.sessions_done else "No sessions", "Small"))
+                bl.addWidget(label(f"{d.sessions_done} done" if d.sessions_done else "-", "Faint", False))
             elif d.rest:
-                bl.addWidget(label("Rest day", "Small"))
+                bl.addWidget(label("Rest", "Faint", False))
             else:
                 for it in d.items:
-                    word = "Done" if it.done else it.kind
-                    small = label(f"{self.SHORT.get(it.subject, it.subject)} \u00b7 {word}", "Small", False)
-                    small.setToolTip(f"{it.lo_code} - {it.lo_text}\n{it.reason}")
-                    bl.addWidget(small)
-                if not d.items:
-                    bl.addWidget(label("-", "Small"))
-            bl.addStretch(1)
-            strip.addWidget(box, 0, col)
-            strip.setColumnStretch(col, 1)
-        lay.addSpacing(4)
+                    dot = subject_dot(it.subject, self.ctx.hc, 9)
+                    dot.setToolTip(f"{SUBJECT_NAMES.get(it.subject, it.subject)}: {'done' if it.done else it.kind}, "
+                                   f"{it.lo_code}")
+                    dots.addWidget(dot)
+                dots.addStretch(1)
+                bl.addLayout(dots)
+            strip.addWidget(box, 1)
         lay.addLayout(strip)
         return f
 
-    BAR = {"confirmed": "#2e9e5b", "provisional": "#9fd8b1", "learning": "#f0b429", "review": "#e5604d",
-           "not_started": "#dde1e8"}
-    BAR_HC = {"confirmed": "#ffffff", "provisional": "#ffff00", "learning": "#00ffff", "review": "#ff6666",
-              "not_started": "#444444"}
-
-    def _subject_card(self, code, name, ccode, student_id):
+    # ---------------------------------------------------------- subjects
+    def _subjects_panel(self, student_id):
+        from app.core import chapters
         db = self.ctx.db
-        s = scoring.summary(db, student_id, code)
-        f, lay = card()
-        top = QHBoxLayout()
-        t = QLabel(name)
-        t.setObjectName("H2")
-        top.addWidget(t)
-        top.addStretch(1)
-        top.addWidget(label(f"{ccode}", "Small", False))
-        lay.addLayout(top)
-        total = s["required_total"]
+        f, lay = panel("Subjects")
+        track = "#444444" if self.ctx.hc else "#e3e6ec"
+        for code, name, ccode in SUBJECTS:
+            objs = curriculum.objectives(db, code)
+            row = QFrame()
+            row.setObjectName("Row")
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 12, 0, 4)
+            rl.setSpacing(14)
+            counts = {b: 0 for b in chapters.BUCKETS}
+            due = 0
+            for o in objs:
+                counts[chapters.bucket(o)] += 1
+                due += 1 if o.get("retention_status") == "due" else 0
+            total = sum(counts.values())
+            started = total - counts["not_started"]
+            pct = round(100 * started / total) if total else 0
+            ring = ProgressRing(pct, theme.subject_colour(code, self.ctx.hc), 58, track)
+            ring.setToolTip(f"{pct}% of {name} objectives started")
+            rl.addWidget(ring)
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            head = QHBoxLayout()
+            head.setSpacing(8)
+            head.addWidget(label(name, "CardTitle", False))
+            word = chapters.level(counts)[1]
+            head.addWidget(chip(word, SessionPage.LEVEL_KEY.get(word, "not_started"), self.ctx.hc))
+            head.addStretch(1)
+            col.addLayout(head)
+            if not total:
+                col.addWidget(label("No objectives loaded.", "Faint"))
+            else:
+                bits = [f"{started} of {total} objectives started"]
+                if counts["mastered"]:
+                    bits.append(f"{counts['mastered']} mastered")
+                if due:
+                    bits.append(f"{due} revision due")
+                col.addWidget(label(", ".join(bits), "Small"))
+                recs = pathway.recommend(db, code, limit=1)
+                if recs:
+                    nxt = label(f"Next: {recs[0]['action'].lower()} {recs[0]['lo_code']}", "Faint", False)
+                    nxt.setToolTip(recs[0]["reason"])
+                    col.addWidget(nxt)
+            rl.addLayout(col, 1)
+            rl.addWidget(button("Open", "Ghost", lambda _=False, c=code: self.ctx.navigate.emit("session", {"subject": c}),
+                                f"Choose a {name} strand and objective"), 0, Qt.AlignVCenter)
+            lay.addWidget(row)
+        return f
+
+    def _review_panel(self):
+        db = self.ctx.db
+        counts = {"evidence": len(sessions.pending_evidence(db)), "issues": len(sessions.report_issues(db))}
+        from app.core import content
+        if not content.repository_locked(self.ctx.settings, db):
+            counts["verification"] = len(repository.verification_queue(db))
+        total = sum(counts.values())
         if not total:
-            lay.addWidget(label("No objectives loaded for this subject.", "Muted"))
-            return f
-        col = self.BAR_HC if self.ctx.hc else self.BAR
-        review = s["by_status"]["needs_review"]
-        learning = max(0, s["started"] - s["confirmed"] - s["provisional"] - review)
-        pct = round(100 * s["started"] / total)
-        big = QHBoxLayout()
-        n = QLabel(f"{pct}%")
-        n.setObjectName("BigNumber")
-        big.addWidget(n)
-        sub_colour = "#ffffff" if self.ctx.hc else "#6b7280"
-        big.addWidget(label(f"of the curriculum started<br><span style='color:{sub_colour}'>{s['started']} of {total} "
-                            f"objectives</span>", None, False), 1)
-        lay.addLayout(big)
-        lay.addWidget(SegmentBar([(s["confirmed"], col["confirmed"]), (s["provisional"], col["provisional"]),
-                                  (learning, col["learning"]), (review, col["review"]),
-                                  (s["by_status"]["not_started"], col["not_started"])]))
-        leg = QGridLayout()
-        leg.setHorizontalSpacing(12)
-        leg.setVerticalSpacing(2)
-        items = [(col["confirmed"], f"{s['confirmed']} mastered"), (col["provisional"], f"{s['provisional']} provisional"),
-                 (col["learning"], f"{learning} learning"), (col["review"], f"{review} need review")]
-        for i, (c, txt) in enumerate(items):
-            leg.addWidget(legend_dot(c, txt), i // 2, i % 2)
-        lay.addLayout(leg)
-        if s["retention_due"]:
-            lay.addWidget(label(f"<b>{s['retention_due']} retention check(s) due</b> - quick reviews of mastered work.",
-                                "Small"))
-        recs = pathway.recommend(db, code, limit=1)
-        if recs:
-            r = recs[0]
-            lay.addSpacing(6)
-            lay.addWidget(label(f"<b>Next:</b> {r['action']} &middot; {r['lo_code']}", None))
-            text = (r.get("lo_text") or "").strip()
-            if len(text) > 140:
-                text = text[:137].rsplit(" ", 1)[0] + "..."
-            lay.addWidget(label(text, "Small"))
-            lay.addWidget(label(r["reason"], "Muted"))
-            lay.addStretch(1)
-            lay.addWidget(button(f"Start {name}", "Primary",
-                                 lambda _=False, c=code: self.ctx.navigate.emit("session", {"subject": c})))
-        else:
-            lay.addStretch(1)
+            return None
+        first = next(k for k in ("evidence", "issues", "verification") if counts.get(k))
+        f, lay = panel("Waiting for a parent or teacher",
+                       button("Open Review", "Ghost", lambda _=False, k=first: self.ctx.navigate.emit(k, None)))
+        parts = [(counts.get("evidence"), "evidence item(s) to check"), (counts.get("issues"), "report issue(s)"),
+                 (counts.get("verification"), "repository item(s) to verify")]
+        lay.addWidget(label("<br>".join(f"<b>{n}</b> {t}" for n, t in parts if n), None))
+        lay.addWidget(label("Learning carries on meanwhile; unchecked evidence simply doesn't count yet.", "Small"))
         return f
 
     def _upload(self, sid):
@@ -275,8 +300,8 @@ class ObjectivesPage(Page):
                       ("Retention check due", "retrieval_due"), ("Evidence under review", "under_review")]
 
     def __init__(self, ctx: AppContext):
-        super().__init__(ctx, "Learning objectives", "The complete Stage 9 register, including objectives not yet started. "
-                                                     "Double-click an objective for its evidence, prerequisites and resources.",
+        super().__init__(ctx, "Learning objectives", "Every Stage 9 objective. Double-click one for its evidence, "
+                                                     "prerequisites and resources.",
                          scroll=False)
         self.subject = QComboBox()
         self.subject.addItem("All subjects", None)
@@ -560,7 +585,7 @@ STEPS = ["1  Choose", "2  Plan", "3  Prompt", "4  Report", "5  Summary"]
 
 class SessionPage(Page):
     def __init__(self, ctx: AppContext):
-        super().__init__(ctx, "Session", "Prepare a prompt, work with your AI tutor, then paste the report back here.",
+        super().__init__(ctx, "Session", "Choose what to learn, work with your AI tutor, then paste the report back here.",
                          scroll=True)
         self.session_id: int | None = None
         self.recs: list[dict] = []

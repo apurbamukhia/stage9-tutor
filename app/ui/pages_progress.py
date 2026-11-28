@@ -6,15 +6,17 @@ from datetime import date, timedelta
 
 from PySide6.QtCore import QMarginsF, QSizeF
 from PySide6.QtGui import QPageSize, QPdfWriter, QTextDocument
-from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFileDialog, QGridLayout, QLineEdit,
-                               QPlainTextEdit, QSizePolicy, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGridLayout,
+                               QHBoxLayout, QLineEdit, QMenu, QPlainTextEdit, QSizePolicy, QTabWidget, QVBoxLayout,
+                               QWidget)
 
 from app.config import PROVIDERS, SUBJECT_NAMES, SUBJECTS
 from app.core import curriculum, export, pathway, scoring, sessions
 from app.ui import theme
-from app.ui.pages_learn import ObjectiveDialog
-from app.ui.widgets import (AppContext, Page, Table, TextDialog, banner, button, card, clear_layout, hrow, info, label,
-                            show_error, status_text)
+from app.ui.pages_learn import HomePage, ObjectiveDialog, SessionPage
+from app.ui.widgets import (AppContext, Page, SegmentBar, Segmented, Table, TextDialog, banner, button, card, chip,
+                            clear_layout, empty_state, hrow, info, label, legend_dot, panel, show_error, stat,
+                            status_text, subject_dot)
 
 
 def subject_combo(all_label="All subjects") -> QComboBox:
@@ -47,66 +49,159 @@ def measure_card(title: str, big: str, lines: list[str]) -> QWidget:
 
 
 # ================================================================ PROGRESS
+SUBJECT_SEG = [("All subjects", None)] + [(n, c) for c, n, _ in SUBJECTS]
+
+
 class ProgressPage(Page):
+    """v0.7.0: headline numbers, then progress by strand, then every objective."""
+
     def __init__(self, ctx: AppContext):
-        super().__init__(ctx, "Progress", "Coverage, mastery, retention and weaknesses are shown separately - they are "
-                                          "never merged into one percentage. Figures use accepted evidence only.")
-        self.subject = subject_combo()
-        self.subject.currentIndexChanged.connect(self.refresh)
-        self.body.addLayout(hrow(self.subject, None, button("View printable report", None, self._view),
-                                 button("Export PDF", None, self._pdf), button("Export CSV", None, self._csv)))
+        super().__init__(ctx, "Progress", "Based on accepted evidence only. Coverage, mastery and revision are kept "
+                                          "separate, never blended into one score.")
+        exp = button("Export", None, None, "Printable report, PDF or CSV")
+        menu = QMenu(exp)
+        menu.addAction("View printable report", self._view)
+        menu.addAction("Save as PDF...", self._pdf)
+        menu.addAction("Save as CSV...", self._csv)
+        exp.setMenu(menu)
+        self.header_actions.addWidget(exp)
+        self.seg = Segmented(SUBJECT_SEG)
+        self.seg.changed.connect(lambda _v: self.refresh())
+        self.body.addLayout(hrow(self.seg, None))
         self.dyn = QVBoxLayout()
-        self.dyn.setSpacing(14)
+        self.dyn.setSpacing(16)
         self.body.addLayout(self.dyn)
-        self.table = Table(["Code", "Objective", "Status", "Latest", "Rem.", "Und.", "App.", "Ana.", "Eval.", "Cre."], stretch=1)
-        self.table.setMinimumHeight(360)
+        self.bloom = QCheckBox("Show Bloom's levels")
+        self.bloom.setToolTip("Remember, Understand, Apply, Analyse, Evaluate, Create. A dash means not assessed yet, "
+                              "not zero.")
+        self.bloom.toggled.connect(self._bloom_cols)
+        f, lay = panel("All objectives", self.bloom)
+        lay.addWidget(label("Double-click an objective for its evidence.", "Small"))
+        self.table = Table(["Code", "Objective", "Strand", "Status", "Latest", "Rem.", "Und.", "App.", "Ana.", "Eval.",
+                            "Cre."], stretch=1)
+        self.table.setMinimumHeight(380)
         self.table.doubleClicked.connect(self._open)
-        self.body.addWidget(label("Objectives (double-click for evidence). Bloom's columns: Remember, Understand, Apply, "
-                                  "Analyse, Evaluate, Create - 'n/a' means not assessed, not zero.", "Small"))
-        self.body.addWidget(self.table)
+        lay.addWidget(self.table)
+        self.objectives_panel = f
+        self.body.addWidget(f)
+        self._bloom_cols(False)
+
+    @property
+    def subject(self):            # kept for exports and older callers
+        class _S:
+            def __init__(s, v):
+                s.v = v
+
+            def currentData(s):
+                return s.v
+        return _S(self.seg.value())
+
+    def _bloom_cols(self, on: bool):
+        for c in range(5, 11):
+            self.table.setColumnHidden(c, not on)
 
     def refresh(self):
+        from app.core import chapters
         clear_layout(self.dyn)
         db = self.ctx.db
         st = curriculum.get_student(db)
-        code = self.subject.currentData()
+        code = self.seg.value()
         s = scoring.summary(db, st["student_id"], code)
         if not s["required_total"]:
-            self.dyn.addWidget(banner("No objectives are loaded yet.", "warn"))
-            self.table.fill([])
+            self.dyn.addWidget(empty_state("No objectives yet", "Load the curriculum in Library > Curriculum to see "
+                                           "progress here.", None, "progress"))
+            self.objectives_panel.setVisible(False)
             return
+        self.objectives_panel.setVisible(True)
         bs = s["by_status"]
+        f, lay = panel()
+        row = QHBoxLayout()
+        row.setSpacing(28)
+        weak_obs = sum(1 for w in s["weaknesses"] if w["diagnosis_status"] == "observed")
+        tiles = [
+            stat(f"{s['started']} of {s['required_total']}", "objectives started",
+                 f"Not started {bs['not_started']}, introduced {bs['introduced']}, practising {bs['practising']}, "
+                 f"demonstrated {bs['demonstrated_understanding']}, needs review {bs['needs_review']}"),
+            stat(str(s["confirmed"]), f"mastery confirmed, {s['provisional']} provisional",
+                 f"{s['assessed']} objectives assessed so far; {s['required_total'] - s['assessed']} not yet assessed. "
+                 "Provisional means 80% or more once; confirmed needs a later check."),
+            stat(str(s["retention_due"]), "revision checks due",
+                 f"{s['retained']} retained after a later check, {s['declined']} declined (review planned), "
+                 f"{s['ever_confirmed']} ever confirmed"),
+            stat(str(len(s["weaknesses"])), "open difficulties",
+                 f"{weak_obs} observed, {len(s['weaknesses']) - weak_obs} inferred or uncertain. "
+                 f"{s['under_review']} objectives have evidence under review."),
+        ]
+        for i, t in enumerate(tiles):
+            if i:
+                sep = QFrame()
+                sep.setFrameShape(QFrame.VLine)
+                sep.setStyleSheet("color:#e3e6ec;")
+                row.addWidget(sep)
+            row.addWidget(t, 1)
+        lay.addLayout(row)
+        self.dyn.addWidget(f)
+        # progress by strand (the same strands as Learn > Session)
+        f, lay = panel("By strand")
         grid = QGridLayout()
-        grid.setSpacing(12)
-        grid.addWidget(measure_card("Curriculum coverage", f"{s['started']} / {s['required_total']}", [
-            f"Not started {bs['not_started']} - Introduced {bs['introduced']}",
-            f"Practising {bs['practising']} - Demonstrated {bs['demonstrated_understanding']}",
-            f"Needs review {bs['needs_review']}"]), 0, 0)
-        grid.addWidget(measure_card("Demonstrated mastery", f"{s['confirmed']} confirmed", [
-            f"{s['provisional']} provisional (80%+ once)", f"{s['assessed']} objectives assessed so far",
-            f"{s['required_total'] - s['assessed']} not yet assessed"]), 0, 1)
-        grid.addWidget(measure_card("Retention", f"{s['retention_due']} due", [
-            f"{s['retained']} retained after a later check", f"{s['declined']} declined (review planned)",
-            f"{s['ever_confirmed']} ever confirmed"]), 0, 2)
-        grid.addWidget(measure_card("Unresolved weaknesses", f"{len(s['weaknesses'])} open", [
-            f"{sum(1 for w in s['weaknesses'] if w['diagnosis_status'] == 'observed')} observed, "
-            f"{sum(1 for w in s['weaknesses'] if w['diagnosis_status'] != 'observed')} inferred/uncertain",
-            f"{s['under_review']} objectives have evidence under review"]), 0, 3)
-        self.dyn.addLayout(grid)
+        grid.setHorizontalSpacing(16)
+        grid.setVerticalSpacing(8)
+        r = 0
+        col = HomePage.BAR_HC if self.ctx.hc else HomePage.BAR
+        for scode, sname, _ in SUBJECTS:
+            if code and scode != code:
+                continue
+            strands = chapters.overview(db, scode)
+            if not strands:
+                continue
+            if not code:
+                head = QHBoxLayout()
+                head.setSpacing(8)
+                head.addWidget(subject_dot(scode, self.ctx.hc))
+                head.addWidget(label(sname, "CardTitle", False))
+                head.addStretch(1)
+                w = QWidget()
+                w.setLayout(head)
+                grid.addWidget(w, r, 0, 1, 4)
+                r += 1
+            for g in strands:
+                c = g.counts
+                grid.addWidget(label(g.name, None, False), r, 0)
+                grid.addWidget(SegmentBar([(c["mastered"], col["confirmed"]), (c["provisional"], col["provisional"]),
+                                           (c["learning"], col["learning"]), (c["review"], col["review"]),
+                                           (c["not_started"], col["not_started"])], height=8), r, 1)
+                grid.addWidget(label(f"{g.started} of {g.total}", "Small", False), r, 2)
+                word = g.level[1]
+                grid.addWidget(chip(word, SessionPage.LEVEL_KEY.get(word, "not_started"), self.ctx.hc), r, 3)
+                r += 1
+        grid.setColumnStretch(1, 1)
+        grid.setColumnMinimumWidth(0, 220)
+        lay.addLayout(grid)
+        legend = QHBoxLayout()
+        legend.setSpacing(14)
+        for k, t in (("confirmed", "mastered"), ("provisional", "provisional"), ("learning", "learning"),
+                     ("review", "needs review"), ("not_started", "not started")):
+            legend.addWidget(legend_dot(col[k], t))
+        legend.addStretch(1)
+        lay.addLayout(legend)
+        self.dyn.addWidget(f)
         if s["weaknesses"]:
-            f, lay = card("Open difficulties")
+            f, lay = panel("Open difficulties")
             for w in s["weaknesses"][:8]:
                 lay.addWidget(label(f"<b>{w.get('lo_code') or ''}</b> {w['description']} "
-                                    f"<i>({w['diagnosis_status']}, seen {w['recurrence_count']}x)</i>"))
+                                    f"<span style='color:#8a93a5'>({w['diagnosis_status']}, seen "
+                                    f"{w['recurrence_count']} times)</span>"))
             self.dyn.addWidget(f)
         rows = export.progress_rows(db, code)
         objs = curriculum.objectives(db, code)
         data = []
-        for r, o in zip(rows, objs):
-            b = [r["bloom_" + k].replace("Not assessed", "n/a") for k in scoring.BLOOM_ORDER]
-            latest = "Not assessed" if r["latest_assessment_pct"] is None else f"{r['latest_assessment_pct']:.0f}%"
-            data.append([r["lo_code"], r["objective"], status_text(o), latest] + b)
+        for r_, o in zip(rows, objs):
+            b = [r_["bloom_" + k].replace("Not assessed", "-") for k in scoring.BLOOM_ORDER]
+            latest = "-" if r_["latest_assessment_pct"] is None else f"{r_['latest_assessment_pct']:.0f}%"
+            strand = chapters.strand_of(o["subject_code"], o["lo_code"], o.get("topic_name") or "")
+            data.append([r_["lo_code"], r_["objective"], strand, status_text(o), latest] + b)
         self.table.fill(data, objs)
+        self._bloom_cols(self.bloom.isChecked())
 
     def _open(self, *_):
         o = self.table.selected_payload()
@@ -114,7 +209,7 @@ class ProgressPage(Page):
             ObjectiveDialog(self, self.ctx, o["lo_id"]).exec()
 
     def _html(self):
-        return export.progress_report_html(self.ctx.db, self.subject.currentData())
+        return export.progress_report_html(self.ctx.db, self.seg.value())
 
     def _view(self):
         TextDialog(self, "Progress report", self._html(), copy=False, html=True).exec()
@@ -132,8 +227,7 @@ class ProgressPage(Page):
     def _csv(self):
         path, _ = QFileDialog.getSaveFileName(self, "Save CSV", str(self.ctx.paths.exports / "stage9-progress.csv"), "CSV (*.csv)")
         if path:
-            export.export(self.ctx.db, "summary", path if path.endswith(".csv") else path + ".csv",
-                          self.subject.currentData())
+            export.export(self.ctx.db, "summary", path if path.endswith(".csv") else path + ".csv", self.seg.value())
             info(self, "Saved", f"Progress table saved to {path}")
 
 
@@ -149,8 +243,8 @@ def _status_label(r: dict) -> str:
 # ================================================================= HISTORY
 class HistoryPage(Page):
     def __init__(self, ctx: AppContext):
-        super().__init__(ctx, "Session history", "Search past sessions. Open one to review questions, answers, feedback "
-                                                 "and the exact prompt that was used.", scroll=False)
+        super().__init__(ctx, "Session history", "Every session, with its questions, answers, feedback and the exact "
+                                                 "prompt used.", scroll=False)
         self.subject = subject_combo()
         self.status = QComboBox()
         self.status.addItem("Any status", None)
@@ -160,9 +254,9 @@ class HistoryPage(Page):
         self.lo = QLineEdit()
         self.lo.setPlaceholderText("Objective code")
         self.since = QLineEdit()
-        self.since.setPlaceholderText("From YYYY-MM-DD")
+        self.since.setPlaceholderText("From (YYYY-MM-DD)")
         self.until = QLineEdit()
-        self.until.setPlaceholderText("To YYYY-MM-DD")
+        self.until.setPlaceholderText("To (YYYY-MM-DD)")
         self.ref = QLineEdit()
         self.ref.setPlaceholderText("Session reference")
         for w in (self.subject, self.status):
@@ -171,6 +265,7 @@ class HistoryPage(Page):
             w.textChanged.connect(self.refresh)
         self.body.addLayout(hrow(self.subject, self.status, self.lo, self.since, self.until, self.ref))
         self.table = Table(["Reference", "Date", "Subject", "Objectives", "Type", "Tutor", "Status", "Minutes"], stretch=3)
+        self.table.set_empty_text("No sessions match these filters.")
         self.table.doubleClicked.connect(self._open)
         self.body.addWidget(self.table, 1)
         self.body.addLayout(hrow(button("Delete session", "Danger", self._delete,
@@ -333,10 +428,9 @@ class SessionDialog(QDialog):
 # ============================================================ PARENT VIEW
 class ParentPage(Page):
     def __init__(self, ctx: AppContext):
-        super().__init__(ctx, "Parent / teacher overview",
-                         "A concise summary of progress, strengths, gaps and recommended support, with the evidence "
-                         "behind each objective available on demand. This view reads the same shared records as the "
-                         "student's view - it is not a separate secure account.")
+        super().__init__(ctx, "For parents and teachers",
+                         "Strengths, gaps and what to support next. It reads the same records as the student's view; "
+                         "it is not a separate account.")
         self.subject = subject_combo()
         self.period = QComboBox()
         for t, d in (("Last 7 days", 7), ("Last 30 days", 30), ("Last 90 days", 90), ("All time", None)):
@@ -396,7 +490,8 @@ class ParentPage(Page):
         row.setSpacing(12)
         f1, l1 = card("Strengths")
         for o in strengths[:8]:
-            l1.addWidget(label(f"<b>{o['lo_code']}</b> {theme.MASTERY_LABELS[o['mastery_stage']]} - {o['lo_text'][:90]}"))
+            txt = o["lo_text"] if len(o["lo_text"]) <= 110 else o["lo_text"][:107].rsplit(" ", 1)[0] + "..."
+            l1.addWidget(label(f"<b>{o['lo_code']}</b> {theme.MASTERY_LABELS[o['mastery_stage']]}: {txt}"))
         if not strengths:
             l1.addWidget(label("No objective has reached 80% on a qualifying assessment yet.", "Muted"))
         f2, l2 = card("Gaps")

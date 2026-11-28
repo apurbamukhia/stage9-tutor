@@ -7,9 +7,10 @@ from __future__ import annotations
 import faulthandler
 import time
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox,
+                               QPushButton,
                                QStackedWidget, QTabBar, QVBoxLayout, QWidget)
 
 from app.config import APP_NAME, APP_VERSION
@@ -22,7 +23,7 @@ from app.ui.pages_progress import HistoryPage, ParentPage, ProgressPage
 from app.ui.pages_review import (CurriculumPage, ErrorLogPage, EvidenceReviewPage, RepositoryPage, ReportIssuesPage,
                                  VerificationPage)
 from app.ui.pages_settings import SettingsPage
-from app.ui.widgets import AppContext, show_error
+from app.ui.widgets import AppContext, NavButton, show_error
 
 # Sidebar groups: (group key, sidebar label, [(page key, tab label), ...]). One page = no tabs.
 GROUPS = [
@@ -59,7 +60,7 @@ class GroupPage(QWidget):
         bar = QWidget()
         bar.setObjectName("GroupTabBar")
         bl = QHBoxLayout(bar)
-        bl.setContentsMargins(20, 10, 20, 0)
+        bl.setContentsMargins(32, 8, 32, 0)
         bl.addWidget(self.tabs)
         bl.addStretch(1)
         bar.setVisible(len(tabs) > 1)
@@ -90,7 +91,8 @@ class GroupPage(QWidget):
 
 def apply_theme(app: QApplication, settings) -> None:
     pt = int(settings.get("font_size", 11))
-    f = QFont("Segoe UI")
+    f = QFont()
+    f.setFamilies(["Segoe UI Variable Text", "Segoe UI", "Inter", "Noto Sans", "sans-serif"])
     f.setPointSize(pt)
     app.setFont(f)
     app.setStyleSheet(theme.stylesheet(pt, bool(settings.get("high_contrast"))))
@@ -113,27 +115,62 @@ class MainWindow(QMainWindow):
 
         side = QWidget()
         side.setObjectName("Sidebar")
-        side.setMinimumWidth(228)
-        side.setMaximumWidth(340)
+        side.setFixedWidth(236)
         sl = QVBoxLayout(side)
-        sl.setContentsMargins(0, 0, 0, 12)
+        sl.setContentsMargins(0, 0, 0, 10)
         sl.setSpacing(0)
+        brand = QWidget()
+        bl = QHBoxLayout(brand)
+        bl.setContentsMargins(20, 20, 16, 18)
+        bl.setSpacing(10)
+        mark = QLabel("9")
+        mark.setFixedSize(32, 32)
+        mark.setAlignment(Qt.AlignCenter)
+        pal = theme.palette(bool(ctx.settings.get("high_contrast")))
+        mark.setStyleSheet(f"background:{pal['highlight']}; color:{pal['highlight_text']}; border-radius:9px; "
+                           "font-weight:700; font-size:13pt;")
+        bl.addWidget(mark)
+        names = QVBoxLayout()
+        names.setSpacing(0)
         b = QLabel("Stage 9 Tutor")
         b.setObjectName("Brand")
-        sl.addWidget(b)
-        s = QLabel("Cambridge Lower Secondary")
+        names.addWidget(b)
+        s = QLabel("Checkpoint preparation")
         s.setObjectName("BrandSub")
-        sl.addWidget(s)
+        names.addWidget(s)
+        bl.addLayout(names, 1)
+        sl.addWidget(brand)
         self.navs: dict[str, QPushButton] = {}
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
+        icons_ = {"home": "home", "learn": "learn", "progress": "progress", "review": "review", "library": "library",
+                  "settings": "settings"}
         for gkey, text, _ in GROUPS:
             if gkey == "settings":
                 sl.addStretch(1)
-            btn = QPushButton(text)
-            btn.setObjectName("Nav")
-            btn.setCheckable(True)
-            btn.setCursor(Qt.PointingHandCursor)
+                self.mode_btn = QPushButton()
+                self.mode_btn.setObjectName("ModeSwitch")
+                self.mode_btn.setCursor(Qt.PointingHandCursor)
+                self.mode_btn.setToolTip("Which data you are using, and how this computer shares content")
+                self.mode_btn.setMinimumHeight(54)
+                ml = QVBoxLayout(self.mode_btn)
+                ml.setContentsMargins(14, 8, 30, 8)
+                ml.setSpacing(1)
+                self.mode_data = QLabel()
+                self.mode_role = QLabel()
+                for w_, st in ((self.mode_data, f"color:{pal['side_active_text']}; font-weight:600;"),
+                               (self.mode_role, f"color:{pal['side_head']};")):
+                    w_.setStyleSheet(st + " background:transparent; padding-left:6px;")
+                    w_.setAttribute(Qt.WA_TransparentForMouseEvents)
+                    ml.addWidget(w_)
+                caret = QLabel("\u25be", self.mode_btn)
+                caret.setStyleSheet(f"color:{pal['side_head']}; background:transparent;")
+                caret.setAttribute(Qt.WA_TransparentForMouseEvents)
+                caret.move(188, 18)
+                self.mode_btn.clicked.connect(lambda: self.mode_menu.exec(
+                    self.mode_btn.mapToGlobal(self.mode_btn.rect().topLeft()) - QPoint(0, self.mode_menu.sizeHint().height() + 4)))
+                sl.addWidget(self.mode_btn)
+            btn = NavButton(text, icons_[gkey], pal)
             btn.clicked.connect(lambda _=False, g=gkey: self.show_group(g))
             self.group.addButton(btn)
             self.navs[gkey] = btn
@@ -144,8 +181,8 @@ class MainWindow(QMainWindow):
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(0)
-        self.demo_bar = QLabel("DEMO DATA - invented content in separate files. Your real records are not shown or changed. "
-                               "Switch back in Settings.")
+        self.demo_bar = QLabel("You are looking at demo data: invented practice records kept apart from your real ones. "
+                               "Switch back with the data button at the bottom left.")
         self.demo_bar.setObjectName("DemoBar")
         rl.addWidget(self.demo_bar)
         self.stack = QStackedWidget()
@@ -265,13 +302,16 @@ class MainWindow(QMainWindow):
         for key, n in counts.items():
             self.groups["review"].set_count(key, n)
         total = sum(counts.values())
-        self.navs["review"].setText(f"Review  ({total})" if total else "Review")
+        self.navs["review"].set_count(total)
+        self._update_mode_button()
         b = self.ctx.settings.get("backup") or {}
         last = self.ctx.fmt_date(b.get("last_success"), True)
         fail = " - LAST BACKUP FAILED, see Settings" if b.get("last_failure") and (b.get("last_failure") or "") > (b.get("last_success") or "") else ""
-        mode = "Demo data" if db.demo else "Real data"
-        self.status_label.setText(f"{mode} - last automatic backup: {last}{fail} - data folder: {self.ctx.paths.root} - "
-                                  f"v{APP_VERSION} - works offline; AI tutoring needs internet in your browser")
+        # v0.7.0: only what matters day to day; the data folder is shown in Settings > Data.
+        self.status_label.setText((f"Backed up {last}" if b.get("last_success") else "Not backed up yet") + fail
+                                  + f"   Version {APP_VERSION}")
+        self.status_label.setToolTip(f"Data folder: {self.ctx.paths.root}\nWorks offline; AI tutoring needs internet "
+                                     "in your browser.")
 
     def _review_counts(self) -> dict[str, int]:
         db = self.ctx.db
@@ -341,6 +381,74 @@ class MainWindow(QMainWindow):
                 self.pages["session"].check_clipboard()
             except Exception:
                 pass
+
+    # ----------------------------------------------------------- mode switch (v0.7.0)
+    def _update_mode_button(self):
+        from app.core import content
+        data = "Demo data" if self.ctx.db.demo else "Real data"
+        role = {"standalone": "This computer only", "studio": "Studio computer",
+                "student": "Student computer"}[content.role(self.ctx.settings)]
+        from app.ui import icons
+        pal = theme.palette(bool(self.ctx.settings.get("high_contrast")))
+        self.mode_data.setText(data)
+        self.mode_role.setText(role)
+        menu = QMenu(self)
+        menu.addSection("Data")
+        for text, demo_ in (("Real data", False), ("Demo data (practice)", True)):
+            a = menu.addAction(text, lambda d=demo_: self._switch_data(d))
+            a.setCheckable(True)
+            a.setChecked(self.ctx.db.demo == demo_)
+        menu.addSection("This computer")
+        for key, text in (("standalone", "This computer only"), ("studio", "Studio - publishes content"),
+                          ("student", "Student - receives content")):
+            a = menu.addAction(text, lambda k=key: self._switch_role(k))
+            a.setCheckable(True)
+            a.setChecked(content.role(self.ctx.settings) == key)
+        menu.addSeparator()
+        menu.addAction("Shared content settings...", lambda: self._open_settings_card())
+        old = getattr(self, "mode_menu", None)
+        if old is not None:
+            old.deleteLater()
+        self.mode_menu = menu
+
+    def _switch_data(self, demo_: bool):
+        if bool(self.ctx.db.demo) == demo_:
+            return
+        self.ctx.settings.set("demo_mode", demo_)
+        self.ctx.notify("mode")
+
+    def _switch_role(self, key: str):
+        from app.core import content
+        cur = content.config(self.ctx.settings)
+        if key == cur["role"]:
+            return
+        if key != "standalone" and content.folder_problem(cur["folder"]):
+            # a master folder is needed first: open the card with the new role selected
+            self._open_settings_card(key)
+            return
+        if key == "student" and not cur["installed_version"]:
+            if QMessageBox.question(self, "Make this a Student computer?",
+                                    "On a Student computer the books, questions and mark schemes come from your Studio "
+                                    "and cannot be changed here. When the first content pack is installed, this "
+                                    "computer's repository is replaced by the master copy (a backup is made first). "
+                                    "Learning records are kept.\n\nContinue?") != QMessageBox.Yes:
+                self._update_mode_button()
+                return
+        content.save(self.ctx.settings, role=key)
+        self.ctx.notify("content")
+        self.show_page(self.current)
+
+    def _open_settings_card(self, role: str | None = None):
+        self.show_page("settings")
+        page = self.pages["settings"]
+        card_ = page.content_card
+        if role:
+            card_.role.setCurrentIndex(max(0, card_.role.findData(role)))
+            card_.folder.setFocus()
+        from PySide6.QtWidgets import QScrollArea
+        area = page.findChild(QScrollArea)
+        if area:
+            QTimer.singleShot(50, lambda: area.ensureWidgetVisible(card_.frame, 0, 40))
 
     # ----------------------------------------------------------- shared content (v0.6.0)
     def maybe_check_content(self):

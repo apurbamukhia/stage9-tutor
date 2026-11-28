@@ -262,3 +262,32 @@ def test_choose_by_strand_chapter_and_objective_cards(tmp_path, quiet):
     win.ctx.closing = True
     db.close()
     win.hide()
+
+
+def test_mode_switch_in_the_sidebar(tmp_path, quiet, monkeypatch):
+    """0.7.0: data and computer role can be changed from the sidebar."""
+    from PySide6.QtWidgets import QMessageBox
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+    app = QApplication.instance() or QApplication([])
+    master = tmp_path / "Stage9 Master"
+    master.mkdir()
+    win = _window(tmp_path / "pc")
+    assert win.mode_data.text() == "Real data" and win.mode_role.text() == "This computer only"
+    labels = [a.text() for a in win.mode_menu.actions() if a.text()]
+    assert "Demo data (practice)" in labels and "Studio - publishes content" in labels
+    # no master folder yet: choosing Studio opens Settings at the Shared content card with Studio selected
+    win._switch_role("studio")
+    app.processEvents()
+    assert win.current == "settings"
+    assert win.pages["settings"].content_card.role.currentData() == "studio"
+    assert content.role(win.ctx.settings) == "standalone"
+    content.save(win.ctx.settings, folder=str(master))
+    win._switch_role("student")
+    app.processEvents()
+    assert content.role(win.ctx.settings) == "student" and win.mode_role.text() == "Student computer"
+    win._switch_data(True)
+    app.processEvents()
+    assert win.ctx.db.demo and win.mode_data.text() == "Demo data"
+    win.ctx.closing = True
+    win.ctx.db.close()
+    win.hide()

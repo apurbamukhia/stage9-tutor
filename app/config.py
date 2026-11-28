@@ -15,12 +15,24 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.6.3"
+APP_VERSION = "0.7.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.7.0": [
+        "A new look: calmer colours, clearer type, a sidebar with icons and review counts, and each subject with its "
+        "own colour throughout. Long explanations moved into tooltips.",
+        "Home puts today first: today's plan with Start buttons and the week on the left, and each subject with a "
+        "progress ring, its level and what comes next on the right.",
+        "Progress shows the headline numbers, then progress by strand (Biology, Reading, Number ...), then every "
+        "objective; Bloom's levels can be shown when needed. Exports are under one Export button.",
+        "Evidence to check: the list on the left, the question and answer on the right, and a clear decision panel. "
+        "Empty lists now say so.",
+        "Switch between real and demo data, and between This computer only, Studio and Student, from the button at "
+        "the bottom left of the sidebar.",
+    ],
     "0.6.3": [
         "Choosing what to learn now goes one level at a time: first only the strands (for example Biology, "
         "Chemistry, Physics, Earth and space). Click Biology and the view slides over to Biology - its heading, "

@@ -16,7 +16,7 @@ from app.config import CURRICULUM_EDITION, SUBJECT_NAMES, SUBJECTS
 from app.core import curriculum, repository, sessions
 from app.core.repository import BLOOM_LEVELS, ROLES, SOURCE_TYPES
 from app.ui.pages_progress import SessionDialog, subject_combo
-from app.ui.widgets import (AppContext, Page, Table, TextDialog, ask, banner, button, card, clear_layout,
+from app.ui.widgets import (AppContext, Page, Table, TextDialog, ask, banner, button, card, clear_layout, panel,
                             background_extractor, copy_to_clipboard, hrow, info, label, show_error, warn)
 
 
@@ -35,42 +35,55 @@ def esc(s) -> str:
 # ======================================================== EVIDENCE REVIEW
 class EvidenceReviewPage(Page):
     def __init__(self, ctx: AppContext):
-        super().__init__(ctx, "Evidence review",
-                         "Uncertain, flagged or non-authoritative evidence waits here. It does not change mastery until you "
-                         "decide. Every decision creates a new version; the original is kept.", scroll=False)
-        split = QSplitter(Qt.Vertical)
-        self.table = Table(["Subject", "Session", "Objective", "Item", "Purpose", "Reason", "AI marks"], stretch=5)
+        super().__init__(ctx, "Evidence to check",
+                         "Answers the app was not sure about. Nothing here counts towards mastery until you decide; "
+                         "every decision is kept as a new version.", scroll=False)
+        split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+        self.table = Table(["Subject", "Objective", "Item", "Why it is here", "AI marks"], stretch=3)
+        self.table.set_empty_text("Nothing to check.\nEvidence the app is unsure about waits here.")
         self.table.itemSelectionChanged.connect(self._show)
         split.addWidget(self.table)
-        lower = QWidget()
-        lv = QVBoxLayout(lower)
-        lv.setContentsMargins(0, 6, 0, 0)
+        right = QWidget()
+        rv = QVBoxLayout(right)
+        rv.setContentsMargins(12, 0, 0, 0)
+        rv.setSpacing(12)
         self.detail = QTextBrowser()
-        lv.addWidget(self.detail, 1)
+        rv.addWidget(self.detail, 1)
+        self.decision, dl = panel("Your decision")
         self.reviewer = reviewer_box(ctx)
+        self.reviewer.setPlaceholderText("Your name")
         self.reason = QLineEdit()
-        self.reason.setPlaceholderText("Reason (required for corrections and rejections)")
+        self.reason.setPlaceholderText("Reason (needed to correct or reject)")
         self.marks = QDoubleSpinBox()
         self.marks.setDecimals(1)
         self.marks.setPrefix("Corrected marks: ")
-        self.approve_item = QCheckBox("Approve this question as authoritative for mastery")
+        self.approve_item = QCheckBox("Also approve this question for mastery")
         self.bloom = QComboBox()
         self.bloom.addItem("Bloom's level: keep", None)
         for b in BLOOM_LEVELS:
             self.bloom.addItem(b.capitalize(), b)
-        lv.addLayout(hrow(self.reviewer, self.reason, self.bloom))
-        lv.addLayout(hrow(self.approve_item, None, self.marks, button("Accept with corrected marks", None, self._correct),
-                          button("Reject", "Danger", self._reject), button("Accept", "Primary", self._accept)))
-        split.addWidget(lower)
-        split.setSizes([300, 420])
+        dl.addLayout(hrow(self.reviewer, self.reason))
+        dl.addLayout(hrow(self.bloom, self.approve_item, None))
+        dl.addLayout(hrow(button("Reject", "Danger", self._reject), None, self.marks,
+                          button("Accept corrected", None, self._correct, "Accept with the corrected marks"),
+                          button("Accept", "Primary", self._accept)))
+        rv.addWidget(self.decision)
+        split.addWidget(right)
+        split.setSizes([620, 560])
         self.body.addWidget(split, 1)
 
     def refresh(self):
         rows = sessions.pending_evidence(self.ctx.db)
-        self.table.fill([[SUBJECT_NAMES[r["subject"]], r["session_ref"], r["lo_code"], r["report_item_id"], r["purpose"],
+        self.table.fill([[SUBJECT_NAMES[r["subject"]], r["lo_code"], r["report_item_id"],
                           "; ".join(r["flags"]) or r.get("uncertainty_reason") or "",
                           f"{r['ai_marks_awarded'] or 0:g}/{r['ai_marks_available'] or 0:g}"] for r in rows], rows)
-        self.detail.setHtml("<p>Select an item to review it.</p>" if rows else "<p>Nothing is waiting for review.</p>")
+        self.decision.setEnabled(False)
+        self.detail.setHtml("<p style='color:#8a93a5'>Choose an item on the left to see the question, the answer "
+                            "and the tutor's marking.</p>" if rows else
+                            "<p style='color:#8a93a5'>All evidence has been checked.</p>")
+        if rows:
+            self.table.selectRow(0)
 
     def _show(self):
         r = self.table.selected_payload()
@@ -78,6 +91,7 @@ class EvidenceReviewPage(Page):
             return
         d = sessions.evidence_detail(self.ctx.db, r["subject"], r["evidence_id"])
         self.cur = d
+        self.decision.setEnabled(True)
         self.marks.setRange(0, d["accepted_marks_available"] or 0)
         self.marks.setValue(d["accepted_marks_awarded"] or 0)
         self.approve_item.setChecked(r["queue"] == "authority")
@@ -153,13 +167,14 @@ class EvidenceReviewPage(Page):
 # ============================================================ REPORT ISSUES
 class ReportIssuesPage(Page):
     def __init__(self, ctx: AppContext):
-        super().__init__(ctx, "Report issues", "Session reports that stayed incomplete or inconsistent after the correction "
-                                               "limit. Usable parts were saved as provisional evidence; learning continues.",
+        super().__init__(ctx, "Report issues", "Session reports that stayed incomplete after corrections. Usable parts "
+                                               "were kept as provisional evidence.",
                          scroll=False)
         self.show_all = QCheckBox("Show resolved")
         self.show_all.toggled.connect(self.refresh)
         self.body.addLayout(hrow(self.show_all, None))
         self.table = Table(["Session", "Subject", "Problem", "Status", "Raised"], stretch=2)
+        self.table.set_empty_text("No report issues.\nEvery session report so far was complete.")
         self.body.addWidget(self.table, 1)
         self.note = QLineEdit()
         self.note.setPlaceholderText("Resolution note")
@@ -190,14 +205,14 @@ class VerificationPage(Page):
     SHOW = 200
 
     def __init__(self, ctx: AppContext):
-        super().__init__(ctx, "Repository verification",
-                         "AI-proposed questions, mark schemes, objective mappings and prerequisites. Ordered by impact on "
-                         "assessment validity, mapping issues, how often they are used and open flags. Proposals can be "
-                         "used for practice meanwhile, clearly labelled as unverified.", scroll=False)
+        super().__init__(ctx, "Verify repository",
+                         "AI proposals for questions, mark schemes and objective links, most important first. They can "
+                         "be used for practice meanwhile, labelled as unverified.", scroll=False)
         self.count_note = label("", "Small")
         self.body.addWidget(self.count_note)
         split = QSplitter(Qt.Vertical)
         self.table = Table(["Priority", "Kind", "What", "Detail", "Confidence", "Used", "Flags"], stretch=3)
+        self.table.set_empty_text("Nothing to verify.\nAI proposals from your books wait here until you check them.")
         self.table.itemSelectionChanged.connect(self._show)
         split.addWidget(self.table)
         lower = QWidget()
@@ -509,8 +524,8 @@ class SourceCard(QFrame):
 
 class RepositoryPage(Page):
     def __init__(self, ctx: AppContext):
-        super().__init__(ctx, "Repository", "Original sources, extracted text and AI-proposed questions. Supported files: "
-                                            "PDF, DOCX, PPTX, XLSX and plain text. Exact duplicates are detected by file hash.",
+        super().__init__(ctx, "Repository", "Books, papers and worksheets, and the questions taken from them. PDF, Word, "
+                                            "PowerPoint, Excel and text files; exact duplicates are spotted automatically.",
                          scroll=False)
         tabs = QTabWidget()
         self.body.addWidget(tabs, 1)
