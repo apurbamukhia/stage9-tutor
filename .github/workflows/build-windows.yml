@@ -1,10 +1,20 @@
-name: Build Windows installer
+name: Build and release
 
+# Every push to main: run the tests and build the installer.
+# If the version in app/config.py has not been released yet, publish a GitHub Release
+# with the installer and its checksum. Installed apps find it and offer the update.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -20,6 +30,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
+
+      - name: Version numbers match
+        run: python tools/release.py check
 
       - name: Tests (critical failures block the release)
         run: python -m pytest -q
@@ -43,12 +56,26 @@ jobs:
             $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
           & $iscc packaging/installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Checksum
+        id: ver
+        shell: pwsh
+        run: |
+          $ver = python tools/release.py version
+          $exe = "dist/installer/Stage9Tutor-Setup-$ver.exe"
+          if (-not (Test-Path $exe)) { throw "Installer $exe was not built" }
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -Path "$exe.sha256" -Value "$hash  Stage9Tutor-Setup-$ver.exe" -NoNewline -Encoding ascii
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "Stage9Tutor-Setup-$ver.exe  $hash"
 
       - uses: actions/upload-artifact@v4
         with:
           name: Stage9Tutor-Windows
           path: |
             dist/installer/*.exe
+            dist/installer/*.sha256
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
@@ -56,3 +83,18 @@ jobs:
         with:
           name: ui-screenshots
           path: build/ui_shots
+
+      - name: Publish release (only for a new version on main)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = "${{ steps.ver.outputs.version }}"
+          gh release view "v$ver" --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) { Write-Host "v$ver is already released - nothing to publish."; exit 0 }
+          python tools/release.py notes | Out-File -FilePath release_notes.md -Encoding utf8
+          gh release create "v$ver" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
+            --title "Stage 9 Tutor $ver" --notes-file release_notes.md `
+            "dist/installer/Stage9Tutor-Setup-$ver.exe" "dist/installer/Stage9Tutor-Setup-$ver.exe.sha256"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -25,7 +25,7 @@ from app.config import APP_VERSION, Paths, Settings
 from app.db.connection import Database, integrity_check, now_iso
 from app.logging_setup import get_logger
 
-KINDS = ("auto", "manual", "pre-restore", "pre-migration", "pre-delete")
+KINDS = ("auto", "manual", "pre-restore", "pre-migration", "pre-delete", "pre-update")
 
 
 class BackupError(Exception):

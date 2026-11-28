@@ -37,6 +37,12 @@ class SettingsPage(Page):
         f, lay = card("About this version")
         self.about = label("")
         lay.addWidget(self.about)
+        self.auto_update = QCheckBox("Check for updates automatically (once a day, needs internet)")
+        self.auto_update.setChecked(bool((s.get("updates") or {}).get("auto_check", True)))
+        self.auto_update.toggled.connect(self._save_update_cfg)
+        self.update_status = label("")
+        lay.addLayout(hrow(button("Check for updates now", "Primary", self._check_updates), self.auto_update, None))
+        lay.addWidget(self.update_status)
         self.body.addWidget(f)
 
         # Profile & display
@@ -212,8 +218,12 @@ class SettingsPage(Page):
                + (f"; backup taken first: {Path(last['backup']).name}" if last.get('backup') else "") + ".<br>"
                if last else "")
             + f"<br><b>What's new in {APP_VERSION}:</b><ul>{notes}</ul>"
-            "To upgrade in future, run the newer installer over this one. There is no need to uninstall, and your data "
-            "is kept.")
+            "New versions are offered here automatically (or press <i>Check for updates now</i>). You choose when to "
+            "install; your data is backed up first and is never changed by installing.")
+        u = self.ctx.settings.get("updates") or {}
+        if not self.update_status.text():
+            self.update_status.setText("Last checked for updates: " + (self.ctx.fmt_date(u["last_check"], True)
+                                                                       if u.get("last_check") else "not yet"))
         self.data_label.setText(f"Data folder: {self.ctx.paths.root}")
         self.mode_label.setText("<b>Using DEMO data</b> (separate files; invented content)." if db.demo else
                                 "<b>Using real student data.</b>")
@@ -226,6 +236,17 @@ class SettingsPage(Page):
         c = export.preview_counts(db)
         self.counts.setText(f"Currently stored: {c['objectives']} objectives, {c['sessions']} sessions, {c['evidence']} "
                             f"evidence items, {c['prompts']} saved prompts, {c['submissions']} pasted reports.")
+
+    # ---------------------------------------------------------------- updates
+    def _check_updates(self):
+        win = self.window()
+        if hasattr(win, "updates"):
+            win.updates.check(manual=True, on_status=self.update_status.setText)
+
+    def _save_update_cfg(self):
+        u = dict(self.ctx.settings.get("updates") or {})
+        u["auto_check"] = self.auto_update.isChecked()
+        self.ctx.settings.set("updates", u)
 
     # ---------------------------------------------------------------- actions
     def _audit(self, key, prior, new):

@@ -114,6 +114,14 @@ class MainWindow(QMainWindow):
         self.backup_timer.setInterval(60 * 60 * 1000)
         self.backup_timer.timeout.connect(self.maybe_backup)
         self.backup_timer.start()
+        from app.ui.update_dialog import UpdateController
+        self.updates = UpdateController(self)
+        self.pending_update = None
+        self.update_btn = QPushButton("Update available")
+        self.update_btn.setObjectName("Primary")
+        self.update_btn.setVisible(False)
+        self.update_btn.clicked.connect(self._open_update)
+        self.statusBar().addPermanentWidget(self.update_btn)
         self.current = "home"
         self._update_chrome()
         self.show_page("home")
@@ -227,6 +235,32 @@ class MainWindow(QMainWindow):
                 if f.exists():
                     f.unlink()
         self.switch_mode(True)
+
+    # ----------------------------------------------------------- updates (v0.2.2)
+    def maybe_check_updates(self):
+        from app.core import updater
+        if not self.ctx.db.demo and updater.check_due(self.ctx.settings):
+            self.updates.check(manual=False)
+
+    def update_available(self, rel):
+        first = self.pending_update is None or self.pending_update.version != rel.version
+        self.pending_update = rel
+        self.update_btn.setText(f"Update to {rel.version} available")
+        self.update_btn.setVisible(True)
+        if first:
+            self._open_update()
+
+    def _open_update(self):
+        if self.pending_update is not None:
+            from app.ui.update_dialog import UpdateDialog
+            UpdateDialog(self, self.pending_update).exec()
+
+    def close_for_update(self) -> None:
+        """Close without the 'unfinished session' prompt so the installer can replace the program files.
+        An open session is saved as a draft first and can be resumed from Home after the update."""
+        get_logger().info("Closing for update")
+        self.shutdown()
+        QApplication.instance().quit()
 
     def closeEvent(self, event):
         page = self.pages["session"]

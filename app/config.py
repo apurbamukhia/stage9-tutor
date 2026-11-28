@@ -15,10 +15,19 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.2.2"
+# Updates are published as GitHub Releases of this public repository (no account or key needed).
+GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.2.2": [
+        "Automatic updates: the app checks for a new version once a day (Settings > About this version > Check "
+        "for updates now, any time). It shows what's new and you choose when to install. Your data is backed up "
+        "first, the update installs by itself, and the app reopens.",
+        "Updates never touch your data folder - learning records, repositories, sessions, backups and settings "
+        "are kept exactly where they are.",
+    ],
     "0.2.1": [
         "Fixed: the app could hang or freeze when closing. Closing now saves and closes the data, then exits "
         "straight away; it no longer waits if another program has a data file open, and an error during closing "
@@ -77,6 +86,12 @@ DEFAULT_SETTINGS: dict = {
     # Mathematics, Gemini for Science. Configurable, not proven rankings.
     "providers": {"MATH": "chatgpt", "ENG": "claude", "SCI": "gemini"},
     "demo_mode": False,
+    "updates": {
+        "auto_check": True,
+        "last_check": None,
+        "last_error": None,
+        "skipped": "",
+    },
     "report_retry_limit": 3,
     "prompt_char_limit": 30000,
     "backup": {

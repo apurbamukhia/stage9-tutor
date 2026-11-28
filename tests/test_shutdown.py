@@ -70,7 +70,7 @@ def test_upgrade_notice_from_020(tmp_path):
     db.open()
     try:
         info = upgrade.detect_and_record(db, s, True, None)
-        assert info["from"] == "0.2.0" and info["to"] == APP_VERSION == "0.2.1"
+        assert info["from"] == "0.2.0" and info["to"] == APP_VERSION
         assert upgrade.detect_and_record(db, s, True, None) is None
     finally:
         db.close()

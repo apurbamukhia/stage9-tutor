@@ -1,4 +1,4 @@
-# Stage 9 Tutor - version 0.2.1
+# Stage 9 Tutor - version 0.2.2
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -51,7 +51,7 @@ tried without an AI chat.
 **Option A - on a Windows PC:** install Python 3.12 (tick "Add to PATH") and
 [Inno Setup](https://jrsoftware.org/isdl.php) (version 7 or 6), then double-click `build_windows.bat`.
 It creates a virtual environment, runs all tests, builds the app with PyInstaller and produces
-`dist\installer\Stage9Tutor-Setup-0.2.1.exe`. The end user does not need Python.
+`dist\installer\Stage9Tutor-Setup-<version>.exe`. The end user does not need Python.
 
 **Option B - GitHub Actions:** push this folder to a GitHub repository. The workflow in
 `.github/workflows/build-windows.yml` runs the tests on Windows and uploads the installer as a
@@ -172,6 +172,10 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.2.2** - Automatic updates from GitHub Releases: a daily check (and *Check for updates now* in
+  Settings), release notes shown first, install when you choose, data backed up before installing
+  (`pre-update` backup), checksum-verified download, silent per-user install, and the app reopens.
+  Releases are published automatically when the version number changes on `main` (see *Releasing*).
 - **0.2.1** - Fixed hanging/freezing on close: shutdown stops timers, saves the draft and closes the
   databases without waiting on file locks, then ends the process; errors during closing are logged
   instead of opening a hidden dialog; a 20-second watchdog writes `logs/shutdown_trace.log` and ends
@@ -204,3 +208,16 @@ app/
 packaging/             PyInstaller spec, Inno Setup script, icon
 tests/                 pytest suite and UI smoke test
 ```
+
+## Releasing an update
+
+1. Change the version in **four** places: `app/config.py` (`APP_VERSION`, plus a `WHATS_NEW` entry),
+   `packaging/installer.iss` (`AppVersion`), and `packaging/version_info.txt` (both numbers).
+   `python tools/release.py check` confirms they match. The test suite checks this too.
+2. Push to `main`. The **Build and release** workflow runs the tests and builds the installer. If that
+   version hasn't been released yet, it publishes a GitHub Release with `Stage9Tutor-Setup-<version>.exe`
+   and its `.sha256`. The release notes are the `WHATS_NEW` entry.
+3. Installed copies find the release within a day, or straight away with *Check for updates now*.
+
+Never change the installer `AppId` or `APP_ID`. They are how upgrades find the existing installation
+and its data.

@@ -9,7 +9,7 @@
 ; On first start after an upgrade the app backs up the databases and then migrates them.
 
 #define AppName "Stage 9 Tutor"
-#define AppVersion "0.2.1"
+#define AppVersion "0.2.2"
 #define AppExe "Stage9Tutor.exe"
 
 [Setup]
@@ -61,6 +61,8 @@ Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Start {#AppName} now"; Flags: nowait postinstall skipifsilent
+; In-app updates run this installer silently; reopen the app when it finishes.
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
 
 [Messages]
 FinishedLabel=Setup has installed [name] on your computer.%n%nYour learning records, repositories, sessions and settings are stored separately in your Windows user folder (AppData\Local\Stage9Tutor) and are kept when you upgrade or uninstall.
