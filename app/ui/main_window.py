@@ -579,7 +579,7 @@ class MainWindow(QMainWindow):
                                     "Learning records are kept.\n\nContinue?") != QMessageBox.Yes:
                 self._update_mode_button()
                 return
-        content.save(self.ctx.settings, role=key)
+        content.set_role(self.ctx.settings, key)
         self.ctx.notify("content")
         self.show_page(self.current)
 

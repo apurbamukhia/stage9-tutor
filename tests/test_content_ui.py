@@ -303,3 +303,16 @@ def test_mode_switch_in_the_sidebar(tmp_path, quiet, monkeypatch):
     win.ctx.closing = True
     win.ctx.db.close()
     win.hide()
+
+
+def test_student_turned_studio_starts_from_its_installed_pack(tmp_path):
+    """0.10.1: a computer that installed v1 as a Student and then became the Studio is not 'behind'."""
+    from app.config import Settings
+    s = Settings(tmp_path / "settings.json")
+    content.save(s, role="student", folder=str(tmp_path), installed_version=1, based_on=0)
+    content.set_role(s, "studio")
+    c = content.config(s)
+    assert c["role"] == "studio" and c["based_on"] == 1
+    content.save(s, role="standalone", installed_version=3, based_on=0)
+    content.set_role(s, "studio")
+    assert content.config(s)["based_on"] == 0, "only a Student's installed pack counts as the starting point"

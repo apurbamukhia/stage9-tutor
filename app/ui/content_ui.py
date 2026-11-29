@@ -171,7 +171,7 @@ class ContentCard:
                 return False
         self.page._audit("content", {"role": old["role"], "folder": old["folder"]},
                          {"role": new_role, "folder": folder})
-        content.save(self.ctx.settings, role=new_role, folder=folder)
+        content.set_role(self.ctx.settings, new_role, folder=folder)
         get_logger().info("Shared content saved: %s -> %s, folder %s", old["role"], new_role, folder or "-")
         saved = content.role(self.ctx.settings)
         title = ROLE_CHOICES.get(saved, (saved,))[0]

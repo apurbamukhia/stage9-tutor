@@ -59,6 +59,16 @@ def save(settings: Settings, **changes) -> dict:
     return c
 
 
+def set_role(settings: Settings, new_role: str, **changes) -> dict:
+    """Change this computer's mode (v0.10.1). A Student computer's library is exactly the pack it installed
+    (it cannot change books there), so when it becomes the Studio that pack is its starting point: without
+    this it looked "behind" the master folder and could neither get nor publish content."""
+    c = config(settings)
+    if new_role == "studio" and c["role"] == "student" and int(c["installed_version"] or 0) > int(c["based_on"] or 0):
+        changes["based_on"] = int(c["installed_version"])
+    return save(settings, role=new_role, **changes)
+
+
 def role(settings: Settings) -> str:
     r = config(settings)["role"]
     return r if r in ROLES else "standalone"
