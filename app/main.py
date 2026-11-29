@@ -163,9 +163,31 @@ def _web_self_test(win, out: str) -> None:
     QTimer.singleShot(250, poll)
 
 
+def _ocr_self_test(out: str) -> int:
+    """STAGE9_SELFTEST_OCR=<file>: the build check starts the packaged app, which draws a scanned test page,
+    reads it with Windows text recognition on a background thread (as the knowledge runner does), writes the
+    result to <file> and quits. Never used by students."""
+    import threading
+    from app.knowledge import ocr
+    result = ["fail: the check did not finish in 90 seconds"]
+
+    def run():
+        try:
+            result[0] = ocr.self_check()
+        except Exception as exc:  # noqa: BLE001
+            result[0] = f"fail: {type(exc).__name__}: {exc}"
+    t = threading.Thread(target=run, name="knowledge", daemon=True)
+    t.start()
+    t.join(90)
+    Path(out).write_text(result[0], encoding="utf-8")
+    return 0
+
+
 def main() -> int:
     _prepare_web_engine()
     app = QApplication(sys.argv)
+    if os.environ.get("STAGE9_SELFTEST_OCR"):
+        return _ocr_self_test(os.environ["STAGE9_SELFTEST_OCR"])
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_ID)
     app.setApplicationVersion(APP_VERSION)

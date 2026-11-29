@@ -7,3 +7,11 @@ pypdf==6.17.0
 python-docx==1.2.0
 python-pptx==1.0.2
 openpyxl==3.1.5
+# v0.9.0: Windows' built-in text recognition (part of Windows; these are only the Python bindings)
+winrt-runtime==4.2.1; sys_platform == "win32"
+winrt-Windows.Foundation==4!10.0.28000.2957; sys_platform == "win32"
+winrt-Windows.Foundation.Collections==4!10.0.28000.2957; sys_platform == "win32"
+winrt-Windows.Globalization==4!10.0.28000.2957; sys_platform == "win32"
+winrt-Windows.Graphics.Imaging==4!10.0.28000.2957; sys_platform == "win32"
+winrt-Windows.Media.Ocr==4!10.0.28000.2957; sys_platform == "win32"
+winrt-Windows.Storage.Streams==4!10.0.28000.2957; sys_platform == "win32"

@@ -1,4 +1,4 @@
-# Stage 9 Tutor - version 0.8.0
+# Stage 9 Tutor - version 0.9.0
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -172,6 +172,7 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.9.0** - Knowledge layer, part 1 (document intelligence, no AI): repository schema v2 adds new tables only (page_texts, doc_nodes, tag_facets, tags, entity_tags, concepts, kg_edges + view kg_edges_all, chunks + chunk_fts, doc_fingerprints, pipeline_runs, rules, decisions). app/knowledge: pipeline stages pages / ocr / fingerprint / chunks (plan on the main thread, compute on one background thread, store on the main thread; stage versions in pipeline.STAGES), Windows built-in text recognition (Windows.Media.Ocr through winrt; QtPdf draws the pages), bottom-k MinHash fingerprints, chunking and FTS5 search. app/ui/knowledge_ui.py: KnowledgeRunner (starts by itself after opening and after imports; not on Student computers) and Library > Knowledge. The existing passages and the Process-with-AI queue are untouched. Packaged-app check STAGE9_SELFTEST_OCR.
 - **0.8.0** - New screens in Qt WebEngine: app/web (index.html, styles.css, app.js, icons.js, bundled Inter + Instrument Serif fonts) drawn by app/ui/webshell.py (QWebEngineView + QWebChannel bridge) from data in app/ui/web_api.py. Today and Learn are web; other pages are the Qt pages shown beside the web sidebar (dark palette in theme.DARK). Settings > Classic layout (classic_ui) or STAGE9_CLASSIC_UI=1 uses the old window; tests use it. tests/web_smoke.py and the packaged-app self-test (STAGE9_SELFTEST_WEB) check the new screens in CI. AI short names (curriculum.short_names_prompt / apply_short_names, stored in plain_language).
 - **0.7.0** - New look: design tokens (theme.py, subject colours, highlighter), icons (app/ui/icons.py), sidebar
   NavButton badges and mode switch, Page header actions, panel/stat/ProgressRing/Segmented/empty_state, Table empty text;

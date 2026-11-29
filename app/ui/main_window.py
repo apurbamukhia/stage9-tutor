@@ -32,7 +32,7 @@ GROUPS = [
     ("progress", "Progress", [("progress", "Progress report"), ("history", "Session history"),
                               ("parent", "Parent / teacher")]),
     ("review", "Review", [("evidence", "Evidence"), ("issues", "Report issues"), ("verification", "Verification")]),
-    ("library", "Library", [("repository", "Repository"), ("curriculum", "Curriculum"),
+    ("library", "Library", [("repository", "Repository"), ("knowledge", "Knowledge"), ("curriculum", "Curriculum"),
                             ("errorlog", "Improvement log")]),
     ("settings", "Settings", [("settings", "Settings")]),
 ]
@@ -214,12 +214,15 @@ class MainWindow(QMainWindow):
         rl.addWidget(self.stack, 1)
         root.addWidget(right, 1)
 
+        # v0.9.0: documents are prepared for search in the background (Library > Knowledge)
+        from app.ui.knowledge_ui import KnowledgePage, KnowledgeRunner
+        ctx.knowledge = KnowledgeRunner(ctx, self)
         self.pages = {
             "home": HomePage(ctx), "objectives": ObjectivesPage(ctx), "session": SessionPage(ctx),
             "progress": ProgressPage(ctx), "history": HistoryPage(ctx), "parent": ParentPage(ctx),
             "evidence": EvidenceReviewPage(ctx), "issues": ReportIssuesPage(ctx), "verification": VerificationPage(ctx),
             "repository": RepositoryPage(ctx), "curriculum": CurriculumPage(ctx), "errorlog": ErrorLogPage(ctx),
-            "settings": SettingsPage(ctx),
+            "knowledge": KnowledgePage(ctx), "settings": SettingsPage(ctx),
         }
         self.groups: dict[str, GroupPage] = {}
         self.group_last: dict[str, str] = {}
@@ -257,6 +260,7 @@ class MainWindow(QMainWindow):
         self.pending_content = None
         QApplication.instance().applicationStateChanged.connect(self._app_state)
         self.current = "home"
+        QTimer.singleShot(20000, lambda: self.ctx.knowledge.schedule(0))
         # v0.8.0: the new screens. Without the web engine (or with Settings > classic layout) the classic
         # sidebar and pages are used exactly as before.
         self.web = None
@@ -393,6 +397,8 @@ class MainWindow(QMainWindow):
             return
         elif what == "content":
             self.maybe_check_content()
+        if what in ("repository", "content", "restored"):
+            self.ctx.knowledge.schedule()
         if self.web is not None:
             self.web.bridge.send("data")
             if what == "theme":
@@ -476,6 +482,7 @@ class MainWindow(QMainWindow):
             return
         page.session_id = None
         self.show_page("home")
+        self.ctx.knowledge.schedule()
 
     def reset_demo(self):
         if not self.ctx.db.demo:
@@ -644,6 +651,10 @@ class MainWindow(QMainWindow):
         start = time.perf_counter()
         self.ctx.closing = True
         log.info("Closing: started")
+        try:
+            self.ctx.knowledge.cancel()
+        except Exception:
+            pass
         # Safety net: if shutdown ever takes longer than 20 s, write where it is stuck to
         # logs/shutdown_trace.log and end the process, so the app can never hang on close.
         try:

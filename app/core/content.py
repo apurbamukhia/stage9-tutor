@@ -172,6 +172,14 @@ def fingerprint(db: Database) -> str:
         q("SELECT COUNT(*) FROM lo_prerequisites").fetchone(),
         q("SELECT COUNT(*) FROM verification_events").fetchone(),
     ]
+    # v0.9.0: prepared knowledge (search index) counts too, but only once there is some, so the
+    # fingerprint of a library without it stays exactly what earlier versions computed.
+    try:
+        k = q("SELECT COUNT(*), COALESCE(MAX(run_id),0) FROM pipeline_runs").fetchone()
+        if k[0]:
+            parts.append(k)
+    except sqlite3.OperationalError:
+        pass
     return hashlib.sha1(json.dumps([list(p) for p in parts]).encode()).hexdigest()[:16]
 
 

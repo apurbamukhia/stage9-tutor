@@ -15,12 +15,22 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.8.0"
+APP_VERSION = "0.9.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.9.0": [
+        "New: Library > Knowledge. Search every book, paper and mark scheme at once and see the page each match "
+        "is on. Open the original with one click.",
+        "Scanned papers become searchable: pages without text are read with the text recognition built into "
+        "Windows. Nothing extra is installed and no AI is used.",
+        "Documents are prepared by themselves in the background after the app opens and after you add books. "
+        "Your books, questions, mark schemes and the Process with AI queue are unchanged.",
+        "The first step towards the self-organising library: the database gains room for chapters, tags, links "
+        "between papers and mark schemes, duplicate checks and your decisions. A backup is made before the update.",
+    ],
     "0.8.0": [
         "Brand-new Today and Learn screens, built from the approved design: less text, clear icons, each "
         "objective with a short name and a colour-coded code badge.",

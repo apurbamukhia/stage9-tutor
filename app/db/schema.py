@@ -208,7 +208,242 @@ CREATE TABLE config_audit (
     changed_at           TEXT NOT NULL
 );
 """),
+    # v0.9.0: the knowledge layer (document intelligence). New tables only: nothing above changes.
+    # Rows that belong to one file revision go when the revision goes (ON DELETE CASCADE), so the
+    # existing "delete source" keeps working unchanged.
+    (2, r"""
+CREATE TABLE page_texts (
+    revision_id          INTEGER NOT NULL REFERENCES source_revisions(revision_id) ON DELETE CASCADE,
+    page_no              INTEGER NOT NULL,
+    text                 TEXT NOT NULL DEFAULT '',
+    method               TEXT NOT NULL CHECK (method IN ('text','ocr','none')),
+    chars                INTEGER NOT NULL DEFAULT 0,
+    created_at           TEXT NOT NULL,
+    PRIMARY KEY (revision_id, page_no)
+);
+
+CREATE TABLE doc_nodes (
+    node_id              INTEGER PRIMARY KEY,
+    revision_id          INTEGER NOT NULL REFERENCES source_revisions(revision_id) ON DELETE CASCADE,
+    parent_id            INTEGER REFERENCES doc_nodes(node_id) ON DELETE CASCADE,
+    level                TEXT NOT NULL CHECK (level IN ('document','part','chapter','section','topic')),
+    label                TEXT,
+    title                TEXT NOT NULL,
+    page_from            INTEGER,
+    page_to              INTEGER,
+    summary              TEXT,
+    display_order        INTEGER NOT NULL DEFAULT 0,
+    provenance           TEXT NOT NULL DEFAULT 'ai_proposed'
+        CHECK (provenance IN ('source_extracted','ai_proposed','human_entered','rule')),
+    confidence           TEXT,
+    status               TEXT NOT NULL DEFAULT 'proposed'
+        CHECK (status IN ('proposed','accepted','rejected','retired')),
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL
+);
+CREATE INDEX idx_nodes_rev ON doc_nodes(revision_id, display_order);
+
+CREATE TABLE tag_facets (
+    facet_id             INTEGER PRIMARY KEY,
+    facet_key            TEXT NOT NULL UNIQUE,
+    name                 TEXT NOT NULL,
+    description          TEXT,
+    multi                INTEGER NOT NULL DEFAULT 1,
+    status               TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('proposed','active','retired')),
+    created_by           TEXT NOT NULL DEFAULT 'system' CHECK (created_by IN ('system','ai','human','rule')),
+    created_at           TEXT NOT NULL
+);
+
+CREATE TABLE tags (
+    tag_id               INTEGER PRIMARY KEY,
+    facet_id             INTEGER NOT NULL REFERENCES tag_facets(facet_id),
+    name                 TEXT NOT NULL,
+    norm_name            TEXT NOT NULL,
+    parent_id            INTEGER REFERENCES tags(tag_id),
+    synonyms             TEXT,
+    description          TEXT,
+    status               TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('proposed','active','merged','retired')),
+    merged_into          INTEGER REFERENCES tags(tag_id),
+    created_by           TEXT NOT NULL DEFAULT 'ai' CHECK (created_by IN ('system','ai','human','rule')),
+    created_at           TEXT NOT NULL,
+    UNIQUE (facet_id, norm_name)
+);
+
+CREATE TABLE entity_tags (
+    entity_type          TEXT NOT NULL CHECK (entity_type IN ('source','revision','node','item','chunk')),
+    entity_ref           TEXT NOT NULL,
+    tag_id               INTEGER NOT NULL REFERENCES tags(tag_id) ON DELETE CASCADE,
+    confidence           TEXT,
+    set_by               TEXT NOT NULL CHECK (set_by IN ('system','ai','human','rule')),
+    status               TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','rejected')),
+    created_at           TEXT NOT NULL,
+    PRIMARY KEY (entity_type, entity_ref, tag_id)
+);
+CREATE INDEX idx_etags_tag ON entity_tags(tag_id);
+
+CREATE TABLE concepts (
+    concept_id           INTEGER PRIMARY KEY,
+    subject_code         TEXT,
+    name                 TEXT NOT NULL,
+    norm_name            TEXT NOT NULL,
+    definition           TEXT,
+    synonyms             TEXT,
+    status               TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','accepted','rejected','merged')),
+    created_at           TEXT NOT NULL,
+    UNIQUE (subject_code, norm_name)
+);
+
+CREATE TABLE kg_edges (
+    edge_id              INTEGER PRIMARY KEY,
+    from_type            TEXT NOT NULL,
+    from_ref             TEXT NOT NULL,
+    relation             TEXT NOT NULL,
+    to_type              TEXT NOT NULL,
+    to_ref               TEXT NOT NULL,
+    confidence           TEXT,
+    evidence             TEXT,
+    evidence_page        TEXT,
+    status               TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','accepted','rejected','retired')),
+    set_by               TEXT NOT NULL DEFAULT 'ai' CHECK (set_by IN ('system','ai','human','rule')),
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL,
+    UNIQUE (from_type, from_ref, relation, to_type, to_ref)
+);
+CREATE INDEX idx_edges_from ON kg_edges(from_type, from_ref);
+CREATE INDEX idx_edges_to ON kg_edges(to_type, to_ref);
+
+CREATE TABLE chunks (
+    chunk_id             INTEGER PRIMARY KEY,
+    revision_id          INTEGER NOT NULL REFERENCES source_revisions(revision_id) ON DELETE CASCADE,
+    source_id            INTEGER NOT NULL REFERENCES sources(source_id) ON DELETE CASCADE,
+    node_id              INTEGER REFERENCES doc_nodes(node_id) ON DELETE SET NULL,
+    seq                  INTEGER NOT NULL,
+    page_from            INTEGER,
+    page_to              INTEGER,
+    heading              TEXT,
+    text                 TEXT NOT NULL,
+    summary              TEXT,
+    keywords             TEXT,
+    tags_text            TEXT,
+    has_ocr              INTEGER NOT NULL DEFAULT 0,
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL,
+    UNIQUE (revision_id, seq)
+);
+CREATE INDEX idx_chunks_source ON chunks(source_id);
+
+CREATE TABLE doc_fingerprints (
+    revision_id          INTEGER PRIMARY KEY REFERENCES source_revisions(revision_id) ON DELETE CASCADE,
+    method               TEXT NOT NULL,
+    signature            TEXT NOT NULL,
+    text_chars           INTEGER NOT NULL DEFAULT 0,
+    created_at           TEXT NOT NULL
+);
+
+CREATE TABLE pipeline_runs (
+    run_id               INTEGER PRIMARY KEY,
+    revision_id          INTEGER NOT NULL REFERENCES source_revisions(revision_id) ON DELETE CASCADE,
+    stage                TEXT NOT NULL,
+    stage_version        INTEGER NOT NULL,
+    status               TEXT NOT NULL CHECK (status IN ('running','complete','partial','failed','skipped','waiting')),
+    computer             TEXT,
+    worker               TEXT,
+    details              TEXT,
+    started_at           TEXT NOT NULL,
+    finished_at          TEXT
+);
+CREATE INDEX idx_pruns ON pipeline_runs(revision_id, stage, run_id);
+
+CREATE TABLE rules (
+    rule_id              INTEGER PRIMARY KEY,
+    kind                 TEXT NOT NULL,
+    description          TEXT NOT NULL,
+    condition_json       TEXT NOT NULL,
+    action_json          TEXT NOT NULL,
+    status               TEXT NOT NULL DEFAULT 'proposed'
+        CHECK (status IN ('proposed','active','paused','rejected','retired')),
+    evidence_count       INTEGER NOT NULL DEFAULT 0,
+    times_applied        INTEGER NOT NULL DEFAULT 0,
+    created_at           TEXT NOT NULL,
+    approved_at          TEXT,
+    updated_at           TEXT NOT NULL
+);
+
+CREATE TABLE decisions (
+    decision_id          INTEGER PRIMARY KEY,
+    kind                 TEXT NOT NULL,
+    entity_type          TEXT,
+    entity_ref           TEXT,
+    question             TEXT NOT NULL,
+    analysis             TEXT,
+    recommendation       TEXT,
+    confidence           TEXT,
+    options_json         TEXT,
+    context_json         TEXT,
+    status               TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','decided','dismissed','superseded')),
+    choice               TEXT,
+    decided_by           TEXT,
+    decided_at           TEXT,
+    rule_id              INTEGER REFERENCES rules(rule_id) ON DELETE SET NULL,
+    created_at           TEXT NOT NULL
+);
+CREATE INDEX idx_decisions_status ON decisions(status, kind);
+
+INSERT INTO tag_facets(facet_key, name, description, multi, created_at) VALUES
+    ('subject', 'Subject', 'Maths, English, Science and any subject found later', 0, datetime('now')),
+    ('document_type', 'Document type', 'Textbook, workbook, question paper, mark scheme and so on', 0, datetime('now')),
+    ('stage', 'Stage', 'Curriculum stage or grade', 1, datetime('now')),
+    ('chapter', 'Chapter or unit', 'The chapter or unit a part belongs to', 1, datetime('now')),
+    ('topic', 'Topic', 'What the content is about', 1, datetime('now')),
+    ('skill', 'Skill', 'What a learner does with it', 1, datetime('now')),
+    ('command_word', 'Command word', 'Describe, explain, calculate and so on', 1, datetime('now')),
+    ('difficulty', 'Difficulty', 'How hard it is', 0, datetime('now')),
+    ('exam_series', 'Exam series', 'Year and session of a paper', 0, datetime('now')),
+    ('publisher', 'Publisher', 'Who published it', 0, datetime('now')),
+    ('edition', 'Edition', 'Edition or print year', 0, datetime('now'));
+
+CREATE VIEW kg_edges_all AS
+    SELECT 'item' AS from_type, item_key AS from_ref, 'covers_objective' AS relation, 'objective' AS to_type,
+           lo_code AS to_ref, confidence, source_evidence AS evidence, NULL AS evidence_page,
+           CASE status WHEN 'verified' THEN 'accepted' ELSE status END AS status,
+           proposed_by AS set_by, 'item_mappings' AS origin
+      FROM item_mappings
+    UNION ALL
+    SELECT 'objective', prerequisite_lo_code, 'prerequisite_of', 'objective', lo_code, confidence, source_evidence,
+           NULL, CASE status WHEN 'verified' THEN 'accepted' ELSE status END,
+           CASE origin WHEN 'human' THEN 'human' WHEN 'curriculum' THEN 'system' ELSE 'ai' END, 'lo_prerequisites'
+      FROM lo_prerequisites
+    UNION ALL
+    SELECT 'source', s.source_key, 'superseded_by', 'source', t.source_key, NULL, NULL, NULL, 'accepted', 'human',
+           'sources'
+      FROM sources s JOIN sources t ON t.source_id = s.superseded_by
+    UNION ALL
+    SELECT from_type, from_ref, relation, to_type, to_ref, confidence, evidence, evidence_page, status, set_by, 'kg_edges'
+      FROM kg_edges;
+"""),
 ]
+
+# v0.9.0: full-text index over knowledge chunks (heading, text, AI summary, keywords, tags).
+# Created separately from REPO_FTS so one can never stop the other.
+KNOWLEDGE_FTS = r"""
+CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(
+    heading, text, summary, keywords, tags_text, content='chunks', content_rowid='chunk_id',
+    tokenize='porter unicode61');
+CREATE TRIGGER IF NOT EXISTS chunks_ai AFTER INSERT ON chunks BEGIN
+  INSERT INTO chunk_fts(rowid, heading, text, summary, keywords, tags_text)
+  VALUES (new.chunk_id, new.heading, new.text, new.summary, new.keywords, new.tags_text);
+END;
+CREATE TRIGGER IF NOT EXISTS chunks_ad AFTER DELETE ON chunks BEGIN
+  INSERT INTO chunk_fts(chunk_fts, rowid, heading, text, summary, keywords, tags_text)
+  VALUES ('delete', old.chunk_id, old.heading, old.text, old.summary, old.keywords, old.tags_text);
+END;
+CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
+  INSERT INTO chunk_fts(chunk_fts, rowid, heading, text, summary, keywords, tags_text)
+  VALUES ('delete', old.chunk_id, old.heading, old.text, old.summary, old.keywords, old.tags_text);
+  INSERT INTO chunk_fts(rowid, heading, text, summary, keywords, tags_text)
+  VALUES (new.chunk_id, new.heading, new.text, new.summary, new.keywords, new.tags_text);
+END;
+"""
 
 # Optional full-text index; created only if FTS5 exists in the runtime.
 REPO_FTS = r"""

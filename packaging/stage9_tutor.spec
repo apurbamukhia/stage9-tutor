@@ -13,9 +13,11 @@ datas += collect_data_files("pptx")
 
 # Qt modules the app does not use - keeps the install small.
 # v0.8.0: the new screens run in Qt WebEngine (which itself needs QtQml/QtQuick), so those stay in.
+# v0.9.0: QtPdf stays in too - it draws PDF pages for Windows text recognition.
+# Windows text recognition (winrt) brings its own PyInstaller hook, found automatically.
 excludes = [
     "PySide6.QtWebEngineQuick", "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtCharts", "PySide6.QtDataVisualization",
-    "PySide6.QtBluetooth", "PySide6.QtNetworkAuth", "PySide6.QtSql", "PySide6.QtTest", "PySide6.QtPdf",
+    "PySide6.QtBluetooth", "PySide6.QtNetworkAuth", "PySide6.QtSql", "PySide6.QtTest",
     "tkinter", "matplotlib", "numpy", "pandas", "pytest",
 ]
 
@@ -25,7 +27,7 @@ a = Analysis(
     binaries=[],
     datas=datas,
     hiddenimports=["app.ui.main_window", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineCore",
-                   "PySide6.QtWebChannel", "lxml._elementpath", "openpyxl.cell._writer"],
+                   "PySide6.QtWebChannel", "PySide6.QtPdf", "lxml._elementpath", "openpyxl.cell._writer"],
     hookspath=[],
     runtime_hooks=[],
     excludes=excludes,

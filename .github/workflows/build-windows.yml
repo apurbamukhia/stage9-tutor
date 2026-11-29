@@ -62,6 +62,18 @@ jobs:
           Write-Host "Self-test: $res"
           if ($res -ne "ok") { throw "Packaged app self-test failed: $res" }
 
+      - name: Packaged app reads a scanned page (Windows text recognition)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP "s9-ocr.txt"
+          $env:STAGE9_SELFTEST_OCR = $out
+          $p = Start-Process -FilePath "dist/Stage9Tutor/Stage9Tutor.exe" -PassThru
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "The packaged app did not finish its text recognition check in 2 minutes" }
+          if (-not (Test-Path $out)) { throw "The packaged app wrote no text recognition result" }
+          $res = Get-Content $out -Raw
+          Write-Host "Text recognition self-test: $res"
+          if ($res.StartsWith("fail")) { throw "Packaged app text recognition failed: $res" }
+
       - name: Web screens smoke test
         env:
           QT_QPA_PLATFORM: offscreen

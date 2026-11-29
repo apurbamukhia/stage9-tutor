@@ -136,6 +136,18 @@ if any(r["outcome"] == "failed" for r in _res):
 ctx.notify("repository")
 visit("repository")
 shot("batch_2_repository")
+# v0.9.0: Library > Knowledge - prepare in the background, then search
+from app.knowledge import pipeline as _kp  # noqa: E402
+_kp.prepare_all(ctx.db, paths, ocr_available=False)
+visit("knowledge")
+_kn = win.pages["knowledge"]
+_kn.refresh()
+_kn.query.setText("sample text")
+_kn._search()
+app.processEvents()
+if _kn.table.rowCount() == 0:
+    errors.append("knowledge search found nothing in the imported files")
+shot("knowledge_1_search")
 QDesktopServices.openUrl = staticmethod(lambda url: True)
 _qd = ProcessQueueDialog(win, ctx)
 _qd.show()

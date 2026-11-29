@@ -11,6 +11,7 @@ import json
 import re
 import secrets
 import shutil
+import sqlite3
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -775,6 +776,9 @@ def delete_source(db: Database, paths: Paths, source_id: int) -> dict:
         db.repo.execute("DELETE FROM verification_events WHERE entity_type='source' AND entity_id=?", (skey,))
         db.repo.execute("DELETE FROM error_log WHERE entity_ref=?", (skey,))
         db.repo.execute("DELETE FROM content_items WHERE source_id=?", (source_id,))
+        # v0.9.0 knowledge layer: per-revision rows go with the revision (ON DELETE CASCADE);
+        # tags and links name things by key, so remove those here.
+        _forget_knowledge(db, skey, keys, revs)
         if revs:
             rq = ",".join("?" * len(revs))
             db.repo.execute(f"DELETE FROM import_runs WHERE revision_id IN ({rq})", revs)
@@ -791,6 +795,18 @@ def delete_source(db: Database, paths: Paths, source_id: int) -> dict:
     except Exception:
         pass
     return usage
+
+
+def _forget_knowledge(db: Database, source_key: str, item_keys: list[str], revision_ids: list[int]) -> None:
+    try:
+        db.repo.execute("SELECT 1 FROM entity_tags LIMIT 1")
+    except sqlite3.OperationalError:
+        return                      # repository older than schema v2
+    refs = [("source", source_key)] + [("item", k) for k in item_keys] + [("revision", str(r)) for r in revision_ids]
+    for etype, ref in refs:
+        db.repo.execute("DELETE FROM entity_tags WHERE entity_type=? AND entity_ref=?", (etype, ref))
+        db.repo.execute("DELETE FROM kg_edges WHERE (from_type=? AND from_ref=?) OR (to_type=? AND to_ref=?)",
+                        (etype, ref, etype, ref))
 
 
 def add_note(db: Database, entity_type: str, entity_ref: str, text: str, author: str = "", kind: str = "personal") -> None:

@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.config import SUBJECTS, Paths
-from app.db.schema import REPO_FTS, REPO_MIGRATIONS, STUDENT_MIGRATIONS
+from app.db.schema import KNOWLEDGE_FTS, REPO_FTS, REPO_MIGRATIONS, STUDENT_MIGRATIONS
 from app.logging_setup import get_logger
 
 
@@ -66,6 +66,7 @@ class Database:
         self.repo: sqlite3.Connection | None = None
         self.student: sqlite3.Connection | None = None
         self.fts_available = False
+        self.knowledge_fts = False      # v0.9.0: chunk_fts exists
         self.migration_notes: list[str] = []
 
     # ------------------------------------------------------------------ open
@@ -115,6 +116,7 @@ class Database:
             self.fts_available = True
         except sqlite3.OperationalError:
             self.fts_available = False
+        self._knowledge_fts()
         self._seed_subjects()
 
     def _migrate(self, conn: sqlite3.Connection, migrations, label: str) -> None:
@@ -189,6 +191,14 @@ class Database:
             self.fts_available = True
         except sqlite3.OperationalError:
             self.fts_available = False
+        self._knowledge_fts()
+
+    def _knowledge_fts(self) -> None:
+        try:
+            self.repo.executescript(KNOWLEDGE_FTS)
+            self.knowledge_fts = True
+        except sqlite3.OperationalError:
+            self.knowledge_fts = False
 
     @property
     def is_open(self) -> bool:
