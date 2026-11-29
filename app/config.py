@@ -15,12 +15,18 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.9.1"
+APP_VERSION = "0.9.2"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.9.2": [
+        "A start-up screen in the app's own look covers everything while the app opens, so no windows flash "
+        "on screen. The main window appears once it is ready.",
+        "Settings > Shared content: choose Standalone, Studio or Student with three clear buttons instead of a "
+        "drop-down list, and Save now says what was saved.",
+    ],
     "0.9.1": [
         "\"This computer only\" is now called Standalone, in the sidebar and in Settings. Nothing else changes.",
     ],

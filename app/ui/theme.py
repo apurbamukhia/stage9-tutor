@@ -142,6 +142,8 @@ QPushButton#Ghost {{ background: transparent; border: {bw} solid transparent; co
 QPushButton#Ghost:hover {{ background: {c['accent_soft']}; }}
 QPushButton#Danger {{ color: {c['err_text']}; border-color: {c['err_border']}; }}
 QPushButton#Danger:hover {{ background: {c['err_bg']}; }}
+QPushButton#Choice {{ text-align: left; padding: 10px 14px; border-radius: 10px; min-height: 40px; }}
+QPushButton#Choice:checked {{ border: 2px solid {c['accent']}; background: {c['accent_soft']}; font-weight: 600; }}
 QPushButton#Link {{ background: transparent; border: none; color: {c['accent']}; padding: 2px 4px; }}
 QPushButton#Link:hover {{ text-decoration: underline; }}
 QPushButton#Seg {{ background: transparent; border: none; border-radius: 7px; padding: 5px 14px; color: {c['muted']}; }}

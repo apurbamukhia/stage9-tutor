@@ -163,6 +163,39 @@ def _web_self_test(win, out: str) -> None:
     QTimer.singleShot(250, poll)
 
 
+def reveal(win, splash, then=None, timeout: float = 12.0) -> None:
+    """Show the main window only once it is ready to look at (v0.9.2). With the new screens, the window is
+    shown fully transparent so the web engine loads, and becomes visible when the screens are ready (or
+    after `timeout` seconds at most). The classic window is ready at once."""
+    import time
+    if getattr(win, "web", None) is None:
+        win.show()
+        splash.finish()
+        if then:
+            then()
+        return
+    splash.set_status("Preparing your screens...")
+    win.setWindowOpacity(0.0)
+    win.show()
+    splash.raise_()
+    start = time.monotonic()
+
+    def poll():
+        if getattr(win, "web_ready", False) or time.monotonic() - start > timeout:
+            QTimer.singleShot(150, finish)          # let the first screen paint
+            return
+        QTimer.singleShot(80, poll)
+
+    def finish():
+        win.setWindowOpacity(1.0)
+        win.raise_()
+        win.activateWindow()
+        splash.finish()
+        if then:
+            then()
+    QTimer.singleShot(80, poll)
+
+
 def _ocr_self_test(out: str) -> int:
     """STAGE9_SELFTEST_OCR=<file>: the build check starts the packaged app, which draws a scanned test page,
     reads it with Windows text recognition on a background thread (as the knowledge runner does), writes the
@@ -216,13 +249,20 @@ def main() -> int:
         return 0
     get_logger().info("Starting %s %s, data folder %s", APP_NAME, APP_VERSION, root)
     settings = Settings(paths.settings)
+    # v0.9.2: a splash covers everything that happens while the app opens, so nothing flashes on screen
+    from app.ui.splash import Splash
+    splash = Splash(dark=settings.get("ui_theme", "dark") != "light", version=APP_VERSION)
+    splash.show()
+    splash.set_status("Checking your data...")
 
     from app.ui.main_window import MainWindow, apply_theme
     from app.ui.widgets import AppContext, show_error
     apply_theme(app, settings)
     db = open_database(paths, settings)
     if db is None:
+        splash.close()
         return 1
+    splash.set_status("Opening your library...")
     from app.core import upgrade
     upgraded = upgrade.detect_and_record(db, settings, had_settings, getattr(db, "pre_migration_backup_path", None))
     try:   # v0.6.1: example text from the AI prompt that 0.4.0-0.6.0 could store by mistake
@@ -246,11 +286,9 @@ def main() -> int:
             return
         show_error(win, "An unexpected problem occurred.", ev)
     sys.excepthook = excepthook
-    win.show()
+    reveal(win, splash, lambda: upgraded and QTimer.singleShot(400, lambda: show_upgrade_notice(win, upgraded)))
     if os.environ.get("STAGE9_SELFTEST_WEB"):
         _web_self_test(win, os.environ["STAGE9_SELFTEST_WEB"])
-    if upgraded:
-        QTimer.singleShot(600, lambda: show_upgrade_notice(win, upgraded))
     QTimer.singleShot(1500, win.maybe_backup)
     QTimer.singleShot(5000, win.maybe_check_updates)
     QTimer.singleShot(8000, win.maybe_check_content)

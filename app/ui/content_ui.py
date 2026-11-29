@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QLineEdit,
-                               QListWidget, QListWidgetItem, QPlainTextEdit, QVBoxLayout)
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
+                               QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from app.core import content
 from app.logging_setup import get_logger, log_error
@@ -13,6 +14,49 @@ from app.ui.widgets import ask, button, card, hrow, info, label, run_responsive,
 
 def _kb(n: int) -> str:
     return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, n // 1000)} KB"
+
+
+ROLE_CHOICES = {"standalone": ("Standalone", "This computer only"),
+                "studio": ("Studio", "Builds and publishes the library"),
+                "student": ("Student", "Receives the library")}
+
+
+class RoleChooser(QWidget):
+    """v0.9.2: the three modes as buttons you click, instead of a drop-down list (on some screens the
+    list could snap back to the first choice). Keeps the QComboBox calls the rest of the app uses."""
+    changed = Signal(str)
+
+    def __init__(self, current: str):
+        super().__init__()
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        self.keys = list(content.ROLES)
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        self.buttons: list[QPushButton] = []
+        for i, key in enumerate(self.keys):
+            title, desc = ROLE_CHOICES.get(key, (key, ""))
+            b = QPushButton(f"{title}\n{desc}")
+            b.setObjectName("Choice")
+            b.setCheckable(True)
+            b.setToolTip(content.ROLE_NAMES.get(key, title))
+            self.group.addButton(b, i)
+            self.buttons.append(b)
+            lay.addWidget(b, 1)
+        self.group.idClicked.connect(lambda i: self.changed.emit(self.keys[i]))
+        self.setCurrentIndex(max(0, self.findData(current)))
+
+    def currentData(self) -> str:
+        i = self.group.checkedId()
+        return self.keys[i] if 0 <= i < len(self.keys) else "standalone"
+
+    def findData(self, key: str) -> int:
+        return self.keys.index(key) if key in self.keys else -1
+
+    def setCurrentIndex(self, i: int) -> None:
+        if 0 <= i < len(self.buttons):
+            self.buttons[i].setChecked(True)
 
 
 class ContentCard:
@@ -29,10 +73,7 @@ class ContentCard:
             "with one click. Learning records always stay on their own computer. Install <i>Google Drive for desktop</i> "
             "on each computer and share the folder with each computer's Google account - nothing is made public.",
             "Small"))
-        self.role = QComboBox()
-        for r in content.ROLES:
-            self.role.addItem(content.ROLE_NAMES[r], r)
-        self.role.setCurrentIndex(max(0, self.role.findData(c["role"])))
+        self.role = RoleChooser(c["role"])
         self.folder = QLineEdit(c["folder"])
         self.folder.setPlaceholderText(r"for example G:\My Drive\Stage9 Master")
         form = QFormLayout()
@@ -42,7 +83,10 @@ class ContentCard:
         self.auto = QCheckBox("Studio: update Google Drive by itself - after processing with AI and when the app closes")
         self.auto.setChecked(bool(c.get("auto_publish", True)))
         self.auto.toggled.connect(lambda on: content.save(self.ctx.settings, auto_publish=bool(on)))
-        lay.addLayout(hrow(self.auto, None, button("Save", None, self._save)))
+        lay.addLayout(hrow(self.auto, None, button("Save", "Primary", self._save)))
+        self.saved = label("", "Small")
+        self.saved.setVisible(False)
+        lay.addWidget(self.saved)
         self.status = label("")
         lay.addWidget(self.status)
         self.btn_get = button("Get latest content", None, self._get_latest,
@@ -86,6 +130,11 @@ class ContentCard:
         self.page._audit("content", {"role": old["role"], "folder": old["folder"]},
                          {"role": new_role, "folder": folder})
         content.save(self.ctx.settings, role=new_role, folder=folder)
+        get_logger().info("Shared content saved: %s -> %s, folder %s", old["role"], new_role, folder or "-")
+        saved = content.role(self.ctx.settings)
+        title = ROLE_CHOICES.get(saved, (saved,))[0]
+        self.saved.setText(f"Saved. This computer is now <b>{title}</b>" + (f", using {folder}." if folder and saved != "standalone" else "."))
+        self.saved.setVisible(True)
         self.ctx.notify("content")
         self.refresh()
 
