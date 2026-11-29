@@ -107,6 +107,9 @@ class SettingsPage(Page):
         from app.ui.content_ui import ContentCard
         self.content_card = ContentCard(self)
         self.body.addWidget(self.content_card.frame)
+        from app.ui.google_ui import GoogleCard          # v0.10.0: Studio computers connect Google Drive
+        self.google_card = GoogleCard(self)
+        self.body.addWidget(self.google_card.frame)
 
         # Backups
         f, lay = card("Backups")
@@ -234,6 +237,7 @@ class SettingsPage(Page):
         db = self.ctx.db
         try:
             self.content_card.refresh()
+            self.google_card.refresh()
         except Exception as exc:  # noqa: BLE001 - the rest of Settings must still show
             from app.logging_setup import log_error
             log_error("Shared content status could not be shown", exc)

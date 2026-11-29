@@ -1,4 +1,4 @@
-# Stage 9 Tutor - version 0.9.3
+# Stage 9 Tutor - version 0.10.0
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -172,6 +172,7 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.10.0** - Google Drive connection (decision 29 Nov, Option A: the owner's Google account, Studio computers only). app/cloud: storage.Storage interface with FolderStorage (Drive for desktop) and google_drive.GoogleDriveStorage (Drive v3 over plain HTTPS, drive.file scope, folder "Stage 9 Library", multipart and resumable uploads); google_auth (installed-app OAuth with PKCE and a 127.0.0.1 loopback, refresh token protected with DPAPI in google_token.bin, client key google_client.json in the data folder); manager (status, connect, test). Settings > Google Drive connection (app/ui/google_ui.py) only on Studio. Publishing still uses the folder until the switch-over. tests/test_cloud.py runs against local stand-ins for Google's servers.
 - **0.9.3** - Start-up flashes fixed at the cause: widgets were made visible before having a parent (Page subtitle, GroupPage tab bars, the parentless _WebCentral holder), so Windows showed each as a separate window; rule: before a widget is parented only ever hide() it. tests/web_smoke.py watches Show events while MainWindow is built. ContentCard.pick(): a mode applies when clicked (folder chooser first for Studio/Student; content_ui.choose_folder is patchable). STUDIO_ONLY_TABS hidden on Student computers.
 - **0.9.2** - Start-up splash (app/ui/splash.py) shown right after settings load; main.reveal() shows the web window at opacity 0 and makes it visible on web_ready (12 s cap), classic window at once; upgrade notice after the reveal. Settings > Shared content: RoleChooser (three checkable buttons, QComboBox-compatible API) replaces the drop-down; Save confirms and logs the saved mode.
 - **0.9.1** - "This computer only" renamed Standalone (labels only; the setting value stays "standalone").

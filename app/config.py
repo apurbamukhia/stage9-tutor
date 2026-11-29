@@ -15,12 +15,20 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.9.3"
+APP_VERSION = "0.10.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.10.0": [
+        "Studio computers can now connect to your Google account: Settings > Google Drive connection. A setup "
+        "guide walks you through the one-time steps; then Connect, Allow in the browser, and Test connection.",
+        "The app only sees the folder it creates (Stage 9 Library), never the rest of your Drive. Your sign-in "
+        "is stored protected by Windows on each Studio computer.",
+        "Nothing changes for publishing yet: it keeps using the Drive-for-desktop folder until the Google "
+        "connection has been tested and you agree to switch over.",
+    ],
     "0.9.3": [
         "No more windows flashing while the app starts: about twenty small pieces of the window were briefly "
         "shown on their own before being put in place. Fixed at the cause.",
