@@ -18,12 +18,21 @@ from app import edition as _edition
 # v0.11.0: two products from one code base - Stage 9 Tutor (Student) and Stage 9 Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.14.1"
+APP_VERSION = "0.14.2"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.14.2": [
+        "When a file is already in the library, the import now says where: its title, subject, whether it is "
+        "archived or deactivated, or an older version - even if the Library's filters hide it.",
+        "Classify with AI: question wording printed in mark schemes is kept as questions; general instructions to "
+        "examiners are left out; setting an item aside starts unticked.",
+        "Classify with AI: hover over a proposed change to see the wording - old and new side by side.",
+        "AI answers with curly quotes, single quotes or extra commas are now accepted.",
+        "Library > Repository > More actions > Rename... gives a document a clearer title.",
+    ],
     "0.14.1": [
         "Fixed: Classify with AI showed \"'bool' object has no attribute 'strip'\" when Paste AI answer was pressed.",
     ],

@@ -51,6 +51,22 @@ class Extraction:
         return sum(1 for p in self.pages if len(p.strip()) >= 40)
 
 
+def duplicate_where(d: dict) -> str:
+    """v0.14.2: where the identical file already is, in words - including places the Library's filters hide
+    (another subject, archived or excluded documents, an older version)."""
+    from app.config import SUBJECT_NAMES
+    parts = [f"'{d['title']}'", SUBJECT_NAMES.get(d.get("subject_code") or "", "no subject")]
+    status = {"retired": "archived", "excluded": "deactivated"}.get(d.get("lifecycle_status") or "")
+    if status:
+        parts.append(status)
+    if not d.get("is_current", 1):
+        parts.append(f"as its older version {d.get('revision_no')}")
+    text = ", ".join(parts)
+    if d.get("original_filename"):
+        text += f" (stored from the file {d['original_filename']})"
+    return text
+
+
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -162,12 +178,14 @@ def import_file(db: Database, paths: Paths, settings: Settings, file_path: Path,
     digest = sha256_file(file_path)
     conn = db.repo
     dup = conn.execute(
-        "SELECT r.revision_id, r.source_id, s.title FROM source_revisions r JOIN sources s ON s.source_id=r.source_id "
+        "SELECT r.revision_id, r.source_id, r.revision_no, r.is_current, r.original_filename, s.title, s.source_key, "
+        "s.subject_code, s.lifecycle_status FROM source_revisions r JOIN sources s ON s.source_id=r.source_id "
         "WHERE r.file_hash=?", (digest,)).fetchone()
     if dup:
         conn.execute("INSERT INTO upload_records(file_hash, original_filename, uploaded_at, outcome, revision_id) "
                      "VALUES (?,?,?,?,?)", (digest, file_path.name, now_iso(), "duplicate", dup["revision_id"]))
-        return {"outcome": "duplicate", "source_id": dup["source_id"], "title": dup["title"]}
+        return {"outcome": "duplicate", "source_id": dup["source_id"], "title": dup["title"],
+                "where": duplicate_where(dict(dup))}
 
     ex = (extractor or extract_text)(file_path)
     retain = meta.get("retain_original")
@@ -345,6 +363,30 @@ def clean_placeholder_items(db: Database) -> int:
     return len(rows)
 
 
+def _json_repairs(t: str):
+    """v0.14.2: gentle repairs for what chat AIs sometimes send instead of strict JSON. Each is tried only if the
+    text as given cannot be read; none can change the meaning of valid JSON."""
+    yield t
+    t = t.replace("\u201c", '"').replace("\u201d", '"').replace("\u201e", '"').replace("\u00ab", '"') \
+         .replace("\u00bb", '"').replace("\u2018", "'").replace("\u2019", "'")    # curly quotes
+    yield t
+    if '\\"' in t[:200]:                                      # the whole object sent as an escaped string
+        t = t.replace('\\"', '"').replace("\\n", "\n")
+        yield t
+    yield re.sub(r",\s*([}\]])", r"\1", t)                    # trailing commas
+
+
+def _python_like(t: str):
+    """Last resort: single-quoted keys/strings (Python style) read safely, never executed."""
+    import ast
+    py = re.sub(r"\btrue\b", "True", re.sub(r"\bfalse\b", "False", re.sub(r"\bnull\b", "None", t)))
+    try:
+        v = ast.literal_eval(py)
+    except (ValueError, SyntaxError, MemoryError, RecursionError):
+        return None
+    return v if isinstance(v, dict) else None
+
+
 def _parse_json_blob(text: str) -> dict:
     t = text.strip()
     m = re.search(r"```(?:json)?\s*(\{.*\})\s*```", t, re.S)
@@ -353,10 +395,20 @@ def _parse_json_blob(text: str) -> dict:
     start, end = t.find("{"), t.rfind("}")
     if start < 0 or end < 0:
         raise RepositoryError("No JSON object was found in the pasted text.")
-    try:
-        return json.loads(t[start:end + 1])
-    except json.JSONDecodeError as exc:
-        raise RepositoryError(f"The JSON could not be read (line {exc.lineno}, column {exc.colno}): {exc.msg}")
+    t = t[start:end + 1]
+    first = None
+    for cand in _json_repairs(t):
+        try:
+            v = json.loads(cand)
+        except json.JSONDecodeError as exc:
+            first = first or exc
+            continue
+        if isinstance(v, dict):
+            return v
+    v = _python_like(t)
+    if v is not None:
+        return v
+    raise RepositoryError(f"The JSON could not be read (line {first.lineno}, column {first.colno}): {first.msg}")
 
 
 def _norm(s: str) -> str:
@@ -730,6 +782,21 @@ def update_source_meta(db: Database, source_id: int, meta: dict) -> None:
         return
     db.repo.execute(f"UPDATE sources SET {', '.join(k + '=?' for k, _ in sets)}, updated_at=? WHERE source_id=?",
                     [v for _, v in sets] + [now_iso(), source_id])
+
+
+def rename_source(db: Database, source_id: int, title: str, confirmed_by: str = "") -> None:
+    """v0.14.2: a clearer title. The old title is kept in the change log."""
+    title = (title or "").strip()
+    if not title:
+        raise RepositoryError("A title is required.")
+    r = db.repo.execute("SELECT source_key, title FROM sources WHERE source_id=?", (source_id,)).fetchone()
+    if not r:
+        raise RepositoryError("Source not found.")
+    with db.tx(db.repo):
+        db.repo.execute("UPDATE sources SET title=?, updated_at=? WHERE source_id=?", (title, now_iso(), source_id))
+        if _has_v3(db):
+            log_change(db, "rename", "source", r["source_key"], "Renamed", confirmed_by,
+                       details={"before": r["title"], "after": title})
 
 
 # ------------------------------------------------------- v0.12.0: question bank

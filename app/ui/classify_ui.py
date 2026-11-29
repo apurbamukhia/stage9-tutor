@@ -6,6 +6,7 @@ before Apply; corrections become new revisions of the same item, nothing is dele
 to the change log."""
 from __future__ import annotations
 
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
@@ -20,6 +21,31 @@ from app.ui.widgets import button, copy_to_clipboard, hrow, label, show_error
 KIND_NAMES = {"document": "What the document is", "revise": "Corrections and re-classifications",
               "retire": "Not real items (set aside, kept)", "new": "Missing items to add",
               "mapping": "Objectives and Bloom levels", "asset": "Diagrams, tables and equations"}
+
+
+def change_tooltip(c) -> str:
+    """v0.14.2: hovering shows the wording itself - old and new side by side for corrections."""
+    def block(title, text):
+        return (f"<b>{title}</b><p style='white-space:pre-wrap; margin:2px 0 8px 0'>{escape(str(text or '-'))[:1500]}</p>")
+    if c.kind == "revise":
+        before, fields = c.data.get("before", {}), c.data.get("fields", {})
+        out = []
+        for f, name in (("body_text", "wording"), ("answer_text", "answer")):
+            if f in fields:
+                out.append(block(f"Now ({name}):", before.get(f)) + block(f"Proposed ({name}):", fields[f]))
+        others = [f"{f.replace('_', ' ')}: {before.get(f) if before.get(f) is not None else '-'} -> {fields[f]}"
+                  for f in fields if f not in ("body_text", "answer_text")]
+        if others:
+            out.append(block("Other changes:", "\n".join(others)))
+        return "".join(out) or escape(c.summary)
+    if c.kind == "retire":
+        return block("Stored wording:", c.data.get("before")) + "<i>Unticked: tick it only if you agree.</i>"
+    if c.kind == "new":
+        d = c.data
+        return block("Wording:", d.get("body_text")) + (block("Answer:", d.get("answer_text")) if d.get("answer_text") else "")
+    if c.kind == "asset":
+        return block(c.data.get("kind", "").capitalize() + ":", c.data.get("content") or c.data.get("description"))
+    return escape(c.summary)
 
 
 class ClassifyDialog(QDialog):
@@ -171,10 +197,10 @@ class ClassifyDialog(QDialog):
                 self.tree.addTopLevelItem(g)
             it = QTreeWidgetItem([c.summary, c.reason])
             it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
-            it.setCheckState(0, Qt.Checked)
+            it.setCheckState(0, Qt.Checked if c.selected else Qt.Unchecked)
             it.setData(0, Qt.UserRole, id(c))
-            it.setToolTip(0, c.summary)
-            it.setToolTip(1, c.reason)
+            it.setToolTip(0, change_tooltip(c))
+            it.setToolTip(1, f"<p style='white-space:pre-wrap'>{escape(c.reason)}</p>")
             g.addChild(it)
         for g in groups.values():
             g.setText(0, f"{g.text(0)} ({g.childCount()})")
@@ -185,7 +211,8 @@ class ClassifyDialog(QDialog):
             for msg in pl.problems:
                 g.addChild(QTreeWidgetItem([msg, ""]))
         self.result.setText(f"<b>{len(pl.changes)}</b> proposed change(s), {pl.kept} item(s) confirmed as they are. "
-                            "Untick anything you disagree with, then press <b>Apply ticked changes</b>."
+                            "Hover over a row to see the wording. Untick anything you disagree with, then press "
+                            "<b>Apply ticked changes</b>. (Setting items aside starts unticked.)"
                             if pl.changes else f"No changes needed: {pl.kept} item(s) confirmed as they are.")
         self.apply_btn.setEnabled(True)
 

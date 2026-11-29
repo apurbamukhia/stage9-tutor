@@ -590,6 +590,7 @@ class RepositoryPage(Page):
         menu.addAction("Process with AI, including sources done before...", lambda: self._process(True))
         menu.addAction("Classify with AI (pilot)...", self._classify)          # v0.14.0
         menu.addSeparator()
+        menu.addAction("Rename...", self._rename)                               # v0.14.2
         menu.addAction("New revision...", self._revision)
         menu.addAction("Open original file", self._open_file)
         menu.addAction("Notes...", self._notes)
@@ -752,8 +753,9 @@ class RepositoryPage(Page):
             show_error(self, "The file could not be imported.", exc)
             return
         if out["outcome"] == "duplicate":
-            info(self, "Already imported", f"This exact file is already in the repository as '{out['title']}'. "
-                                           "The upload was recorded; no duplicate content was stored.")
+            info(self, "Already imported", f"This exact file is already in the repository: {out.get('where') or out['title']}. "
+                                           "No copy was stored. If you cannot see it, set the Library's filters to "
+                                           "any subject and any status.")
         else:
             ex = out["extraction"]
             msg = f"Imported. {ex.quality}"
@@ -946,6 +948,22 @@ class RepositoryPage(Page):
         info(self, "Deleted", f"'{usage['title']}' was removed from the library. A backup was made first "
              f"({bfile.name}), the original file was kept in the preserved folder, and your reason was "
              "recorded. Other sources were not changed.")
+        self.ctx.notify("repository")
+
+    def _rename(self):
+        r = self._sel()
+        if not r:
+            return
+        from PySide6.QtWidgets import QInputDialog
+        name, ok = QInputDialog.getText(self, "Rename", "New title for this document:", text=r["title"])
+        name = (name or "").strip()
+        if not ok or not name or name == r["title"]:
+            return
+        try:
+            repository.rename_source(self.ctx.db, r["source_id"], name, self.ctx.settings.get("display_name") or "")
+        except Exception as exc:  # noqa: BLE001
+            show_error(self, "The title could not be changed.", exc)
+            return
         self.ctx.notify("repository")
 
     def _classify(self):

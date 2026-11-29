@@ -104,12 +104,16 @@ WHAT TO DO
 1. "document": say what this document is (subject, document_type, origin = official Cambridge / school / AI-generated,
    series such as "May 2024", paper number).
 2. "existing": for EVERY item listed under STORED ITEMS, say "keep", "revise" (give only the fields that must change,
-   with a reason) or "not_an_item" (it is a heading, instruction or fragment, not a question / mark-scheme entry).
-   A mark-scheme document contains mark-scheme entries, not questions: if an entry was stored as a question,
-   revise its item_type to mark_scheme. Examiner guidance / comments go as examiner_guidance.
-3. "new_items": anything on these pages that is missing from STORED ITEMS.
-4. "mappings": for every question, the best objective code(s) from the list and the Bloom level
-   (remember, understand, apply, analyse, evaluate, create).
+   with a reason) or "not_an_item".
+   - Mark schemes often print the QUESTION WORDING next to each answer. That wording is a question of the paper and
+     is valuable: keep it as item_type question (revise it to question if it was stored as something else). Never
+     use not_an_item for question wording.
+   - An ANSWER or marking point stored as a question is revised to item_type mark_scheme.
+   - Use not_an_item only for page headings, copyright lines, instructions to candidates and blank fragments.
+3. "new_items": anything on these pages that is missing from STORED ITEMS. Examiner guidance only when it belongs
+   to a specific question (give its question_label); leave out general instructions to examiners or markers.
+4. "mappings": for every QUESTION (not for mark-scheme entries), the best objective code(s) from the list and the
+   Bloom level (remember, understand, apply, analyse, evaluate, create).
 5. "assets": diagrams, graphs, tables and equations, attached to the item they belong to. Tables as a Markdown
    table, equations as LaTeX, pictures described in words.
 
@@ -233,8 +237,10 @@ def plan(db: Database, source_id: int, part: tuple[int, int], answer: str, valid
         action = str(e.get("action") or "keep").lower()
         reason = _clean(e.get("reason")) or "AI classification"
         if action == "not_an_item":
+            # v0.14.2: unticked unless the person agrees - stored items are valuable (29 Nov, point 1)
             pl.changes.append(Change("retire", key, f"{key}: not a question or mark-scheme entry - set aside "
-                                     f"(kept, can be brought back): {(cur['body_text'] or '')[:80]!r}", reason))
+                                     f"(kept, can be brought back): {(cur['body_text'] or '')[:80]!r}", reason,
+                                     {"before": cur["body_text"]}, selected=False))
             continue
         if action not in ("keep", "revise"):
             pl.problems.append(f"{key}: unknown action '{action}' - ignored.")
@@ -270,7 +276,8 @@ def plan(db: Database, source_id: int, part: tuple[int, int], answer: str, valid
                   for f in diff if f not in ("item_type", "body_text", "answer_text")]
         if "answer_text" in diff:
             parts.append("answer " + ("added" if not cur["answer_text"] else "corrected"))
-        pl.changes.append(Change("revise", key, f"{key}: " + "; ".join(parts), reason, {"fields": diff}))
+        pl.changes.append(Change("revise", key, f"{key}: " + "; ".join(parts), reason,
+                                 {"fields": diff, "before": {f: cur[f] for f in diff}}))
 
     # missing items
     refs: dict[str, str] = {}
@@ -282,6 +289,10 @@ def plan(db: Database, source_id: int, part: tuple[int, int], answer: str, valid
         body = _clean(n.get("body_text"))
         if not itype or not body or repository._is_placeholder(body):
             pl.problems.append(f"New item {ref} has no usable type or wording - left out.")
+            continue
+        if (n.get("item_type") or "") == "examiner_guidance" and n.get("question_label") in (None, ""):
+            pl.problems.append(f"General instructions to examiners ({body[:50]!r}...) are not for a particular "
+                               "question - left out.")
             continue
         sig = (itype, _clean(str(n["question_label"])) if n.get("question_label") is not None else None,
                _clean(str(n["subpart_label"])) if n.get("subpart_label") is not None else None, repository._norm(body))

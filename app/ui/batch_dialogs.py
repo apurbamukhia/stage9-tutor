@@ -116,7 +116,9 @@ def run_batch_import(parent, ctx, files: list[Path]) -> bool:
     bad = [r for r in results if r["outcome"] == "failed"]
     lines = [f"Imported {len(new)} new file(s)."]
     if dup:
-        lines.append(f"{len(dup)} already in the repository (no duplicate stored): " + ", ".join(r["file"] for r in dup))
+        # v0.14.2: say where each identical file already is (it may be hidden by the Library's filters)
+        lines.append(f"{len(dup)} already in the repository - the identical file is stored, so no copy was made:\n"
+                     + "\n".join(f"- {r['file']} is already in {r['detail'] or repr(r['title'])}" for r in dup))
     if bad:
         lines.append("Could not be imported:\n" + "\n".join(f"- {r['file']}: {r['detail']}" for r in bad))
     box = QDialog(parent)
