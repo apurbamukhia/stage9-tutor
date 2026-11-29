@@ -172,7 +172,8 @@ def test_auto_publish_only_when_there_is_something_new(two, tmp_path):
     assert content.auto_publish_due(sdb, sset) == (False, "off")
     content.save(sset, auto_publish=True)
     assert content.auto_publish_due(tdb, tset) == (False, "off")      # student computers never publish
-    # newer content from another studio: never overwritten automatically
-    content.save(sset, based_on=0)
+    # newer content from another studio: never overwritten automatically (here: a Studio that has never
+    # received the content in the master folder; 0.10.1 treats an installed pack as the starting point)
+    content.save(sset, based_on=0, installed_version=0)
     due, why = content.auto_publish_due(sdb, sset)
     assert not due and "another computer" in why
