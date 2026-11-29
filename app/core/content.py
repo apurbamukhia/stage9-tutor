@@ -49,7 +49,12 @@ class ContentError(Exception):
 
 
 def config(settings: Settings) -> dict:
-    return {**DEFAULTS, **(settings.get("content") or {})}
+    c = {**DEFAULTS, **(settings.get("content") or {})}
+    # v0.10.1: a Studio's library is at least the pack it installed. Packs installed as a Student were not
+    # recorded as the starting point, which left a computer turned Studio looking "behind" for good.
+    if c["role"] == "studio" and int(c["installed_version"] or 0) > int(c["based_on"] or 0):
+        c["based_on"] = int(c["installed_version"])
+    return c
 
 
 def save(settings: Settings, **changes) -> dict:

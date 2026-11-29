@@ -15,12 +15,16 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.10.0"
+APP_VERSION = "0.10.1"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.10.1": [
+        "Fix: a computer that installed content as a Student and was then made the Studio showed \"Newer content "
+        "is in the master folder\" with Get latest content greyed out. It now starts from the content it has.",
+    ],
     "0.10.0": [
         "Studio computers can now connect to your Google account: Settings > Google Drive connection. A setup "
         "guide walks you through the one-time steps; then Connect, Allow in the browser, and Test connection.",

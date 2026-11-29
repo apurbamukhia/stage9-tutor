@@ -313,6 +313,6 @@ def test_student_turned_studio_starts_from_its_installed_pack(tmp_path):
     content.set_role(s, "studio")
     c = content.config(s)
     assert c["role"] == "studio" and c["based_on"] == 1
-    content.save(s, role="standalone", installed_version=3, based_on=0)
-    content.set_role(s, "studio")
-    assert content.config(s)["based_on"] == 0, "only a Student's installed pack counts as the starting point"
+    # a computer already switched with an older version (Jane, 29 Nov) is repaired when settings are read
+    content.save(s, role="studio", installed_version=1, based_on=0)
+    assert content.config(s)["based_on"] == 1
