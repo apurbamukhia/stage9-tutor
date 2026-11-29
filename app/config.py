@@ -18,12 +18,15 @@ from app import edition as _edition
 # v0.11.0: two products from one code base - Stage 9 Tutor (Student) and Stage 9 Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.14.0"
+APP_VERSION = "0.14.1"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.14.1": [
+        "Fixed: Classify with AI showed \"'bool' object has no attribute 'strip'\" when Paste AI answer was pressed.",
+    ],
     "0.14.0": [
         "Pilot: AI classification (Studio). Library > Repository > select a paper or mark scheme > More actions > "
         "Classify with AI (pilot).",

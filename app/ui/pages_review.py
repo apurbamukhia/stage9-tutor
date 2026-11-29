@@ -608,7 +608,7 @@ class RepositoryPage(Page):
         menu.addSeparator()
         menu.addAction("Delete permanently...", self._delete)
         menu.addSeparator()
-        menu.addAction("Check library against Drive...", self._check_drive)   # v0.12.0, read-only
+        menu.addAction("Check library against Drive...", lambda: self._check_drive())   # v0.12.0, read-only
         more.setMenu(menu)
         # v0.4.0: several files at once (or drag files onto this page), then one queue for the AI work.
         self.process_btn = button("Process with AI", "Primary", lambda: self._process(False),

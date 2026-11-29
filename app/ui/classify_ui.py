@@ -60,7 +60,8 @@ class ClassifyDialog(QDialog):
         self.copy_btn = button("Copy prompt && open AI", "Primary", self._copy)
         self.pdf_btn = button("Show pages PDF", None, self._show_pdf)
         self.pdf_btn.setEnabled(False)
-        self.paste_btn = button("Paste AI answer", "Primary", self._paste)
+        # lambda: a button passes its checked state (False), which must never be taken for the pasted text
+        self.paste_btn = button("Paste AI answer", "Primary", lambda: self._paste())
         right.addLayout(hrow(self.copy_btn, self.pdf_btn, None, self.paste_btn))
         self.result = label("")
         right.addWidget(self.result)
@@ -144,7 +145,7 @@ class ClassifyDialog(QDialog):
         p = self.part()
         if not p:
             return
-        text = text if text is not None else (QGuiApplication.clipboard().text() or "")
+        text = text if isinstance(text, str) else (QGuiApplication.clipboard().text() or "")
         if not text.strip() or text == self._own_clip:
             self.result.setText("<span style='color:#b42318'>Copy the AI's whole answer first (the clipboard holds "
                                 + ("the prompt" if text.strip() else "nothing") + ").</span>")

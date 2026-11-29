@@ -176,18 +176,19 @@ def test_pilot_screen(env, monkeypatch):
     ctx = AppContext(paths, settings, db)
     row = next(r for r in repository.list_sources(db) if r["source_id"] == src["source_id"])
     d = classify_ui.ClassifyDialog(None, ctx, dict(row))
-    d._copy()
+    d.copy_btn.click()                                   # the real buttons, as on Jane
     assert classify.TASK in QApplication.clipboard().text()
-    d._paste(QApplication.clipboard().text())
+    d.paste_btn.click()
     assert "prompt" in d.result.text() and d.plan is None
-    d._paste(_answer(keys))
-    assert d.plan and d.apply_btn.isEnabled()
+    QApplication.clipboard().setText("Here you go:\n```json\n" + _answer(keys) + "\n```")
+    d.paste_btn.click()
+    assert d.plan and d.apply_btn.isEnabled(), d.result.text()
     # untick the "set aside" group in the tree
     for i in range(d.tree.topLevelItemCount()):
         g = d.tree.topLevelItem(i)
         if g.text(0).startswith("Not real items"):
             g.child(0).setCheckState(0, Qt.Unchecked)
-    d._apply()
+    d.apply_btn.click()
     assert "Applied" in d.result.text() and "Every part" in d.result.text()
     assert repository.get_item(db, item_key=keys[0])["item_type"] == "mark_scheme"
     assert repository.get_item(db, item_key=keys[2])["review_status"] != "retired"
