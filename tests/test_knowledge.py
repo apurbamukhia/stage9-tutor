@@ -22,20 +22,33 @@ def qapp():
 
 
 def _text_pdf(path, pages):
-    from PySide6.QtGui import QFont, QPageSize, QPainter, QPdfWriter
-    w = QPdfWriter(str(path))
-    w.setPageSize(QPageSize(QPageSize.A4))
-    w.setResolution(150)
-    p = QPainter(w)
-    f = QFont()
-    f.setPointSize(12)
-    p.setFont(f)
-    for i, lines in enumerate(pages):
-        if i:
-            w.newPage()
-        for j, line in enumerate(lines):
-            p.drawText(80, 100 + j * 40, line)
-    p.end()
+    """A small PDF with a real text layer in a standard font (Helvetica), written by hand so the text can
+    be extracted the same way on every system (Qt's PDF writer embeds fonts differently on Windows)."""
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>", None, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    kids = []
+    for lines in pages:
+        ops = ["BT", "/F1 11 Tf", "14 TL", "60 780 Td"]
+        for line in lines:
+            ops.append("(" + line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ") Tj T*")
+        ops.append("ET")
+        stream = "\n".join(ops)
+        objs.append(f"<< /Length {len(stream.encode())} >>\nstream\n{stream}\nendstream")
+        content_no = len(objs)
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents {content_no} 0 R "
+                    "/Resources << /Font << /F1 3 0 R >> >> >>")
+        kids.append(f"{len(objs)} 0 R")
+    objs[1] = f"<< /Type /Pages /Kids [{' '.join(kids)}] /Count {len(kids)} >>"
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objs, start=1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n{body}\nendobj\n".encode("latin-1")
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(bytes(out))
 
 
 def _library(empty_env, qapp):
