@@ -67,7 +67,7 @@ def _library(empty_env, qapp):
 # ------------------------------------------------------------------ schema
 def test_schema_v2_adds_tables_only(empty_env):
     db, _, _ = empty_env
-    assert db.repo.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert db.repo.execute("PRAGMA user_version").fetchone()[0] >= 2
     names = {r[0] for r in db.repo.execute("SELECT name FROM sqlite_master WHERE type IN ('table','view')")}
     for t in ("page_texts", "doc_nodes", "tag_facets", "tags", "entity_tags", "concepts", "kg_edges", "chunks",
               "doc_fingerprints", "pipeline_runs", "decisions", "rules", "kg_edges_all"):
@@ -92,7 +92,7 @@ def test_upgrade_from_v1_keeps_data_and_backs_up(tmp_path):
     db.open(pre_migration_backup=lambda: called.append(True))
     try:
         assert called, "a backup must be taken before migrating existing data"
-        assert db.repo.execute("PRAGMA user_version").fetchone()[0] == 2
+        assert db.repo.execute("PRAGMA user_version").fetchone()[0] == Database.REPO_TARGET
         assert db.repo.execute("SELECT title FROM sources").fetchone()[0] == "Old book"
     finally:
         db.close()
@@ -198,7 +198,7 @@ def test_delete_source_removes_its_knowledge(empty_env, qapp):
     pipeline.prepare_all(db, paths, ocr_available=False)
     db.repo.execute("INSERT INTO kg_edges(from_type, from_ref, relation, to_type, to_ref, created_at, updated_at) "
                     "VALUES ('source', ?, 'mark_scheme_for', 'source', 'SRC-X', 'x', 'x')", (a["source_key"],))
-    repository.delete_source(db, paths, a["source_id"])
+    repository.delete_source(db, paths, a["source_id"], reason="test")
     rev = a["revision_id"]
     for t in ("page_texts", "chunks", "doc_fingerprints", "pipeline_runs"):
         assert db.repo.execute(f"SELECT COUNT(*) FROM {t} WHERE revision_id=?", (rev,)).fetchone()[0] == 0

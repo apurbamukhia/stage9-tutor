@@ -12,6 +12,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+from datetime import datetime
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -23,6 +24,10 @@ ROLES = ["curriculum", "teaching_material", "question", "mark_scheme", "other"]
 SOURCE_TYPES = ["official_framework", "official_mark_scheme", "past_paper", "scheme_of_work",
                 "textbook", "worksheet", "other"]
 BLOOM_LEVELS = ["remember", "understand", "apply", "analyse", "evaluate", "create"]
+# v0.12.0: who wrote a source or item (decision 29 Nov 2026, point 7)
+ORIGINS = {"official": "Official Cambridge", "school": "School-created", "ai_generated": "AI-generated practice",
+           "unknown": "Not known yet"}
+LINK_TYPES = ("mark_scheme", "examiner_guidance", "solution", "derived_from")
 
 
 class RepositoryError(ValueError):
@@ -193,6 +198,8 @@ def import_file(db: Database, paths: Paths, settings: Settings, file_path: Path,
                  meta.get("resource_role") or "teaching_material", meta.get("source_type") or "other",
                  meta.get("edition") or None, meta.get("publication_date") or None,
                  meta.get("year") or None, meta.get("paper") or None, ts, ts)).lastrowid
+            if meta.get("origin") in ORIGINS and _has_v3(db):        # v0.12.0
+                conn.execute("UPDATE sources SET origin=? WHERE source_id=?", (meta["origin"], source_id))
             rev_no = 1
             outcome = "new"
         dest_dir = paths.sources / source_key
@@ -715,10 +722,82 @@ def set_source_status(db: Database, source_id: int, *, verification: str | None 
 def update_source_meta(db: Database, source_id: int, meta: dict) -> None:
     allowed = ["title", "subject_code", "resource_role", "source_type", "edition", "publication_date", "year", "paper"]
     sets = [(k, meta[k] or None) for k in allowed if k in meta]
+    if "origin" in meta and _has_v3(db):
+        if (meta["origin"] or "unknown") not in ORIGINS:
+            raise RepositoryError(f"Unknown origin {meta['origin']}")
+        sets.append(("origin", meta["origin"] or "unknown"))
     if not sets:
         return
     db.repo.execute(f"UPDATE sources SET {', '.join(k + '=?' for k, _ in sets)}, updated_at=? WHERE source_id=?",
                     [v for _, v in sets] + [now_iso(), source_id])
+
+
+# ------------------------------------------------------- v0.12.0: question bank
+def _has_v3(db: Database) -> bool:
+    return bool(db.repo.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='change_log'").fetchone())
+
+
+def item_origin(db: Database, item_key: str) -> str:
+    """Who wrote the item: its own origin, else its source's."""
+    r = db.repo.execute("SELECT i.origin, s.origin AS source_origin FROM content_items i "
+                        "LEFT JOIN sources s ON s.source_id=i.source_id WHERE i.item_key=? AND i.is_current=1",
+                        (item_key,)).fetchone()
+    if not r:
+        raise RepositoryError("Item not found.")
+    return r["origin"] or r["source_origin"] or "unknown"
+
+
+def set_item_origin(db: Database, item_key: str, origin: str | None) -> None:
+    """Set the origin on every revision of an item (None = same as its source)."""
+    if origin is not None and origin not in ORIGINS:
+        raise RepositoryError(f"Unknown origin {origin}")
+    db.repo.execute("UPDATE content_items SET origin=?, updated_at=? WHERE item_key=?", (origin, now_iso(), item_key))
+
+
+def link_items(db: Database, from_key: str, to_key: str, link_type: str, set_by: str = "human",
+               status: str | None = None, evidence: str | None = None) -> None:
+    """Link a question to its mark scheme / examiner guidance / solution, or AI practice to what it was made from.
+    Linking again only upgrades the status; links are never silently replaced."""
+    if link_type not in LINK_TYPES:
+        raise RepositoryError(f"Unknown link type {link_type}")
+    if from_key == to_key:
+        raise RepositoryError("An item cannot be linked to itself.")
+    for k in (from_key, to_key):
+        if not db.repo.execute("SELECT 1 FROM content_items WHERE item_key=? LIMIT 1", (k,)).fetchone():
+            raise RepositoryError(f"Item {k} not found.")
+    status = status or ("verified" if set_by == "human" else "proposed")
+    db.repo.execute(
+        "INSERT INTO item_links(from_item_key, to_item_key, link_type, status, set_by, evidence, created_at) "
+        "VALUES (?,?,?,?,?,?,?) ON CONFLICT(from_item_key, to_item_key, link_type) DO UPDATE SET "
+        "status=CASE WHEN excluded.status='verified' THEN 'verified' ELSE item_links.status END",
+        (from_key, to_key, link_type, status, set_by, evidence, now_iso()))
+
+
+def links_for(db: Database, item_key: str) -> list[dict]:
+    """Every link from or to an item (rejected ones left out), with the other item's type and label."""
+    rows = db.repo.execute(
+        "SELECT l.*, CASE WHEN l.from_item_key=? THEN l.to_item_key ELSE l.from_item_key END AS other_key, "
+        "CASE WHEN l.from_item_key=? THEN 'out' ELSE 'in' END AS direction FROM item_links l "
+        "WHERE (l.from_item_key=? OR l.to_item_key=?) AND l.status!='rejected' ORDER BY l.link_type, l.link_id",
+        (item_key, item_key, item_key, item_key)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def log_change(db: Database, action: str, entity_type: str, entity_ref: str, reason: str,
+               confirmed_by: str = "", backup_file: str | None = None, details: dict | None = None) -> None:
+    """Record a deletion or overwrite. A reason is always required (decision 29 Nov 2026, point 1)."""
+    if not (reason or "").strip():
+        raise RepositoryError("A reason is required before anything is deleted or overwritten.")
+    db.repo.execute(
+        "INSERT INTO change_log(action, entity_type, entity_ref, reason, confirmed_by, backup_file, details_json, "
+        "created_at) VALUES (?,?,?,?,?,?,?,?)",
+        (action, entity_type, entity_ref, reason.strip(), confirmed_by or None, backup_file,
+         json.dumps(details, ensure_ascii=False, default=str) if details else None, now_iso()))
+
+
+def change_history(db: Database, entity_ref: str | None = None) -> list[dict]:
+    q = "SELECT * FROM change_log" + (" WHERE entity_ref=?" if entity_ref else "") + " ORDER BY change_id DESC"
+    return [dict(r) for r in db.repo.execute(q, (entity_ref,) if entity_ref else ())]
 
 
 def source_usage(db: Database, source_id: int) -> dict:
@@ -748,7 +827,8 @@ def source_usage(db: Database, source_id: int) -> dict:
     return out
 
 
-def delete_source(db: Database, paths: Paths, source_id: int) -> dict:
+def delete_source(db: Database, paths: Paths, source_id: int, reason: str = "", confirmed_by: str = "",
+                  backup_file: str | None = None) -> dict:
     """Permanently delete one uploaded source and everything that belongs only to it:
     its file revisions and stored originals, extracted passages, questions, mark schemes,
     objective mappings, notes, verification history, import runs and flags.
@@ -756,11 +836,28 @@ def delete_source(db: Database, paths: Paths, source_id: int) -> dict:
     Other sources are untouched (a source that named this one as its replacement just
     loses that link). Student evidence is kept: each evidence record already holds its own
     copy of the question text and marks, so scores and history do not change."""
+    v3 = _has_v3(db)
+    if v3 and not (reason or "").strip():
+        # v0.12.0: nothing in the master library is removed without a confirmed reason (29 Nov 2026, point 1)
+        raise RepositoryError("A reason is required before a source is deleted.")
     usage = source_usage(db, source_id)
     skey = usage["source_key"]
     keys = [r[0] for r in db.repo.execute("SELECT DISTINCT item_key FROM content_items WHERE source_id=?", (source_id,))]
     revs = [r[0] for r in db.repo.execute("SELECT revision_id FROM source_revisions WHERE source_id=?", (source_id,))]
+    folder = paths.sources / skey
+    kept = None
+    if folder.exists():
+        # v0.12.0: the original file is kept, not erased: it moves to preserved\deleted-sources
+        kept = paths.preserved / "deleted-sources" / f"{skey}-{datetime.now():%Y%m%d-%H%M%S}"
     with db.tx(db.repo):
+        if v3:
+            log_change(db, "delete_source", "source", skey, reason, confirmed_by, backup_file,
+                       {"title": usage["title"], "usage": usage, "item_keys": keys,
+                        "original_kept_at": str(kept) if kept else None})
+            if keys:
+                kq = ",".join("?" * len(keys))
+                db.repo.execute(f"DELETE FROM item_links WHERE from_item_key IN ({kq}) OR to_item_key IN ({kq})",
+                                keys + keys)
         db.repo.execute("UPDATE sources SET superseded_by=NULL WHERE superseded_by=?", (source_id,))
         if keys:
             q = ",".join("?" * len(keys))
@@ -785,9 +882,12 @@ def delete_source(db: Database, paths: Paths, source_id: int) -> dict:
             db.repo.execute(f"DELETE FROM upload_records WHERE revision_id IN ({rq})", revs)
         db.repo.execute("DELETE FROM source_revisions WHERE source_id=?", (source_id,))
         db.repo.execute("DELETE FROM sources WHERE source_id=?", (source_id,))
-    folder = paths.sources / skey
-    if folder.exists():
-        shutil.rmtree(folder, ignore_errors=True)
+    if kept is not None:
+        try:
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(folder), str(kept))
+        except OSError:
+            pass
     try:
         db.log_app_event("repository_source_deleted",
                          f"{skey} '{usage['title']}': {usage['items']} items, {usage['passages']} passages, "

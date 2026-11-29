@@ -52,7 +52,8 @@ def guess_meta(filename: str) -> dict:
     title = re.sub(r"[_]+", " ", Path(filename).stem)
     title = re.sub(r"\s+", " ", title).strip()
     return {"title": title, "subject_code": subject, "resource_role": role, "source_type": stype,
-            "year": int(year.group(1)) if year else None}
+            "year": int(year.group(1)) if year else None,
+            "origin": "official" if official else "unknown"}     # v0.12.0: AI confirms later (0.14)
 
 
 def import_many(db: Database, paths: Paths, settings: Settings, files: list[tuple[Path, dict]],

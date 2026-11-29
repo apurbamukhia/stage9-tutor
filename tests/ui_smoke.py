@@ -244,6 +244,8 @@ dd.show()
 app.processEvents()
 assert not dd.ok.isEnabled()
 dd.confirm.setText("DELETE")
+assert not dd.ok.isEnabled()          # v0.12.0: a reason is required as well
+dd.why.setPlainText("Uploaded twice by mistake")
 assert dd.ok.isEnabled()
 dd.grab().save(str(out / "v020_delete_dialog.png"))
 dd.close()

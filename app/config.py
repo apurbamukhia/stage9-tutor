@@ -18,12 +18,25 @@ from app import edition as _edition
 # v0.11.0: two products from one code base - Stage 9 Tutor (Student) and Stage 9 Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.11.1"
+APP_VERSION = "0.12.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.12.0": [
+        "The library is now a permanent question bank. Every question and mark scheme you already have is kept, "
+        "with the same ID it always had.",
+        "Each book, paper or worksheet can say who wrote it: official Cambridge, school-created or AI-generated "
+        "practice (Library > Repository > More actions > Written by).",
+        "Room for what comes next: links from questions to their mark schemes and examiner guidance, and "
+        "diagrams, graphs, tables and equations taken from the pages.",
+        "Nothing is removed without your reason: deleting a source always makes a backup first, keeps the "
+        "original file, and records why in a change log. The same applies when the Studio installs content "
+        "over changes that were never published.",
+        "New on the Studio: Library > Repository > More actions > Check library against Drive. It shows how every "
+        "original stands next to Drive and changes nothing.",
+    ],
     "0.11.1": [
         "The mode button at the bottom of the sidebar is gone in both apps: each app has one fixed mode. "
         "Demo data is still in Settings > Data.",

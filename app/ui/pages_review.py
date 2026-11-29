@@ -17,7 +17,8 @@ from app.core import curriculum, repository, sessions
 from app.core.repository import BLOOM_LEVELS, ROLES, SOURCE_TYPES
 from app.ui.pages_progress import SessionDialog, subject_combo
 from app.ui.widgets import (AppContext, Page, Table, TextDialog, ask, banner, button, card, clear_layout, panel,
-                            background_extractor, copy_to_clipboard, hrow, info, label, show_error, warn)
+                            background_extractor, copy_to_clipboard, hrow, info, label, run_responsive, show_error,
+                            warn)
 
 
 def reviewer_box(ctx) -> QLineEdit:
@@ -431,6 +432,10 @@ class ImportDialog(QDialog):
         self.role.addItems(ROLES)
         self.stype = QComboBox()
         self.stype.addItems(SOURCE_TYPES)
+        self.origin = QComboBox()            # v0.12.0: official Cambridge, school or AI-generated
+        for k, t in repository.ORIGINS.items():
+            self.origin.addItem(t, k)
+        self.origin.setCurrentIndex(self.origin.findData("unknown"))
         self.edition = QLineEdit()
         self.edition.setPlaceholderText("e.g. 2nd edition / v2.0 - leave blank if unknown")
         self.pub = QLineEdit()
@@ -442,7 +447,7 @@ class ImportDialog(QDialog):
         form.addRow("File", label(str(path)))
         if not revision_of:
             for k, w in (("Title", self.title), ("Subject", self.subject), ("Role", self.role), ("Source type", self.stype),
-                         ("Edition / version", self.edition), ("Publication date", self.pub), ("Exam year", self.year),
+                         ("Written by", self.origin), ("Edition / version", self.edition), ("Publication date", self.pub), ("Exam year", self.year),
                          ("Paper", self.paper)):
                 form.addRow(k, w)
         form.addRow("", self.retain)
@@ -459,7 +464,7 @@ class ImportDialog(QDialog):
                 "resource_role": self.role.currentText(), "source_type": self.stype.currentText(),
                 "edition": self.edition.text().strip(), "publication_date": self.pub.text().strip(),
                 "year": int(y) if y.isdigit() else None, "paper": self.paper.text().strip(),
-                "retain_original": self.retain.isChecked()}
+                "origin": self.origin.currentData(), "retain_original": self.retain.isChecked()}
 
 
 VER_CHIP = {"verified": "confirmed", "usable": "provisional", "unverified": "not_started", "rejected": "needs_review"}
@@ -589,6 +594,9 @@ class RepositoryPage(Page):
         menu.addAction("Notes...", self._notes)
         menu.addAction("Add question...", self._add_q)
         menu.addSeparator()
+        org = menu.addMenu("Written by")       # v0.12.0
+        for k, t in repository.ORIGINS.items():
+            org.addAction(t, lambda o=k: self._set_origin(o))
         ver = menu.addMenu("Set verification")
         for status in ("verified", "usable", "unverified", "rejected"):
             ver.addAction(status.capitalize(), lambda st=status: self._set_ver_to(st))
@@ -598,6 +606,8 @@ class RepositoryPage(Page):
         menu.addAction("Reactivate", self._reactivate)
         menu.addSeparator()
         menu.addAction("Delete permanently...", self._delete)
+        menu.addSeparator()
+        menu.addAction("Check library against Drive...", self._check_drive)   # v0.12.0, read-only
         more.setMenu(menu)
         # v0.4.0: several files at once (or drag files onto this page), then one queue for the AI work.
         self.process_btn = button("Process with AI", "Primary", lambda: self._process(False),
@@ -918,20 +928,53 @@ class RepositoryPage(Page):
         d = DeleteSourceDialog(self, usage)
         if not d.exec():
             return
-        if d.backup_first.isChecked():
-            from app.core import backup
-            try:
-                backup.create_backup(self.ctx.db, self.ctx.paths, self.ctx.settings, "pre-delete")
-            except Exception as exc:
-                show_error(self, "The safety backup failed, so nothing was deleted.", exc)
-                return
+        # v0.12.0: a safety backup is always made first, and the reason is recorded in the change log
+        from app.core import backup
         try:
-            repository.delete_source(self.ctx.db, self.ctx.paths, r["source_id"])
+            bfile = backup.create_backup(self.ctx.db, self.ctx.paths, self.ctx.settings, "pre-delete")
+        except Exception as exc:
+            show_error(self, "The safety backup failed, so nothing was deleted.", exc)
+            return
+        try:
+            repository.delete_source(self.ctx.db, self.ctx.paths, r["source_id"], reason=d.reason(),
+                                     confirmed_by=self.ctx.settings.get("display_name") or "",
+                                     backup_file=str(bfile))
         except Exception as exc:
             show_error(self, "The source could not be deleted. Nothing was changed.", exc)
             return
-        info(self, "Deleted", f"'{usage['title']}' and its data were permanently deleted. Other sources were not changed.")
+        info(self, "Deleted", f"'{usage['title']}' was removed from the library. A backup was made first "
+             f"({bfile.name}), the original file was kept in the preserved folder, and your reason was "
+             "recorded. Other sources were not changed.")
         self.ctx.notify("repository")
+
+    def _set_origin(self, origin: str):
+        r = self._sel()
+        if not r:
+            return
+        try:
+            repository.update_source_meta(self.ctx.db, r["source_id"], {"origin": origin})
+        except Exception as exc:  # noqa: BLE001
+            show_error(self, "Could not be saved.", exc)
+            return
+        self.ctx.notify("repository")
+
+    def _check_drive(self, deep: bool = False):
+        """v0.12.0: read-only check of every original against the Drive master folder."""
+        from app.core import content, reconcile
+        folder = content.config(self.ctx.settings)["folder"]
+        problem = content.folder_problem(folder)
+        if problem:
+            warn(self, "Check library against Drive", problem)
+            return
+        try:
+            chk = reconcile.plan(self.ctx.db, self.ctx.paths.root, folder, deep=deep)
+            run_responsive(reconcile.scan, chk, busy_text="Checking the library against Drive...", parent=self,
+                           with_progress=True)
+            report = reconcile.write_report(chk, self.ctx.paths.exports)
+        except Exception as exc:  # noqa: BLE001
+            show_error(self, "The check could not be finished. Nothing was changed.", exc)
+            return
+        DriveCheckDialog(self, chk, report).exec()
 
     def _add_q(self):
         r = self.table.selected_payload()
@@ -979,21 +1022,67 @@ class DeleteSourceDialog(QDialog):
             lines.append(f"<br><br>{usage['replaces_others']} archived source(s) name this one as their replacement; that "
                          "link will be cleared.")
         lines.append("<br><br>To keep it but stop using it, choose <i>Archive</i> or <i>Deactivate</i> instead.")
+        lines.append("<br><br>A safety backup is always made first, and the original file is kept in the "
+                     "preserved folder.")
         v.addWidget(banner("".join(lines), "err"))
-        self.backup_first = QCheckBox("Make a safety backup first (recommended)")
-        self.backup_first.setChecked(True)
-        v.addWidget(self.backup_first)
+        v.addWidget(QLabel("<b>Why must it be deleted?</b> (required - kept in the change log)"))
+        self.why = QPlainTextEdit()
+        self.why.setPlaceholderText("For example: the same book was uploaded twice; keep the newer copy.")
+        self.why.setMaximumHeight(90)
+        v.addWidget(self.why)
         self.confirm = QLineEdit()
         self.confirm.setPlaceholderText("Type DELETE to confirm")
         v.addWidget(self.confirm)
         bb = QDialogButtonBox(QDialogButtonBox.Cancel)
         self.ok = bb.addButton("Delete permanently", QDialogButtonBox.AcceptRole)
         self.ok.setEnabled(False)
-        self.confirm.textChanged.connect(lambda t: self.ok.setEnabled(t.strip() == "DELETE"))
+        check = lambda: self.ok.setEnabled(self.confirm.text().strip() == "DELETE" and bool(self.reason()))  # noqa: E731
+        self.confirm.textChanged.connect(check)
+        self.why.textChanged.connect(check)
         self.ok.clicked.connect(self.accept)
         bb.rejected.connect(self.reject)
         v.addWidget(bb)
         v.addStretch(1)
+
+    def reason(self) -> str:
+        return self.why.toPlainText().strip()
+
+
+class DriveCheckDialog(QDialog):
+    """v0.12.0: the result of the read-only library check. Problems first; nothing can be changed from here."""
+
+    def __init__(self, page, chk, report: Path):
+        super().__init__(page)
+        from app.core import reconcile
+        self.page, self.report = page, report
+        self.setWindowTitle("Library check against Drive")
+        self.resize(1000, 620)
+        v = QVBoxLayout(self)
+        bad = sum(chk.counts()[k] for k in reconcile.PROBLEMS)
+        v.addWidget(banner(esc(reconcile.summary_text(chk)).replace("\n", "<br>"), "warn" if bad else "ok"))
+        self.table = Table(["Status", "Title", "Rev", "Questions", "Mark schemes", "What it means"], stretch=5)
+        rows = sorted(chk.rows, key=lambda r: (r.status not in reconcile.PROBLEMS, r.status != "only_here",
+                                               r.title.lower()))
+        data = [[reconcile.STATUS[r.status][0], r.title, r.revision_no or "-", r.questions, r.mark_schemes,
+                 reconcile.STATUS[r.status][1] + (f" ({r.note})" if r.note else "")] for r in rows]
+        data += [[reconcile.STATUS["unknown_in_drive"][0], Path(x).name, "-", "", "",
+                  reconcile.STATUS["unknown_in_drive"][1]] for x in chk.extra]
+        self.table.fill(data, rows + chk.extra)
+        v.addWidget(self.table, 1)
+        deep = button("Check byte for byte (slower)", None, self._deep,
+                      "Also compares the contents of every file, not only its size. Drive may download files.")
+        deep.setVisible(not chk.deep)
+        v.addLayout(hrow(button("Open report", None, self._open, str(report)), deep, None,
+                         button("Close", "Primary", self.accept)))
+
+    def _open(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.report)))
+
+    def _deep(self):
+        self.accept()
+        self.page._check_drive(deep=True)
 
 
 class SourceItemsDialog(QDialog):

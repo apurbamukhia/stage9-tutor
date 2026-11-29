@@ -86,6 +86,7 @@ class BatchImportDialog(QDialog):
                             "resource_role": role.currentText(), "source_type": stype.currentText(),
                             "edition": self.edition.text().strip(), "publication_date": "",
                             "year": int(y) if y.isdigit() else None, "paper": "",
+                            "origin": batch.guess_meta(f.name)["origin"],      # v0.12.0
                             "retain_original": self.retain.isChecked()}))
         return out
 

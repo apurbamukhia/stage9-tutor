@@ -421,6 +421,75 @@ CREATE VIEW kg_edges_all AS
     SELECT from_type, from_ref, relation, to_type, to_ref, confidence, evidence, evidence_page, status, set_by, 'kg_edges'
       FROM kg_edges;
 """),
+    # v0.12.0: the permanent question bank (decisions of 29 Nov 2026). New columns and tables only; nothing
+    # existing is changed or removed. Every question and mark scheme already stored keeps its item_key.
+    #   origin       who wrote it: official Cambridge, the school, or AI-generated practice (unknown until known).
+    #                On items NULL means "same as its source".
+    #   item_links   question -> mark scheme / examiner guidance / worked solution, and AI practice -> the
+    #                material it was made from. Keys, not ids, so links survive corrections (new revisions).
+    #   item_assets  diagrams, graphs, tables and equations taken from the original pages.
+    #   change_log   every deletion or overwrite: what, why (required), who confirmed, which backup holds it.
+    (3, r"""
+ALTER TABLE sources ADD COLUMN origin TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (origin IN ('official','school','ai_generated','unknown'));
+ALTER TABLE content_items ADD COLUMN origin TEXT
+    CHECK (origin IS NULL OR origin IN ('official','school','ai_generated','unknown'));
+UPDATE sources SET origin = 'official' WHERE source_type IN ('official_framework', 'official_mark_scheme');
+
+CREATE TABLE item_links (
+    link_id              INTEGER PRIMARY KEY,
+    from_item_key        TEXT NOT NULL,
+    to_item_key          TEXT NOT NULL,
+    link_type            TEXT NOT NULL
+        CHECK (link_type IN ('mark_scheme','examiner_guidance','solution','derived_from')),
+    status               TEXT NOT NULL DEFAULT 'proposed' CHECK (status IN ('proposed','verified','rejected')),
+    set_by               TEXT NOT NULL DEFAULT 'ai' CHECK (set_by IN ('ai','human','system')),
+    evidence             TEXT,
+    created_at           TEXT NOT NULL,
+    UNIQUE (from_item_key, to_item_key, link_type)
+);
+CREATE INDEX idx_links_from ON item_links(from_item_key, link_type);
+CREATE INDEX idx_links_to ON item_links(to_item_key, link_type);
+
+CREATE TABLE item_assets (
+    asset_id             INTEGER PRIMARY KEY,
+    asset_key            TEXT NOT NULL UNIQUE,
+    item_key             TEXT,
+    source_id            INTEGER REFERENCES sources(source_id) ON DELETE SET NULL,
+    revision_id          INTEGER REFERENCES source_revisions(revision_id) ON DELETE SET NULL,
+    kind                 TEXT NOT NULL CHECK (kind IN ('diagram','graph','table','equation','image')),
+    page_ref             TEXT,
+    bbox                 TEXT,
+    stored_path          TEXT,
+    content              TEXT,
+    content_format       TEXT CHECK (content_format IS NULL OR content_format IN ('latex','markdown','text')),
+    description          TEXT,
+    provenance           TEXT NOT NULL DEFAULT 'ai_proposed'
+        CHECK (provenance IN ('source_extracted','ai_proposed','human_entered')),
+    created_at           TEXT NOT NULL
+);
+CREATE INDEX idx_assets_item ON item_assets(item_key);
+
+CREATE TABLE change_log (
+    change_id            INTEGER PRIMARY KEY,
+    action               TEXT NOT NULL,
+    entity_type          TEXT NOT NULL,
+    entity_ref           TEXT NOT NULL,
+    reason               TEXT NOT NULL CHECK (length(trim(reason)) > 0),
+    confirmed_by         TEXT,
+    backup_file          TEXT,
+    details_json         TEXT,
+    created_at           TEXT NOT NULL
+);
+CREATE INDEX idx_change_entity ON change_log(entity_type, entity_ref);
+
+INSERT OR IGNORE INTO item_links(from_item_key, to_item_key, link_type, status, set_by, evidence, created_at)
+    SELECT DISTINCT q.item_key, m.item_key, 'mark_scheme', 'proposed', 'system',
+           'Extracted together (same bundle)', datetime('now')
+      FROM content_items q JOIN content_items m ON m.bundle_key = q.bundle_key AND m.is_current = 1
+     WHERE q.is_current = 1 AND q.bundle_key IS NOT NULL
+       AND q.item_type = 'question' AND m.item_type = 'mark_scheme';
+"""),
 ]
 
 # v0.9.0: full-text index over knowledge chunks (heading, text, AI summary, keywords, tags).

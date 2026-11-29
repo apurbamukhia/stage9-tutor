@@ -41,7 +41,7 @@ DEFAULTS = {"role": "standalone", "folder": "", "installed_version": 0, "install
             "fingerprint": None, "last_check": None, "skipped": 0, "auto_publish": True}
 PACK_RE = re.compile(r"^stage9-content-v(\d{4,})\.zip$")
 # Rows written on a student computer that must survive installing a new pack.
-LOCAL_TABLES = ("retrieval_log", "error_log", "config_audit")
+LOCAL_TABLES = ("retrieval_log", "error_log", "config_audit", "change_log")   # change_log: v0.12.0
 
 
 class ContentError(Exception):
@@ -417,14 +417,19 @@ def run_install_files(job: InstallJob, progress=None) -> InstallJob:
     return job
 
 
-def _carry_over(old: sqlite3.Connection, new_path: Path) -> int:
-    """Copy rows of LOCAL_TABLES that are not in the new repository (matched on every column but the id)."""
+def _carry_over(old: sqlite3.Connection, new_path: Path, leftovers: dict | None = None) -> int:
+    """Copy rows of LOCAL_TABLES that are not in the new repository (matched on every column but the id).
+    Tables the new file does not have yet (an older pack) go into leftovers, to add after it is upgraded."""
     new = sqlite3.connect(str(new_path))
     moved = 0
     try:
         for table in LOCAL_TABLES:
             cols = [r[1] for r in old.execute(f"PRAGMA table_info({table})")][1:]
             if not cols:
+                continue
+            if not new.execute(f"PRAGMA table_info({table})").fetchall():
+                if leftovers is not None:
+                    leftovers[table] = (cols, [tuple(r) for r in old.execute(f"SELECT {','.join(cols)} FROM {table}")])
                 continue
             have = {tuple(r) for r in new.execute(f"SELECT {','.join(cols)} FROM {table}")}
             rows = [tuple(r) for r in old.execute(f"SELECT {','.join(cols)} FROM {table}")]
@@ -437,15 +442,33 @@ def _carry_over(old: sqlite3.Connection, new_path: Path) -> int:
     return moved
 
 
-def apply_install(db: Database, paths: Paths, settings: Settings, job: InstallJob, earlier: bool = False) -> dict:
-    """Main-thread part: back up, keep this computer's own log rows, swap the repository, update the curriculum."""
+def apply_install(db: Database, paths: Paths, settings: Settings, job: InstallJob, earlier: bool = False,
+                  reason: str = "", confirmed_by: str = "") -> dict:
+    """Main-thread part: back up, keep this computer's own log rows, swap the repository, update the curriculum.
+
+    v0.12.0: on the Studio, replacing changes that were never published needs a reason (decision 29 Nov 2026,
+    point 1); it is written to the change log together with the backup that still holds those changes."""
     from app.core import backup, curriculum
     if db.demo:
         raise ContentError("Switch to your real data in Settings before installing content.")
+    overwrites = role(settings) == "studio" and unpublished_changes(db, settings)
+    if overwrites and not (reason or "").strip():
+        raise ContentError("This computer has library changes that were never published. Installing would replace "
+                           "them, so a reason is required first.")
     try:
         bk = backup.create_backup(db, paths, settings, "pre-content")
-        carried = _carry_over(db.repo, job.repo_file)
+        leftovers: dict = {}
+        carried = _carry_over(db.repo, job.repo_file, leftovers)
         db.replace_repository(job.repo_file)
+        for table, (cols, rows) in leftovers.items():
+            have = [r[1] for r in db.repo.execute(f"PRAGMA table_info({table})")]
+            if have and rows and set(cols) <= set(have):
+                db.repo.executemany(f"INSERT INTO {table}({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", rows)
+                carried += len(rows)
+        if overwrites:
+            from app.core import repository
+            repository.log_change(db, "replace_library", "content_pack", f"v{job.pack.version}", reason, confirmed_by,
+                                  str(bk), {"earlier": earlier})
         stats = {}
         cur = job.curriculum or {}
         if cur.get("subjects"):

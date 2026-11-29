@@ -51,7 +51,7 @@ def test_1_upload_then_delete_permanently(env, tmp_path):
 
     usage = repository.source_usage(db, gone["source_id"])
     assert usage["items"] == 1 and usage["mappings"] == 1 and usage["replaces_others"] == 1
-    repository.delete_source(db, paths, gone["source_id"])
+    repository.delete_source(db, paths, gone["source_id"], reason="test")
 
     assert not db.repo.execute("SELECT 1 FROM sources WHERE source_id=?", (gone["source_id"],)).fetchone()
     for table in ("content_items", "source_revisions"):
@@ -78,7 +78,7 @@ def test_1b_delete_keeps_student_history(env):
     src = repository.list_sources(db)[0]       # demo question set used in the session
     usage = repository.source_usage(db, src["source_id"])
     assert usage["evidence_uses"] == 3 and usage["sessions"] == 1
-    repository.delete_source(db, paths, src["source_id"])
+    repository.delete_source(db, paths, src["source_id"], reason="test")
     from app.core import scoring
     scoring.recompute_all(db, curriculum.get_student(db)["student_id"])
     after = curriculum.objective(db, lo_code="DEMO-M1.1")

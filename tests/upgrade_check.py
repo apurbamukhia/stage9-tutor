@@ -100,7 +100,7 @@ def verify():
     assert [s["session_id"] for s in sessions.missing_reports(db)] == [open_sid]
     assert sessions.submit_report(db, settings, open_sid, demo.sample_report(db, open_sid)).accepted
     ws = next(s for s in repository.list_sources(db) if s["title"] == "Forces worksheet")
-    repository.delete_source(db, paths, ws["source_id"])
+    repository.delete_source(db, paths, ws["source_id"], reason="upgrade check")
     assert all(s["title"] != "Forces worksheet" for s in repository.list_sources(db))
     db.close()
     print("UPGRADE OK", info["from"], "->", info["to"], "backup", b.name)

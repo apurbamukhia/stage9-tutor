@@ -319,3 +319,57 @@ def test_student_turned_studio_starts_from_its_installed_pack(tmp_path):
     # a computer already switched with an older version (Jane, 29 Nov) is repaired when settings are read
     content.save(s, role="studio", installed_version=1, based_on=0)
     assert content.config(s)["based_on"] == 1
+
+
+def test_v012_library_check_and_delete_dialogs(tmp_path, monkeypatch):
+    """v0.12.0 screens: the read-only Drive check, and Delete needing a reason (backup always made)."""
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    import app.ui.pages_review as pr
+    master = tmp_path / "master"
+    master.mkdir()
+    win = _window(tmp_path / "studio")
+    shown = {}
+    try:
+        content.save(win.ctx.settings, role="studio", folder=str(master))
+        f = tmp_path / "Worksheet 1.txt"
+        f.write_text("Question 1 simplify 3x + 2x [1]\n" * 3)
+        repository.import_file(win.ctx.db, win.ctx.paths, win.ctx.settings, f, {"title": "Worksheet 1"})
+        win.show_page("repository")
+        rp = win.pages["repository"]
+        rp.refresh()
+        labels = [a.text() for a in rp.more_btn.menu().actions()]
+        assert "Check library against Drive..." in labels
+
+        def fake_exec(dlg):
+            shown["dlg"] = dlg
+            shown["rows"] = [dlg.table.item(r, 0).text() for r in range(dlg.table.rowCount())]
+            if os.environ.get("STAGE9_SHOTS"):
+                dlg.show()
+                QApplication.processEvents()
+                dlg.grab().save(str(Path(os.environ["STAGE9_SHOTS"]) / "v012_drive_check.png"))
+            return 1
+        monkeypatch.setattr(pr.DriveCheckDialog, "exec", fake_exec)
+        rp._check_drive()
+        assert shown["rows"] == ["Not in Drive yet"]
+        assert shown["dlg"].report.exists()
+
+        # Delete: the button stays off until a reason AND the word DELETE are given
+        usage = repository.source_usage(win.ctx.db, repository.list_sources(win.ctx.db)[0]["source_id"])
+        d = pr.DeleteSourceDialog(rp, usage)
+        d.confirm.setText("DELETE")
+        assert not d.ok.isEnabled()
+        d.why.setPlainText("Uploaded twice by mistake")
+        assert d.ok.isEnabled()
+        d.confirm.setText("")
+        assert not d.ok.isEnabled()
+        monkeypatch.setattr(pr.DeleteSourceDialog, "exec", lambda self: (self.why.setPlainText("Uploaded twice"), 1)[1])
+        monkeypatch.setattr(pr, "info", lambda *a, **k: None)
+        rp.table.selectRow(0)
+        rp._sync_cards(0)
+        rp._delete()
+        hist = repository.change_history(win.ctx.db)
+        assert hist and hist[0]["reason"] == "Uploaded twice" and Path(hist[0]["backup_file"]).exists()
+    finally:
+        win.shutdown()
+        import faulthandler
+        faulthandler.cancel_dump_traceback_later()

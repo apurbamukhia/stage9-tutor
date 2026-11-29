@@ -324,6 +324,16 @@ def install_flow(parent, ctx, pack, earlier: bool = False) -> bool:
              "\n\nA backup is made first.")
     if not ask(parent, "Install content", text, "Install"):
         return False
+    reason = ""
+    if studio and content.unpublished_changes(db, s):
+        # v0.12.0: replacing unpublished library work needs a reason, kept in the change log
+        from PySide6.QtWidgets import QInputDialog
+        reason, ok = QInputDialog.getMultiLineText(
+            parent, "Why replace the unpublished changes?",
+            "These library changes were never published. They stay in the backup made first.\n"
+            "Why should they be replaced? (required - kept in the change log)")
+        if not ok or not reason.strip():
+            return False
     session = getattr(parent.window(), "pages", {}).get("session") if parent else None
     try:
         if session is not None and session.has_open_session():
@@ -334,7 +344,8 @@ def install_flow(parent, ctx, pack, earlier: bool = False) -> bool:
         job = content.InstallJob(pack, Path(content.config(s)["folder"]), ctx.paths.root)
         run_responsive(content.run_install_files, job, busy_text=f"Installing content v{pack.version}...",
                        parent=parent, with_progress=True)
-        res = content.apply_install(db, ctx.paths, s, job, earlier=earlier)
+        res = content.apply_install(db, ctx.paths, s, job, earlier=earlier, reason=reason,
+                                    confirmed_by=s.get("display_name") or "")
     except content.ContentError as exc:
         warn(parent, "Install content", str(exc))
         return False
