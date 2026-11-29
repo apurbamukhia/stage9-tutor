@@ -50,6 +50,11 @@ const badge = (o) => `<span class="badge k-${o.subject}" title="${esc(o.code)} Â
 const tile = (o) => `<span class="tile k-${o.subject}" title="${esc(o.code)} Â· ${esc(o.strand)}">${ic(o.icon, 17, 2)}</span>`;
 const chip = (icon, text, cls = "", title = "") => `<span class="chip ${cls}" ${title ? `title="${esc(title)}"` : ""}>${ic(icon, 14)}${esc(text)}</span>`;
 
+// v0.11.1: Student computers get the curriculum with the content from the Studio, not from the Library.
+const loadCurriculumBtn = () => ((S.shell || {}).role === "student"
+  ? `<button class="btn" data-act="sharing">${ic("cloud", 16, 2)}Get content</button>`
+  : `<button class="btn" data-legacy="curriculum">${ic("upload", 16, 2)}Load curriculum</button>`);
+
 // ------------------------------------------------------------------ menus
 function closeMenus() { document.querySelectorAll(".menu").forEach((m) => m.remove()); }
 function openMenu(anchor, html, above = false) {
@@ -72,12 +77,17 @@ function renderSide() {
   const extra = [];
   if (sh.update) extra.push(`<button class="pill-btn" data-act="update">${ic("spark", 16)}Update ${esc(sh.update)}</button>`);
   if (sh.content) extra.push(`<button class="pill-btn" data-act="content">${ic("cloud", 16)}New content v${esc(sh.content)}</button>`);
-  $("#side").innerHTML = `<div class="brand"><div class="mark">9</div>${esc(sh.app_name || "Stage 9 Tutor")}</div>` +
-    NAV.map(([k, icon, text]) => `<button class="nav ${S.active === k ? "on" : ""}" data-nav="${k}" ${S.active === k ? 'aria-current="page"' : ""}>` +
-      `${ic(icon, 18)}${text}${k === "review" && sh.review ? `<span class="count">${sh.review}</span>` : ""}</button>`).join("") +
-    `<div class="side-gap"></div>${extra.join("")}` +
+  // v0.11.1: Stage 9 Tutor (Student) has no Library - books and sources stay on the Studio.
+  const nav = NAV.filter(([k]) => !(k === "library" && sh.role === "student"));
+  // v0.11.1: the two products have a fixed mode, so the mode/data button is gone (demo data: Settings > Data).
+  const modeBtn = sh.role_fixed ? "" :
     `<button class="mode" data-menu="mode" title="Data and how this computer shares content">${ic(sh.role === "standalone" ? "home" : "cloud", 16, 1.8, `style="color: var(--${sh.demo ? "hlInk" : "good"})"`)}` +
-    `<b>${sh.demo ? "Demo data" : role}</b><span>${sh.content_version ? "v" + sh.content_version : ""}</span>${ic("chev", 14, 2, 'style="transform: rotate(-90deg)"')}</button>` +
+    `<b>${sh.demo ? "Demo data" : role}</b><span>${sh.content_version ? "v" + sh.content_version : ""}</span>${ic("chev", 14, 2, 'style="transform: rotate(-90deg)"')}</button>`;
+  if (sh.role_fixed && sh.demo) extra.push(`<button class="pill-btn" data-nav="settings" title="Demo data is on. Switch back in Settings > Data">${ic("spark", 16)}Demo data</button>`);
+  $("#side").innerHTML = `<div class="brand"><div class="mark">9</div>${esc(sh.app_name || "Stage 9 Tutor")}</div>` +
+    nav.map(([k, icon, text]) => `<button class="nav ${S.active === k ? "on" : ""}" data-nav="${k}" ${S.active === k ? 'aria-current="page"' : ""}>` +
+      `${ic(icon, 18)}${text}${k === "review" && sh.review ? `<span class="count">${sh.review}</span>` : ""}</button>`).join("") +
+    `<div class="side-gap"></div>${extra.join("")}${modeBtn}` +
     `<div class="side-row"><button class="nav grow ${S.active === "settings" ? "on" : ""}" data-nav="settings">${ic("gear", 18)}Settings</button>` +
     `<button class="icon-btn" data-act="theme" aria-label="Switch light or dark" title="Switch light or dark">${ic(document.body.classList.contains("t-light") ? "moon" : "sun", 18)}</button></div>`;
 }
@@ -123,8 +133,8 @@ async function loadToday() {
 function renderToday(d) {
   if (!d.curriculum) {
     return `<div class="page enter"><div><span class="faint small">${esc(d.date)}</span><h1 class="h1 serif">${esc(d.greeting)}.</h1></div>` +
-      `<div class="panel empty">${ic("learn", 34, 1.6)}<b style="font-size: 17px">Load the curriculum to begin</b>` +
-      `<button class="btn" data-legacy="curriculum">${ic("upload", 16, 2)}Load curriculum</button></div></div>`;
+      `<div class="panel empty">${ic("learn", 34, 1.6)}<b style="font-size: 17px">${(S.shell || {}).role === "student" ? "Get the content to begin" : "Load the curriculum to begin"}</b>` +
+      loadCurriculumBtn() + `</div></div>`;
   }
   const todo = d.plan.filter((p) => !p.done), done = d.plan.filter((p) => p.done);
   const first = todo[0];
@@ -213,7 +223,7 @@ function renderLearn(anim = "enter") {
     `<button class="tab ${c === L.subject ? "on" : ""}" role="tab" aria-selected="${c === L.subject}" data-learn-subject="${c}"><span class="dot k-${k}"></span>${n}</button>`).join("");
   if (!d.strands.length) {
     return `<div class="page enter"><div class="tabs" role="tablist">${tabs}</div><div class="panel empty">${ic("learn", 34, 1.6)}<b>No objectives for this subject yet</b>` +
-      `<button class="btn" data-legacy="curriculum">${ic("upload", 16, 2)}Load curriculum</button></div></div>`;
+      loadCurriculumBtn() + `</div></div>`;
   }
   const st = d.strands.find((s) => s.name === L.strand) || d.strands[0];
   const ch = st.chapters.find((c) => c.topic_id === L.topic) || st.chapters[0];

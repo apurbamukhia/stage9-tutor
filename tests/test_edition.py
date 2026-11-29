@@ -103,8 +103,11 @@ def test_student_app_screens(as_edition, qapp, tmp_path, monkeypatch):
         labels = [a.text() for a in win.mode_menu.actions() if a.text()]
         assert "Studio - publishes content" not in labels and "Real data" in labels
         assert not win.groups["review"].tab_visible("verification")
+        # v0.11.1: no mode/data button and no Library in Stage 9 Tutor
+        assert win.mode_btn.isHidden()
+        assert not win.navs["library"].isVisibleTo(win)
         win.show_page("repository")
-        assert not win.pages["repository"].import_btn.isVisibleTo(win.pages["repository"])
+        assert win.current == "settings"
     finally:
         _close(win)
 
@@ -121,6 +124,9 @@ def test_studio_app_screens(as_edition, qapp, tmp_path, monkeypatch):
         assert content.role(win.ctx.settings) == "studio"
         labels = [a.text() for a in win.mode_menu.actions() if a.text()]
         assert "Student - receives content" not in labels
+        # v0.11.1: no mode/data button in Stage 9 Studio either; the Library stays
+        assert win.mode_btn.isHidden()
+        assert not win.navs["library"].isHidden()
     finally:
         _close(win)
 

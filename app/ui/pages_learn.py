@@ -60,10 +60,18 @@ class HomePage(Page):
             self.subtitle_label.setText(f"{datetime.now():%A %d %B}")
             self.subtitle_label.setVisible(True)
             self.start_btn.setVisible(False)
+            from app.core import content
+            if content.role(self.ctx.settings) == "student":   # v0.11.1: the curriculum comes with the content
+                self.dyn.addWidget(empty_state(
+                    "Get the content to begin",
+                    "The objectives, questions and curriculum come from the Studio as a content pack. "
+                    "To look around first, switch to demo data in Settings > Data.",
+                    button("Get content", "Primary", lambda: self.ctx.navigate.emit("settings", None)), "learn"))
+                return
             self.dyn.addWidget(empty_state(
                 "Load the curriculum to begin",
                 "The app needs the official Stage 9 framework objectives before the first session - codes are never "
-                "invented. To look around first, switch to demo data with the button at the bottom left.",
+                "invented. To look around first, switch to demo data in Settings > Data.",
                 button("Load curriculum", "Primary", lambda: self.ctx.navigate.emit("curriculum", None)), "learn"))
             return
         self.start_btn.setVisible(True)

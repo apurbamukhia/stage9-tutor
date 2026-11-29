@@ -18,12 +18,18 @@ from app import edition as _edition
 # v0.11.0: two products from one code base - Stage 9 Tutor (Student) and Stage 9 Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.11.0"
+APP_VERSION = "0.11.1"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.11.1": [
+        "The mode button at the bottom of the sidebar is gone in both apps: each app has one fixed mode. "
+        "Demo data is still in Settings > Data.",
+        "Stage 9 Tutor no longer shows the Library. The curriculum and questions arrive with the content from the "
+        "Studio (Get content).",
+    ],
     "0.11.0": [
         "Two apps from now on. Stage 9 Tutor is the learner's app: it is always a Student computer and no longer "
         "contains the Studio's tools. Stage 9 Studio is a separate app for the Studio computer only.",

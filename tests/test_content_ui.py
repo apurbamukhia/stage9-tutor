@@ -106,12 +106,15 @@ def test_studio_publishes_and_student_installs_through_the_screens(tmp_path, qui
     assert curriculum.curriculum_loaded(tdb)
     assert not student.content_btn.isVisibleTo(student)
 
-    # Student computers only look: no import / process / editing, no verification queue
+    # v0.11.1: Student computers have no Library at all; asking for it opens Settings (shared content)
+    assert not student.navs["library"].isVisibleTo(student)
     student.show_page("repository")
+    assert student.current == "settings"
+    # the page itself still refuses changes if it is ever shown on a Student computer
     rp = student.pages["repository"]
-    assert not rp.import_btn.isVisibleTo(student) and rp.locked_note.isVisibleTo(student)
+    rp.refresh()
+    assert rp.import_btn.isHidden() and not rp.locked_note.isHidden()
     assert rp.cards.count() == 1
-    _shot(student, "content_student_repository")
     student.show_page("verification")
     assert not student.pages["verification"].actions.isVisibleTo(student)
     assert student._review_counts()["verification"] == 0

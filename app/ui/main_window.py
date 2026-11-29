@@ -218,7 +218,7 @@ class MainWindow(QMainWindow):
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(0)
         self.demo_bar = QLabel("You are looking at demo data: invented practice records kept apart from your real ones. "
-                               "Switch back with the data button at the bottom left.")
+                               "Switch back in Settings > Data.")
         self.demo_bar.setObjectName("DemoBar")
         rl.addWidget(self.demo_bar)
         self.stack = QStackedWidget()
@@ -355,6 +355,10 @@ class MainWindow(QMainWindow):
         self.show_page(key)
 
     def show_page(self, key: str, args=None):
+        if PAGE_GROUP.get(key) == "library" and self.library_hidden():
+            # v0.11.1: the curriculum comes with the content pack on a Student computer
+            self._open_settings_card()
+            return
         if self.web is not None:
             page = self.pages["session"]
             if key == "home":
@@ -432,6 +436,15 @@ class MainWindow(QMainWindow):
             self.groups[gkey].set_tab_visible(page, not student)
             if student and self.current == page:
                 self.show_page(self.groups[gkey].keys[0])
+        # v0.11.1: no Library at all on a Student computer (books and sources stay on the Studio)
+        no_library = self.library_hidden()
+        self.navs["library"].setVisible(not no_library)
+        if no_library and self.current in PAGE_GROUP and PAGE_GROUP[self.current] == "library":
+            self.show_page("home")
+
+    def library_hidden(self) -> bool:
+        from app.core import content
+        return content.role(self.ctx.settings) == "student"
 
     def _update_chrome(self):
         db = self.ctx.db
@@ -557,6 +570,9 @@ class MainWindow(QMainWindow):
         if old is not None:
             old.deleteLater()
         self.mode_menu = menu
+        # v0.11.1: Stage 9 Tutor and Stage 9 Studio each have a fixed mode - no mode/data button
+        # (demo data stays in Settings > Data).
+        self.mode_btn.setVisible(not edition.fixed_role())
 
     def _switch_data(self, demo_: bool):
         if bool(self.ctx.db.demo) == demo_:
