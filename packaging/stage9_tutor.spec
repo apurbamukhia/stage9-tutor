@@ -40,7 +40,7 @@ excludes = [
 ]
 if EDITION == "student":
     # Stage 9 Tutor is built without the Studio's parts: the Google connection, importing and the AI queue.
-    excludes += ["app.cloud", "app.ui.google_ui", "app.ui.batch_dialogs"]
+    excludes += ["app.cloud", "app.ui.google_ui", "app.ui.batch_dialogs", "app.ui.classify_ui"]
 
 a = Analysis(
     [os.path.join(ROOT, "run_app.py")],

@@ -18,12 +18,23 @@ from app import edition as _edition
 # v0.11.0: two products from one code base - Stage 9 Tutor (Student) and Stage 9 Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.13.0"
+APP_VERSION = "0.14.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.14.0": [
+        "Pilot: AI classification (Studio). Library > Repository > select a paper or mark scheme > More actions > "
+        "Classify with AI (pilot).",
+        "The AI says what the document is, what each stored item really is (for example a mark-scheme answer that "
+        "was stored as a question), adds anything missing, links questions to Cambridge objectives with their "
+        "Bloom level, and records diagrams, tables and equations.",
+        "You see every proposed change with its reason and untick what you disagree with. Corrections are kept as "
+        "new versions of the same item; nothing is deleted.",
+        "Once a paper and its mark scheme are both classified, each question is linked to its mark-scheme answer "
+        "and examiner guidance.",
+    ],
     "0.13.0": [
         "Student computers no longer need the Google Drive app. A Student computer that uses the shared folder "
         "switches over by itself after the Studio's next publish - nothing to copy or click. (Other computers can "

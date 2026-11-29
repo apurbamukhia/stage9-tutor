@@ -588,6 +588,7 @@ class RepositoryPage(Page):
         menu.addAction("Extraction prompt for this source...", self._prompt)
         menu.addAction("Paste AI proposals for this source...", self._proposals)
         menu.addAction("Process with AI, including sources done before...", lambda: self._process(True))
+        menu.addAction("Classify with AI (pilot)...", self._classify)          # v0.14.0
         menu.addSeparator()
         menu.addAction("New revision...", self._revision)
         menu.addAction("Open original file", self._open_file)
@@ -945,6 +946,14 @@ class RepositoryPage(Page):
         info(self, "Deleted", f"'{usage['title']}' was removed from the library. A backup was made first "
              f"({bfile.name}), the original file was kept in the preserved folder, and your reason was "
              "recorded. Other sources were not changed.")
+        self.ctx.notify("repository")
+
+    def _classify(self):
+        r = self._sel()
+        if not r:
+            return
+        from app.ui.classify_ui import ClassifyDialog
+        ClassifyDialog(self, self.ctx, dict(r)).exec()
         self.ctx.notify("repository")
 
     def _set_origin(self, origin: str):

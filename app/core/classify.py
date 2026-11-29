@@ -1,0 +1,480 @@
+"""AI classification and extraction (v0.14.0 pilot; decisions of 29 Nov 2026, points 2, 5, 7, 8).
+
+The AI reads a source part by part (text plus the original pages as a PDF, through the copy-paste queue) and
+answers with one JSON object: what the document is, what each stored item really is, missing items, Bloom
+levels with Cambridge objectives, and diagrams / tables / equations. Nothing is applied straight away:
+
+  prompt(...)       the task for one part, listing the items already stored for those pages
+  plan(...)         checks the answer strictly and turns it into a list of proposed changes, each with a reason
+  apply(...)        applies only the changes the person ticked: corrections and re-classifications become new
+                    revisions of the same item (permanent ID, history kept), nothing is ever deleted, and every
+                    change is written to the change log
+  link_pair(...)    links mark-scheme entries (and examiner guidance) to the questions of the matching paper
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+from dataclasses import dataclass, field
+
+from app.config import SUBJECT_NAMES
+from app.core import repository
+from app.core.repository import BLOOM_LEVELS, ORIGINS, RepositoryError
+from app.db.connection import Database, now_iso
+
+TASK = "classify_v1"
+RUN_PREFIX = "classify:v1:"
+DOC_TYPES = {
+    "question_paper": ("question", "past_paper"),
+    "mark_scheme": ("mark_scheme", "official_mark_scheme"),
+    "examiner_report": ("teaching_material", "other"),
+    "textbook": ("teaching_material", "textbook"),
+    "workbook": ("question", "worksheet"),
+    "worksheet": ("question", "worksheet"),
+    "scheme_of_work": ("teaching_material", "scheme_of_work"),
+    "framework": ("curriculum", "official_framework"),
+    "other": ("other", "other"),
+}
+ITEM_TYPES = {"question": "question", "mark_scheme": "mark_scheme", "examiner_guidance": "explanation",
+              "explanation": "explanation", "solution": "solution"}
+SESSIONS = {"february": "02", "march": "03", "april": "04", "may": "05", "june": "06", "october": "10",
+            "november": "11"}
+REVISABLE = ("item_type", "question_label", "subpart_label", "max_marks", "page_ref", "body_text", "answer_text")
+ASSET_KINDS = ("diagram", "graph", "table", "equation", "image")
+
+EXAMPLE = {
+    "document": {"subject": "MATH|ENG|SCI", "document_type": "|".join(DOC_TYPES), "origin": "|".join(ORIGINS),
+                 "series": "May 2024", "paper": "1", "confidence": "high|medium|low"},
+    "existing": [{"item_key": "<key from the list>", "action": "keep|revise|not_an_item",
+                  "item_type": "question|mark_scheme|examiner_guidance|solution", "question_label": "3",
+                  "subpart_label": "b", "max_marks": 2, "page_ref": "4",
+                  "body_text": "<exact corrected wording, or null to leave it>",
+                  "answer_text": "<exact answer, or null>", "reason": "<why this change>"}],
+    "new_items": [{"ref": "N1", "item_type": "question|mark_scheme|examiner_guidance|solution",
+                   "question_label": "5", "subpart_label": None, "page_ref": "6", "max_marks": 1,
+                   "body_text": "<exact wording as printed>", "answer_text": None, "confidence": "high"}],
+    "mappings": [{"item": "<item_key or ref>", "lo_code": "<code from the list>",
+                  "bloom_level": "|".join(BLOOM_LEVELS), "rationale": "<why>"}],
+    "assets": [{"item": "<item_key or ref>", "kind": "|".join(ASSET_KINDS), "page_ref": "4",
+                "description": "<what it shows>", "content": "<LaTeX for equations, a Markdown table for tables, "
+                                                            "else null>", "content_format": "latex|markdown|text"}],
+}
+
+
+# ------------------------------------------------------------------ the task
+def _items_for(db: Database, source_id: int, page_from: int, page_to: int, first: bool) -> list[dict]:
+    rows = db.repo.execute(
+        "SELECT item_key, item_type, question_label, subpart_label, max_marks, page_ref, body_text, answer_text "
+        "FROM content_items WHERE source_id=? AND is_current=1 AND item_type != 'passage' "
+        "AND review_status NOT IN ('rejected','retired') ORDER BY item_id", (source_id,)).fetchall()
+    out = []
+    for r in rows:
+        try:
+            page = int(str(r["page_ref"]).split("-")[0])
+        except (TypeError, ValueError):
+            page = None
+        if (page is None and first) or (page is not None and page_from <= page <= page_to):
+            out.append(dict(r))
+    return out
+
+
+def prompt(db: Database, source_id: int, page_from: int, page_to: int, objective_codes: list[tuple[str, str]],
+           part_label: str = "") -> str:
+    src = db.repo.execute("SELECT * FROM sources WHERE source_id=?", (source_id,)).fetchone()
+    text = repository.item_extraction_prompt(db, source_id, objective_codes, page_from, page_to, max_chars=35000)
+    source_text = text.split("\nSOURCE TEXT", 1)[1] if "\nSOURCE TEXT" in text else ""
+    items = _items_for(db, source_id, page_from, page_to, first=page_from == 1)
+    listed = "\n".join(
+        f"- {i['item_key']} | {i['item_type']} | Q{i['question_label'] or '?'}{i['subpart_label'] or ''} | "
+        f"marks {i['max_marks'] if i['max_marks'] is not None else '?'} | page {i['page_ref'] or '?'} | "
+        f"{(i['body_text'] or '').strip()[:300]!r}" + (f" | answer {(i['answer_text'] or '')[:150]!r}"
+                                                       if i['answer_text'] else "")
+        for i in items) or "(none stored for these pages yet)"
+    codes = "\n".join(f"{c}: {t}" for c, t in objective_codes) or "(no objectives loaded)"
+    subject = SUBJECT_NAMES.get(src["subject_code"] or "", src["subject_code"] or "unknown subject")
+    return f"""You are checking and completing a question bank for Cambridge Lower Secondary Checkpoint Stage 9
+(Maths 0862, English 0861, Science 0893). Task id: {TASK}.
+
+DOCUMENT
+Title: {src['title']}  |  currently filed as: {subject}, {src['source_type']}
+{('Part: ' + part_label) if part_label else ''}
+
+WHAT TO DO
+1. "document": say what this document is (subject, document_type, origin = official Cambridge / school / AI-generated,
+   series such as "May 2024", paper number).
+2. "existing": for EVERY item listed under STORED ITEMS, say "keep", "revise" (give only the fields that must change,
+   with a reason) or "not_an_item" (it is a heading, instruction or fragment, not a question / mark-scheme entry).
+   A mark-scheme document contains mark-scheme entries, not questions: if an entry was stored as a question,
+   revise its item_type to mark_scheme. Examiner guidance / comments go as examiner_guidance.
+3. "new_items": anything on these pages that is missing from STORED ITEMS.
+4. "mappings": for every question, the best objective code(s) from the list and the Bloom level
+   (remember, understand, apply, analyse, evaluate, create).
+5. "assets": diagrams, graphs, tables and equations, attached to the item they belong to. Tables as a Markdown
+   table, equations as LaTeX, pictures described in words.
+
+STRICT RULES
+- Copy wording exactly as printed. Never reword, complete or invent questions, answers, marks, pages or codes;
+  use null when unknown.
+- Only objective codes from the list. Only item_keys from STORED ITEMS.
+- If the text depends on something you cannot see, use the attached PDF; if still unclear, say so in "reason".
+- Return ONE JSON object only, no commentary.
+
+OBJECTIVE CODES
+{codes}
+
+STORED ITEMS (item_key | type | question | marks | page | text)
+{listed}
+
+OUTPUT SHAPE
+{json.dumps(EXAMPLE, indent=1)}
+
+SOURCE TEXT{source_text}"""
+
+
+# ------------------------------------------------------------------ the plan
+@dataclass
+class Change:
+    kind: str                     # document | revise | retire | new | mapping | asset
+    ref: str                      # item_key, new ref, or source key
+    summary: str
+    reason: str = ""
+    data: dict = field(default_factory=dict)
+    selected: bool = True
+
+
+@dataclass
+class Plan:
+    source_id: int
+    part: tuple[int, int]
+    changes: list[Change] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+    kept: int = 0
+
+    def counts(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for c in self.changes:
+            out[c.kind] = out.get(c.kind, 0) + 1
+        return out
+
+
+def _series(text: str | None) -> tuple[int | None, str | None]:
+    if not text:
+        return None, None
+    year = re.search(r"(20\d\d)", text)
+    month = next((m for name, m in SESSIONS.items() if name in text.lower()), None)
+    y = int(year.group(1)) if year else None
+    return y, (f"{y}-{month}" if y and month else None)
+
+
+def _clean(v):
+    if isinstance(v, str):
+        v = v.strip()
+        return v or None
+    return v
+
+
+def plan(db: Database, source_id: int, part: tuple[int, int], answer: str, valid_codes: set[str]) -> Plan:
+    if "SOURCE TEXT" in answer and TASK in answer:
+        raise RepositoryError("That is the prompt, not the AI's answer. Copy the AI's reply instead.")
+    data = repository._parse_json_blob(answer)
+    if not any(k in data for k in ("document", "existing", "new_items", "mappings", "assets")):
+        raise RepositoryError("This answer is not for the classification task (no document/existing/new_items).")
+    src = db.repo.execute("SELECT * FROM sources WHERE source_id=?", (source_id,)).fetchone()
+    pl = Plan(source_id, part)
+    current = {r["item_key"]: dict(r) for r in db.repo.execute(
+        "SELECT * FROM content_items WHERE source_id=? AND is_current=1 AND item_type != 'passage'", (source_id,))}
+
+    # what the document is
+    doc = data.get("document") or {}
+    if isinstance(doc, dict) and doc:
+        new = {}
+        subj = str(doc.get("subject") or "").upper()
+        if subj in SUBJECT_NAMES and subj != src["subject_code"]:
+            new["subject_code"] = subj
+        dt = str(doc.get("document_type") or "").lower()
+        origin = str(doc.get("origin") or "").lower()
+        origin = origin if origin in ORIGINS else None
+        if dt in DOC_TYPES:
+            role, stype = DOC_TYPES[dt]
+            if dt == "mark_scheme" and origin not in (None, "official"):
+                stype = "other"
+            if role != src["resource_role"]:
+                new["resource_role"] = role
+            if stype != src["source_type"]:
+                new["source_type"] = stype
+        elif dt:
+            pl.problems.append(f"Unknown document type '{dt}' - left as it is.")
+        if origin and origin != (src["origin"] or "unknown"):
+            new["origin"] = origin
+        year, pub = _series(doc.get("series"))
+        if year and year != src["year"]:
+            new["year"] = year
+        if pub and pub != src["publication_date"]:
+            new["publication_date"] = pub
+        paper = _clean(str(doc.get("paper"))) if doc.get("paper") is not None else None
+        if paper and paper != src["paper"]:
+            new["paper"] = paper
+        if new:
+            before = {k: src[k] for k in new}
+            pl.changes.append(Change("document", src["source_key"],
+                                     "Document: " + ", ".join(f"{k.replace('_', ' ')} {before[k] or '-'} -> {v}"
+                                                               for k, v in new.items()),
+                                     f"AI classification ({doc.get('confidence') or 'confidence not given'})",
+                                     {"new": new, "before": before}))
+
+    # what each stored item really is
+    for e in data.get("existing") or []:
+        key = str(e.get("item_key") or "")
+        if key not in current:
+            pl.problems.append(f"{key or 'An entry'} is not an item of this document - ignored.")
+            continue
+        cur = current[key]
+        action = str(e.get("action") or "keep").lower()
+        reason = _clean(e.get("reason")) or "AI classification"
+        if action == "not_an_item":
+            pl.changes.append(Change("retire", key, f"{key}: not a question or mark-scheme entry - set aside "
+                                     f"(kept, can be brought back): {(cur['body_text'] or '')[:80]!r}", reason))
+            continue
+        if action not in ("keep", "revise"):
+            pl.problems.append(f"{key}: unknown action '{action}' - ignored.")
+            continue
+        diff = {}
+        for f in REVISABLE:
+            if f not in e or e[f] is None:
+                continue
+            v = _clean(e[f])
+            if f == "item_type":
+                v = ITEM_TYPES.get(str(v).lower())
+                if not v:
+                    pl.problems.append(f"{key}: unknown item type '{e[f]}' - ignored.")
+                    continue
+            if f == "max_marks":
+                try:
+                    v = float(v)
+                except (TypeError, ValueError):
+                    continue
+            if v is not None and f in ("question_label", "subpart_label", "page_ref"):
+                v = str(v)
+            if v is not None and v != cur[f]:
+                diff[f] = v
+        if not diff:
+            pl.kept += 1
+            continue
+        parts = []
+        if "item_type" in diff:
+            parts.append(f"{cur['item_type']} -> {diff['item_type']}")
+        if "body_text" in diff:
+            parts.append("wording corrected")
+        parts += [f"{f.replace('_', ' ')} {cur[f] if cur[f] is not None else '-'} -> {diff[f]}"
+                  for f in diff if f not in ("item_type", "body_text", "answer_text")]
+        if "answer_text" in diff:
+            parts.append("answer " + ("added" if not cur["answer_text"] else "corrected"))
+        pl.changes.append(Change("revise", key, f"{key}: " + "; ".join(parts), reason, {"fields": diff}))
+
+    # missing items
+    refs: dict[str, str] = {}
+    seen = {(c["item_type"], c["question_label"], c["subpart_label"], repository._norm(c["body_text"] or ""))
+            for c in current.values()}
+    for i, n in enumerate(data.get("new_items") or [], start=1):
+        ref = str(n.get("ref") or f"N{i}")
+        itype = ITEM_TYPES.get(str(n.get("item_type") or "").lower())
+        body = _clean(n.get("body_text"))
+        if not itype or not body or repository._is_placeholder(body):
+            pl.problems.append(f"New item {ref} has no usable type or wording - left out.")
+            continue
+        sig = (itype, _clean(str(n["question_label"])) if n.get("question_label") is not None else None,
+               _clean(str(n["subpart_label"])) if n.get("subpart_label") is not None else None, repository._norm(body))
+        if sig in seen:
+            continue
+        seen.add(sig)
+        refs[ref] = ref
+        kind = "examiner guidance" if (n.get("item_type") or "") == "examiner_guidance" else itype.replace("_", " ")
+        pl.changes.append(Change("new", ref, f"New {kind} Q{sig[1] or '?'}{sig[2] or ''}: {body[:90]!r}",
+                                 "Missing from the stored items", {
+                                     "item_type": itype, "guidance": (n.get("item_type") or "") == "examiner_guidance",
+                                     "question_label": sig[1], "subpart_label": sig[2],
+                                     "page_ref": str(n["page_ref"]) if n.get("page_ref") is not None else None,
+                                     "max_marks": n.get("max_marks") if isinstance(n.get("max_marks"), (int, float)) else None,
+                                     "body_text": body, "answer_text": _clean(n.get("answer_text")),
+                                     "confidence": n.get("confidence") if n.get("confidence") in ("high", "medium", "low")
+                                     else "medium"}))
+
+    # objectives and Bloom
+    have = {(r["item_key"], r["lo_code"]) for r in db.repo.execute(
+        "SELECT item_key, lo_code FROM item_mappings WHERE status != 'rejected'")}
+    for m in data.get("mappings") or []:
+        it, code, bloom = str(m.get("item") or ""), str(m.get("lo_code") or ""), str(m.get("bloom_level") or "").lower()
+        if it not in current and it not in refs:
+            pl.problems.append(f"Objective link for unknown item {it or '?'} - left out.")
+            continue
+        if code not in valid_codes:
+            pl.problems.append(f"Unknown objective code {code or '?'} - left out.")
+            continue
+        if bloom not in BLOOM_LEVELS:
+            bloom = None
+        if (it, code) in have:
+            continue
+        have.add((it, code))
+        pl.changes.append(Change("mapping", it, f"{it} -> objective {code}" + (f" ({bloom})" if bloom else ""),
+                                 _clean(m.get("rationale")) or "AI classification",
+                                 {"lo_code": code, "bloom_level": bloom}))
+
+    # diagrams, graphs, tables, equations
+    for a in data.get("assets") or []:
+        it, kind = str(a.get("item") or ""), str(a.get("kind") or "").lower()
+        if (it not in current and it not in refs) or kind not in ASSET_KINDS:
+            pl.problems.append(f"A {kind or 'picture'} for {it or '?'} could not be placed - left out.")
+            continue
+        fmt = str(a.get("content_format") or "").lower() or None
+        fmt = fmt if fmt in ("latex", "markdown", "text") else ("text" if a.get("content") else None)
+        pl.changes.append(Change("asset", it, f"{kind.capitalize()} for {it}: {(_clean(a.get('description')) or '')[:80]}",
+                                 "Taken from the page", {
+                                     "kind": kind, "page_ref": str(a["page_ref"]) if a.get("page_ref") is not None else None,
+                                     "description": _clean(a.get("description")), "content": _clean(a.get("content")),
+                                     "content_format": fmt}))
+    return pl
+
+
+# ------------------------------------------------------------------ applying what was ticked
+def _new_key(prefix: str) -> str:
+    return f"{prefix}-{secrets.token_hex(4).upper()}"
+
+
+def revise_item(db: Database, item_key: str, fields: dict, reason: str, by: str = "ai",
+                status: str | None = None) -> int:
+    """A new revision of the item with the same permanent key; the old revision stays in the history.
+    Call inside a transaction."""
+    cur = db.repo.execute("SELECT * FROM content_items WHERE item_key=? AND is_current=1", (item_key,)).fetchone()
+    if not cur:
+        raise RepositoryError(f"Item {item_key} not found.")
+    new = dict(cur)
+    for f, v in fields.items():
+        if f in REVISABLE:
+            new[f] = v
+    ts = now_iso()
+    db.repo.execute("UPDATE content_items SET is_current=0, updated_at=? WHERE item_id=?", (ts, cur["item_id"]))
+    cols = [c for c in new if c not in ("item_id",)]
+    new.update({"revision_no": cur["revision_no"] + 1, "is_current": 1, "previous_item_id": cur["item_id"],
+                "review_status": status or ("unverified" if by == "ai" else cur["review_status"]),
+                "correction_reason": reason, "created_at": ts, "updated_at": ts})
+    return db.repo.execute(f"INSERT INTO content_items({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                           [new[c] for c in cols]).lastrowid
+
+
+def apply(db: Database, pl: Plan, confirmed_by: str = "") -> dict:
+    """Apply the ticked changes in one transaction. Returns counts."""
+    chosen = [c for c in pl.changes if c.selected]
+    src = db.repo.execute("SELECT * FROM sources WHERE source_id=?", (pl.source_id,)).fetchone()
+    rev = db.repo.execute("SELECT revision_id FROM source_revisions WHERE source_id=? AND is_current=1",
+                          (pl.source_id,)).fetchone()
+    counts = {k: 0 for k in ("document", "revise", "retire", "new", "mapping", "asset")}
+    keys: dict[str, str] = {}
+    ts = now_iso()
+    with db.tx(db.repo):
+        for c in chosen:
+            if c.kind == "document":
+                new = c.data["new"]
+                db.repo.execute(f"UPDATE sources SET {', '.join(k + '=?' for k in new)}, updated_at=? WHERE source_id=?",
+                                list(new.values()) + [ts, pl.source_id])
+                repository.log_change(db, "classify_document", "source", src["source_key"], c.reason, confirmed_by,
+                                      details={"before": c.data["before"], "after": new})
+            elif c.kind in ("revise", "retire"):
+                fields = c.data.get("fields", {})
+                revise_item(db, c.ref, fields, c.reason, status="retired" if c.kind == "retire" else None)
+                repository.log_change(db, "ai_" + c.kind, "item", c.ref, c.reason, confirmed_by,
+                                      details={"fields": fields})
+            elif c.kind == "new":
+                d = c.data
+                key = _new_key({"question": "QST", "mark_scheme": "MSK"}.get(d["item_type"], "ITM"))
+                db.repo.execute(
+                    "INSERT INTO content_items(item_key, source_id, revision_id, item_type, subject_code, question_label, "
+                    "subpart_label, page_ref, body_text, answer_text, max_marks, provenance, extraction_confidence, "
+                    "review_status, teaching_notes, created_at, updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,'ai_proposed',?,'unverified',?,?,?)",
+                    (key, pl.source_id, rev[0] if rev else None, d["item_type"], src["subject_code"],
+                     d["question_label"], d["subpart_label"], d["page_ref"], d["body_text"], d["answer_text"],
+                     d["max_marks"], d["confidence"], "examiner guidance" if d.get("guidance") else None, ts, ts))
+                keys[c.ref] = key
+            else:
+                continue                     # objective links and assets come next, once new items have keys
+            counts[c.kind] += 1
+        for c in chosen:
+            key = keys.get(c.ref, c.ref)
+            if c.kind == "mapping":
+                db.repo.execute("INSERT INTO item_mappings(item_key, lo_code, bloom_level, rationale, confidence, status, "
+                                "proposed_by, created_at) VALUES (?,?,?,?,?,'proposed','ai',?)",
+                                (key, c.data["lo_code"], c.data["bloom_level"], c.reason, "medium", ts))
+                counts["mapping"] += 1
+            elif c.kind == "asset":
+                d = c.data
+                db.repo.execute("INSERT INTO item_assets(asset_key, item_key, source_id, revision_id, kind, page_ref, content, "
+                                "content_format, description, provenance, created_at) VALUES (?,?,?,?,?,?,?,?,?,'ai_proposed',?)",
+                                (_new_key("AST"), key, pl.source_id, rev[0] if rev else None, d["kind"], d["page_ref"],
+                                 d["content"], d["content_format"], d["description"], ts))
+                counts["asset"] += 1
+        db.repo.execute("INSERT INTO import_runs(revision_id, kind, started_at, finished_at, status, items_created, "
+                        "extractor_version) VALUES (?,?,?,?,?,?,?)",
+                        (rev[0] if rev else None, "ai_classify", ts, ts, "complete", counts["new"],
+                         f"{RUN_PREFIX}p{pl.part[0]}-{pl.part[1]}"))
+    counts["links"] = link_pair(db, pl.source_id)
+    return counts
+
+
+def done_parts(db: Database, source_id: int) -> set[tuple[int, int]]:
+    out = set()
+    for r in db.repo.execute(
+            "SELECT ir.extractor_version FROM import_runs ir JOIN source_revisions sr ON sr.revision_id=ir.revision_id "
+            "WHERE sr.source_id=? AND sr.is_current=1 AND ir.kind='ai_classify'", (source_id,)):
+        m = re.fullmatch(r"classify:v1:p(\d+)-(\d+)", r[0] or "")
+        if m:
+            out.add((int(m.group(1)), int(m.group(2))))
+    return out
+
+
+# ------------------------------------------------------------------ linking a paper with its mark scheme
+def partner(db: Database, source_id: int) -> int | None:
+    """The matching question paper / mark scheme: same subject, series and paper, the other role."""
+    s = db.repo.execute("SELECT * FROM sources WHERE source_id=?", (source_id,)).fetchone()
+    if not s or not s["publication_date"] or not s["paper"] or s["resource_role"] not in ("question", "mark_scheme"):
+        return None
+    other = "mark_scheme" if s["resource_role"] == "question" else "question"
+    r = db.repo.execute("SELECT source_id FROM sources WHERE source_id != ? AND subject_code IS ? AND publication_date=? "
+                        "AND paper=? AND resource_role=? AND lifecycle_status='active' ORDER BY source_id LIMIT 1",
+                        (source_id, s["subject_code"], s["publication_date"], s["paper"], other)).fetchone()
+    return r[0] if r else None
+
+
+def link_pair(db: Database, source_id: int) -> int:
+    """Propose links from questions to the mark-scheme entries and examiner guidance with the same question
+    number (and part) - within the document and with its partner document. Returns links added."""
+    other = partner(db, source_id)
+    ids = [source_id] + ([other] if other else [])
+    q = ",".join("?" * len(ids))
+    rows = db.repo.execute(
+        f"SELECT item_key, item_type, question_label, subpart_label, teaching_notes FROM content_items "
+        f"WHERE source_id IN ({q}) AND is_current=1 AND review_status NOT IN ('rejected','retired') "
+        f"AND question_label IS NOT NULL", ids).fetchall()
+    norm = lambda v: re.sub(r"[\s().]", "", str(v or "")).lower()   # noqa: E731
+    questions: dict[tuple, list[str]] = {}
+    for r in rows:
+        if r["item_type"] == "question":
+            questions.setdefault((norm(r["question_label"]), norm(r["subpart_label"])), []).append(r["item_key"])
+    added = 0
+    for r in rows:
+        if r["item_type"] == "mark_scheme":
+            ltype = "mark_scheme"
+        elif r["item_type"] == "explanation" and (r["teaching_notes"] or "") == "examiner guidance":
+            ltype = "examiner_guidance"
+        else:
+            continue
+        targets = questions.get((norm(r["question_label"]), norm(r["subpart_label"]))) or \
+            questions.get((norm(r["question_label"]), ""), [])
+        for qk in targets:
+            cur = db.repo.execute("SELECT 1 FROM item_links WHERE from_item_key=? AND to_item_key=? AND link_type=?",
+                                  (qk, r["item_key"], ltype)).fetchone()
+            if not cur:
+                repository.link_items(db, qk, r["item_key"], ltype, set_by="system",
+                                      evidence="Same question number in the paper and its mark scheme")
+                added += 1
+    return added
