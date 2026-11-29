@@ -15,12 +15,20 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.9.2"
+APP_VERSION = "0.9.3"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.9.3": [
+        "No more windows flashing while the app starts: about twenty small pieces of the window were briefly "
+        "shown on their own before being put in place. Fixed at the cause.",
+        "Choosing Standalone, Studio or Student now takes effect as soon as you click it. Studio and Student ask "
+        "for the Google Drive folder first; the sidebar shows the new mode straight away.",
+        "Each mode shows only what it needs: on a Student computer, Verification and the Improvement log (managed "
+        "on the Studio) are hidden; Drive options are hidden when the computer is Standalone.",
+    ],
     "0.9.2": [
         "A start-up screen in the app's own look covers everything while the app opens, so no windows flash "
         "on screen. The main window appears once it is ready.",

@@ -54,10 +54,34 @@ from app.ui.widgets import AppContext  # noqa: E402
 
 apply_theme(app, settings)
 ctx = AppContext(paths, settings, db)
+# v0.9.3: building the window must not put anything on screen (a parentless holder used to flash up as an
+# empty "Stage 9 Tutor" window during start-up). Watch every window that is shown while it is built.
+from PySide6.QtCore import QEvent, QObject  # noqa: E402
+from PySide6.QtWidgets import QWidget  # noqa: E402
+
+
+class _ShowWatch(QObject):
+    seen: list = []
+
+    def eventFilter(self, obj, ev):  # noqa: N802 - Qt name
+        if ev.type() == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow():
+            self.seen.append(type(obj).__name__)
+        return False
+
+
+_watch = _ShowWatch()
+app.installEventFilter(_watch)
 win = MainWindow(ctx)
+app.removeEventFilter(_watch)
+early = _watch.seen
 win.resize(1440, 920)
 win.show()
 failures = []
+if early:
+    print("FAIL windows shown while the main window was being built: " + ", ".join(early))
+    failures.append("no windows flash during start-up")
+else:
+    print("ok   no windows flash during start-up")
 
 
 def wait(ms):

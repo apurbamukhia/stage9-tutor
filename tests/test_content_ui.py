@@ -275,16 +275,28 @@ def test_mode_switch_in_the_sidebar(tmp_path, quiet, monkeypatch):
     assert win.mode_data.text() == "Real data" and win.mode_role.text() == "Standalone"
     labels = [a.text() for a in win.mode_menu.actions() if a.text()]
     assert "Demo data (practice)" in labels and "Studio - publishes content" in labels
-    # no master folder yet: choosing Studio opens Settings at the Shared content card with Studio selected
+    # no master folder yet: choosing Studio opens Settings and asks for the folder; cancelling changes nothing
+    from app.ui import content_ui
+    monkeypatch.setattr(content_ui, "choose_folder", lambda *a: "")
     win._switch_role("studio")
     app.processEvents()
     assert win.current == "settings"
-    assert win.pages["settings"].content_card.role.currentData() == "studio"
     assert content.role(win.ctx.settings) == "standalone"
-    content.save(win.ctx.settings, folder=str(master))
+    assert win.pages["settings"].content_card.role.currentData() == "standalone"
+    # 0.9.3: choosing a folder applies the mode at once - no separate Save
+    monkeypatch.setattr(content_ui, "choose_folder", lambda *a: str(master))
+    win._switch_role("studio")
+    app.processEvents()
+    assert content.role(win.ctx.settings) == "studio" and win.mode_role.text() == "Studio computer"
+    assert win.pages["settings"].content_card.role.currentData() == "studio"
+    assert win.groups["review"].tab_visible("verification") and win.groups["library"].tab_visible("errorlog")
     win._switch_role("student")
     app.processEvents()
     assert content.role(win.ctx.settings) == "student" and win.mode_role.text() == "Student computer"
+    # 0.9.3: tabs for managing the library are hidden on a Student computer
+    assert not win.groups["review"].tab_visible("verification")
+    assert not win.groups["library"].tab_visible("errorlog")
+    assert win.groups["library"].tab_visible("knowledge")
     win._switch_data(True)
     app.processEvents()
     assert win.ctx.db.demo and win.mode_data.text() == "Demo data"

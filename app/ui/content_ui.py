@@ -16,6 +16,11 @@ def _kb(n: int) -> str:
     return f"{n / 1e6:.1f} MB" if n >= 1e6 else f"{max(1, n // 1000)} KB"
 
 
+def choose_folder(parent, start: str) -> str:
+    """The folder picker (a function so tests can answer it)."""
+    return QFileDialog.getExistingDirectory(parent, "Choose the shared master folder (in Google Drive)", start)
+
+
 ROLE_CHOICES = {"standalone": ("Standalone", "This computer only"),
                 "studio": ("Studio", "Builds and publishes the library"),
                 "student": ("Student", "Receives the library")}
@@ -77,13 +82,18 @@ class ContentCard:
         self.folder = QLineEdit(c["folder"])
         self.folder.setPlaceholderText(r"for example G:\My Drive\Stage9 Master")
         form = QFormLayout()
+        self.form = form
         form.addRow("This computer is", self.role)
-        form.addRow("Master folder", hrow(self.folder, button("Choose...", None, self._choose)))
+        self.folder_row = hrow(self.folder, button("Choose...", None, self._choose))
+        form.addRow("Master folder", self.folder_row)
         lay.addLayout(form)
         self.auto = QCheckBox("Studio: update Google Drive by itself - after processing with AI and when the app closes")
         self.auto.setChecked(bool(c.get("auto_publish", True)))
         self.auto.toggled.connect(lambda on: content.save(self.ctx.settings, auto_publish=bool(on)))
-        lay.addLayout(hrow(self.auto, None, button("Save", "Primary", self._save)))
+        self.save_btn = button("Save folder", "Primary", self._save)
+        lay.addLayout(hrow(self.auto, None, self.save_btn))
+        # v0.9.3: a mode applies as soon as it is clicked (a Drive folder is asked for first when one is needed)
+        self.role.changed.connect(self.pick)
         self.saved = label("", "Small")
         self.saved.setVisible(False)
         lay.addWidget(self.saved)
@@ -101,32 +111,64 @@ class ContentCard:
 
     # ------------------------------------------------------------------
     def _choose(self):
-        d = QFileDialog.getExistingDirectory(self.page, "Choose the shared master folder (in Google Drive)",
-                                             self.folder.text() or str(Path.home()))
+        d = choose_folder(self.page, self.folder.text() or str(Path.home()))
         if d:
             self.folder.setText(d)
 
+    def pick(self, key: str) -> None:
+        """A mode was clicked (here or in the sidebar menu): apply it now. Studio and Student need the Drive
+        folder, so the folder chooser opens first when none is set; cancelling it keeps the current mode."""
+        self.role.setCurrentIndex(max(0, self.role.findData(key)))
+        self._show_rows(key)
+        if key == content.role(self.ctx.settings) and key != "standalone" and not content.folder_problem(
+                self.folder.text().strip()):
+            return
+        if key != "standalone" and content.folder_problem(self.folder.text().strip()):
+            self.saved.setText(f"Choose the Google Drive folder for <b>{ROLE_CHOICES[key][0]}</b>.")
+            self.saved.setVisible(True)
+            self._choose()
+            if content.folder_problem(self.folder.text().strip()):
+                self._revert("No folder chosen, so nothing changed.")
+                return
+        if not self._apply(key, self.folder.text().strip()):
+            self._revert()
+
+    def _revert(self, note: str | None = None) -> None:
+        cur = content.role(self.ctx.settings)
+        self.role.setCurrentIndex(max(0, self.role.findData(cur)))
+        self._show_rows(cur)
+        if note:
+            self.saved.setText(note)
+            self.saved.setVisible(True)
+
+    def _show_rows(self, key: str) -> None:
+        shared = key != "standalone"
+        self.form.setRowVisible(self.folder_row, shared)
+        self.save_btn.setVisible(shared)
+        self.auto.setVisible(key == "studio")
+
     def _save(self):
-        new_role = self.role.currentData()
-        folder = self.folder.text().strip()
+        self._apply(self.role.currentData(), self.folder.text().strip())
+
+    def _apply(self, new_role: str, folder: str) -> bool:
         old = content.config(self.ctx.settings)
         if new_role != "standalone" and content.folder_problem(folder):
             warn(self.page, "Shared content", content.folder_problem(folder))
-            return
+            return False
         if new_role == "student" and old["role"] != "student" and not old["installed_version"]:
             if not ask(self.page, "Make this a Student computer?",
                        "On a Student computer the books, questions and mark schemes come from the Studio and cannot "
                        "be changed here.\n\nWhen you install the first content pack, this computer's current "
                        "repository is replaced by the master copy (a backup is made first). Learning records are "
                        "kept.\n\nContinue?", "Make it a Student computer"):
-                return
+                return False
         if new_role == "studio" and folder:
             try:
                 (Path(folder) / "releases").mkdir(parents=True, exist_ok=True)
                 (Path(folder) / "sources").mkdir(parents=True, exist_ok=True)
             except OSError as exc:
                 warn(self.page, "Shared content", f"The master folder cannot be written to: {exc}")
-                return
+                return False
         self.page._audit("content", {"role": old["role"], "folder": old["folder"]},
                          {"role": new_role, "folder": folder})
         content.save(self.ctx.settings, role=new_role, folder=folder)
@@ -137,12 +179,15 @@ class ContentCard:
         self.saved.setVisible(True)
         self.ctx.notify("content")
         self.refresh()
+        return True
 
     def refresh(self):
         s = self.ctx.settings
         db = self.ctx.db
         c = content.config(s)
         r = c["role"]
+        self.role.setCurrentIndex(max(0, self.role.findData(r)))     # always show the saved mode
+        self._show_rows(r)
         newest = None
         problem = content.folder_problem(c["folder"]) if r != "standalone" else None
         if r != "standalone" and not problem:

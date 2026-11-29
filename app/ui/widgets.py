@@ -74,7 +74,8 @@ class Page(QWidget):
         self.subtitle_label = QLabel(subtitle)
         self.subtitle_label.setObjectName("PageSub")
         self.subtitle_label.setWordWrap(True)
-        self.subtitle_label.setVisible(bool(subtitle))
+        if not subtitle:        # v0.9.3: only ever hide here - showing a widget before it has a parent flashes a window
+            self.subtitle_label.hide()
         head.addWidget(self.subtitle_label)
         top.addLayout(head, 1)
         self.header_actions = QHBoxLayout()

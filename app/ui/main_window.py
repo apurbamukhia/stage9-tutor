@@ -56,14 +56,16 @@ class GroupPage(QWidget):
         self.tabs.setDrawBase(False)
         for _, label in tabs:
             self.tabs.addTab(label)
-        self.tabs.setVisible(len(tabs) > 1)
+        if len(tabs) <= 1:      # v0.9.3: hide only - see Page; showing it here flashed a window at start-up
+            self.tabs.hide()
         bar = QWidget()
         bar.setObjectName("GroupTabBar")
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(32, 8, 32, 0)
         bl.addWidget(self.tabs)
         bl.addStretch(1)
-        bar.setVisible(len(tabs) > 1)
+        if len(tabs) <= 1:
+            bar.hide()
         lay.addWidget(bar)
         self.stack = QStackedWidget()
         for k in self.keys:
@@ -75,6 +77,14 @@ class GroupPage(QWidget):
     def _tab_clicked(self, i: int):
         if not self._switching and 0 <= i < len(self.keys):
             self.window_.show_page(self.keys[i])
+
+    def set_tab_visible(self, page_key: str, visible: bool) -> None:
+        """v0.9.3: hide tabs that do not apply in this computer's mode."""
+        if page_key in self.keys:
+            self.tabs.setTabVisible(self.keys.index(page_key), visible)
+
+    def tab_visible(self, page_key: str) -> bool:
+        return page_key in self.keys and self.tabs.isTabVisible(self.keys.index(page_key))
 
     def select(self, page_key: str):
         i = self.keys.index(page_key)
@@ -92,12 +102,13 @@ class GroupPage(QWidget):
 class _WebCentral(QWidget):
     """The web view fills the window; a classic page, when shown, covers the area right of the web sidebar."""
 
-    def __init__(self, web, legacy, sidebar: int):
-        super().__init__()
+    def __init__(self, web, legacy, sidebar: int, parent=None):
+        # v0.9.3: created inside the main window. Without a parent, showing the web view here made this holder
+        # appear for a moment as a separate, empty "Stage 9 Tutor" window during start-up.
+        super().__init__(parent)
         self.web, self.legacy, self.sidebar, self.zoom = web, legacy, sidebar, 1.0
         web.setParent(self)
         legacy.setParent(self)
-        web.show()
 
     def relayout(self):
         r = self.rect()
@@ -287,7 +298,7 @@ class MainWindow(QMainWindow):
         self.web = WebShell(self, theme)
         self._right.setObjectName("LegacyArea")
         self._right.setAttribute(Qt.WA_StyledBackground, True)
-        holder = _WebCentral(self.web, self._right, SIDEBAR_WIDTH)
+        holder = _WebCentral(self.web, self._right, SIDEBAR_WIDTH, parent=self)
         self._side.setParent(holder)
         self._side.hide()
         self.setCentralWidget(holder)
@@ -410,6 +421,18 @@ class MainWindow(QMainWindow):
                 show_error(self, "The page could not be refreshed.", exc)
         self._update_chrome()
 
+    # Tabs that only make sense where the library is managed (Standalone and Studio). On a Student computer
+    # books, questions and their checking come from the Studio, so these stay out of the way.
+    STUDIO_ONLY_TABS = (("review", "verification"), ("library", "errorlog"))
+
+    def _apply_mode_tabs(self):
+        from app.core import content
+        student = content.repository_locked(self.ctx.settings, self.ctx.db)
+        for gkey, page in self.STUDIO_ONLY_TABS:
+            self.groups[gkey].set_tab_visible(page, not student)
+            if student and self.current == page:
+                self.show_page(self.groups[gkey].keys[0])
+
     def _update_chrome(self):
         db = self.ctx.db
         self.demo_bar.setVisible(db.demo)
@@ -419,6 +442,7 @@ class MainWindow(QMainWindow):
         total = sum(counts.values())
         self.navs["review"].set_count(total)
         self._update_mode_button()
+        self._apply_mode_tabs()
         b = self.ctx.settings.get("backup") or {}
         last = self.ctx.fmt_date(b.get("last_success"), True)
         fail = " - LAST BACKUP FAILED, see Settings" if b.get("last_failure") and (b.get("last_failure") or "") > (b.get("last_success") or "") else ""
@@ -564,8 +588,7 @@ class MainWindow(QMainWindow):
         page = self.pages["settings"]
         card_ = page.content_card
         if role:
-            card_.role.setCurrentIndex(max(0, card_.role.findData(role)))
-            card_.folder.setFocus()
+            card_.pick(role)            # v0.9.3: asks for the Drive folder, then applies the mode at once
         from PySide6.QtWidgets import QScrollArea
         area = page.findChild(QScrollArea)
         if area:
