@@ -83,6 +83,14 @@ def _window(qapp, tmp_path):
     return MainWindow(AppContext(paths, settings, db))
 
 
+def _close(win):
+    """Close a test window. shutdown() arms the app's 20-second exit safety net, meant for the real app
+    closing: cancel it here, or it ends the whole test run."""
+    import faulthandler
+    win.shutdown()
+    faulthandler.cancel_dump_traceback_later()
+
+
 def test_student_app_screens(as_edition, qapp, tmp_path, monkeypatch):
     monkeypatch.setenv("STAGE9_CLASSIC_UI", "1")
     as_edition("student")
@@ -98,7 +106,7 @@ def test_student_app_screens(as_edition, qapp, tmp_path, monkeypatch):
         win.show_page("repository")
         assert not win.pages["repository"].import_btn.isVisibleTo(win.pages["repository"])
     finally:
-        win.shutdown()
+        _close(win)
 
 
 def test_studio_app_screens(as_edition, qapp, tmp_path, monkeypatch):
@@ -114,7 +122,7 @@ def test_studio_app_screens(as_edition, qapp, tmp_path, monkeypatch):
         labels = [a.text() for a in win.mode_menu.actions() if a.text()]
         assert "Student - receives content" not in labels
     finally:
-        win.shutdown()
+        _close(win)
 
 
 # ---------------------------------------------------------------- hand-over
