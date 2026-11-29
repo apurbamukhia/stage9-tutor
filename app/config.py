@@ -15,12 +15,15 @@ from pathlib import Path
 
 APP_NAME = "Stage 9 Tutor"
 APP_ID = "Stage9Tutor"
-APP_VERSION = "0.9.0"
+APP_VERSION = "0.9.1"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.9.1": [
+        "\"This computer only\" is now called Standalone, in the sidebar and in Settings. Nothing else changes.",
+    ],
     "0.9.0": [
         "New: Library > Knowledge. Search every book, paper and mark scheme at once and see the page each match "
         "is on. Open the original with one click.",

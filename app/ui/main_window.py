@@ -507,7 +507,7 @@ class MainWindow(QMainWindow):
     def _update_mode_button(self):
         from app.core import content
         data = "Demo data" if self.ctx.db.demo else "Real data"
-        role = {"standalone": "This computer only", "studio": "Studio computer",
+        role = {"standalone": "Standalone", "studio": "Studio computer",
                 "student": "Student computer"}[content.role(self.ctx.settings)]
         from app.ui import icons
         pal = theme.palette(bool(self.ctx.settings.get("high_contrast")))
@@ -520,7 +520,7 @@ class MainWindow(QMainWindow):
             a.setCheckable(True)
             a.setChecked(self.ctx.db.demo == demo_)
         menu.addSection("This computer")
-        for key, text in (("standalone", "This computer only"), ("studio", "Studio - publishes content"),
+        for key, text in (("standalone", "Standalone - this computer only"), ("studio", "Studio - publishes content"),
                           ("student", "Student - receives content")):
             a = menu.addAction(text, lambda k=key: self._switch_role(k))
             a.setCheckable(True)

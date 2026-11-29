@@ -35,7 +35,7 @@ from app.db.connection import Database, integrity_check, now_iso, schema_version
 
 FORMAT = 1
 ROLES = ("standalone", "studio", "student")
-ROLE_NAMES = {"standalone": "This computer only", "studio": "Studio (publishes content)",
+ROLE_NAMES = {"standalone": "Standalone (this computer only)", "studio": "Studio (publishes content)",
               "student": "Student (receives content)"}
 DEFAULTS = {"role": "standalone", "folder": "", "installed_version": 0, "installed_at": None, "based_on": 0,
             "fingerprint": None, "last_check": None, "skipped": 0, "auto_publish": True}

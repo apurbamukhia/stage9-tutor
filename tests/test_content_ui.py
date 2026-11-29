@@ -272,7 +272,7 @@ def test_mode_switch_in_the_sidebar(tmp_path, quiet, monkeypatch):
     master = tmp_path / "Stage9 Master"
     master.mkdir()
     win = _window(tmp_path / "pc")
-    assert win.mode_data.text() == "Real data" and win.mode_role.text() == "This computer only"
+    assert win.mode_data.text() == "Real data" and win.mode_role.text() == "Standalone"
     labels = [a.text() for a in win.mode_menu.actions() if a.text()]
     assert "Demo data (practice)" in labels and "Studio - publishes content" in labels
     # no master folder yet: choosing Studio opens Settings at the Shared content card with Studio selected

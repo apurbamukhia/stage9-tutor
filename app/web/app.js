@@ -68,7 +68,7 @@ const NAV = [["today", "home", "Today"], ["learn", "learn", "Learn"], ["progress
   ["review", "review", "Review"], ["library", "library", "Library"]];
 function renderSide() {
   const sh = S.shell || {};
-  const role = { standalone: "This computer", studio: "Studio", student: "Student" }[sh.role] || "This computer";
+  const role = { standalone: "Standalone", studio: "Studio", student: "Student" }[sh.role] || "Standalone";
   const extra = [];
   if (sh.update) extra.push(`<button class="pill-btn" data-act="update">${ic("spark", 16)}Update ${esc(sh.update)}</button>`);
   if (sh.content) extra.push(`<button class="pill-btn" data-act="content">${ic("cloud", 16)}New content v${esc(sh.content)}</button>`);
@@ -88,7 +88,7 @@ function modeMenu(anchor) {
     `<button data-act="data" data-v="0">${ic("home", 16)}Real data${tick(!sh.demo)}</button>` +
     `<button data-act="data" data-v="1">${ic("spark", 16)}Demo data (practice)${tick(sh.demo)}</button>` +
     `<h6>This computer</h6>` +
-    `<button data-act="role" data-v="standalone">${ic("home", 16)}This computer only${tick(sh.role === "standalone")}</button>` +
+    `<button data-act="role" data-v="standalone">${ic("home", 16)}Standalone, this computer only${tick(sh.role === "standalone")}</button>` +
     `<button data-act="role" data-v="studio">${ic("library", 16)}Studio, publishes content${tick(sh.role === "studio")}</button>` +
     `<button data-act="role" data-v="student">${ic("learn", 16)}Student, receives content${tick(sh.role === "student")}</button>` +
     `<hr><button data-act="sharing">${ic("cloud", 16)}Shared content settings</button>`, true);
