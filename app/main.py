@@ -163,6 +163,50 @@ def _web_self_test(win, out: str) -> None:
     QTimer.singleShot(250, poll)
 
 
+def offer_handover(paths) -> bool:
+    """v0.11.0: Stage 9 Studio's first start on a computer that has Stage 9 Tutor's library: offer to copy it.
+    Returns True when the library was copied."""
+    from app import edition
+    from app.core import handover
+    if not edition.is_studio() or (paths.root / "student.db").exists() or os.environ.get("STAGE9_DATA_DIR"):
+        return False
+    src = handover.tutor_data_dir()
+    if src is None:
+        return False
+    info = handover.summary(src)
+    size = f"{info['size'] / 1e6:.0f} MB" if info["size"] >= 1e6 else "a few MB"
+    choice = _ask("Use your library from Stage 9 Tutor?",
+                  f"Stage 9 Studio found the library you built in Stage 9 Tutor on this computer:\n\n"
+                  f"  {info['sources']} books and papers, {info['items']} questions and mark schemes, "
+                  f"originals {size}\n  ({src})\n\n"
+                  "Copy it into Stage 9 Studio? Stage 9 Tutor's own folder is only read, never changed.",
+                  ["Copy my library", "Start empty"], icon=QMessageBox.Question)
+    if choice != 0:
+        return False
+    from PySide6.QtCore import QLockFile
+    lock = QLockFile(str(src / "app.lock"))
+    lock.setStaleLockTime(0)
+    while not lock.tryLock(200):
+        if _ask("Close Stage 9 Tutor first", "Stage 9 Tutor is open on this computer. Close it, then click Try "
+                "again, so its library is copied in a consistent state.", ["Try again", "Start empty"]) != 0:
+            return False
+    try:
+        from app.ui.widgets import run_responsive
+        res = run_responsive(handover.copy_library, src, paths.root, busy_text="Copying your library into "
+                             "Stage 9 Studio...", with_progress=True)
+    except Exception as exc:  # noqa: BLE001
+        log_error("Copying the library from Stage 9 Tutor failed", exc)
+        QMessageBox.warning(None, APP_NAME, f"The library could not be copied ({exc}). Stage 9 Studio starts "
+                                            "empty; Stage 9 Tutor's library is unchanged.")
+        for name in ("repository.db", "student.db", "settings.json"):
+            (paths.root / name).unlink(missing_ok=True)
+        return False
+    finally:
+        lock.unlock()
+    get_logger().info("Library copied from Stage 9 Tutor (%s): %s original file(s)", src, res.get("files"))
+    return True
+
+
 def reveal(win, splash, then=None, timeout: float = 12.0) -> None:
     """Show the main window only once it is ready to look at (v0.9.2). With the new screens, the window is
     shown fully transparent so the web engine loads, and becomes visible when the screens are ready (or
@@ -248,6 +292,8 @@ def main() -> int:
                                                 "Only one copy can use the learning records at a time.")
         return 0
     get_logger().info("Starting %s %s, data folder %s", APP_NAME, APP_VERSION, root)
+    if offer_handover(paths):
+        had_settings = True
     settings = Settings(paths.settings)
     # v0.9.2: a splash covers everything that happens while the app opens, so nothing flashes on screen
     from app.ui.splash import Splash

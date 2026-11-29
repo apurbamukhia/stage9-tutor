@@ -50,6 +50,9 @@ class ContentError(Exception):
 
 def config(settings: Settings) -> dict:
     c = {**DEFAULTS, **(settings.get("content") or {})}
+    from app import edition
+    if edition.fixed_role():            # v0.11.0: Stage 9 Tutor is always Student, Stage 9 Studio always Studio
+        c["role"] = edition.fixed_role()
     # v0.10.1: a Studio's library is at least the pack it installed. Packs installed as a Student were not
     # recorded as the starting point, which left a computer turned Studio looking "behind" for good.
     if c["role"] == "studio" and int(c["installed_version"] or 0) > int(c["based_on"] or 0):
@@ -68,6 +71,8 @@ def set_role(settings: Settings, new_role: str, **changes) -> dict:
     """Change this computer's mode (v0.10.1). A Student computer's library is exactly the pack it installed
     (it cannot change books there), so when it becomes the Studio that pack is its starting point: without
     this it looked "behind" the master folder and could neither get nor publish content."""
+    from app import edition
+    new_role = edition.fixed_role() or new_role
     c = config(settings)
     if new_role == "studio" and c["role"] == "student" and int(c["installed_version"] or 0) > int(c["based_on"] or 0):
         changes["based_on"] = int(c["installed_version"])

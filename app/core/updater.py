@@ -31,8 +31,11 @@ from app.config import APP_VERSION, GITHUB_REPO
 
 API_LATEST = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
-USER_AGENT = f"Stage9Tutor/{APP_VERSION}"
-INSTALLER_RE = re.compile(r"^Stage9Tutor-Setup-(\d+(?:\.\d+)*)\.exe$")
+from app.edition import app_id as _app_id
+
+# v0.11.0: each product updates from its own installer (Stage9Tutor-Setup-x.exe / Stage9Studio-Setup-x.exe)
+USER_AGENT = f"{_app_id()}/{APP_VERSION}"
+INSTALLER_RE = re.compile(rf"^{_app_id()}-Setup-(\d+(?:\.\d+)*)\.exe$")
 CHECK_INTERVAL = timedelta(hours=20)
 
 
@@ -121,7 +124,7 @@ def download(rel: Release, progress: Callable[[int, int], None] | None = None,
     expected = _get(rel.sha256_url).decode("ascii", "ignore").split()[0].strip().lower()
     if not re.fullmatch(r"[0-9a-f]{64}", expected):
         raise ValueError("the release's checksum file is not valid")
-    folder = Path(tempfile.gettempdir()) / "Stage9Tutor-update"
+    folder = Path(tempfile.gettempdir()) / f"{_app_id()}-update"
     folder.mkdir(exist_ok=True)
     out = folder / rel.installer_name
     part = out.with_suffix(".part")
@@ -151,7 +154,7 @@ def download(rel: Release, progress: Callable[[int, int], None] | None = None,
 
 
 def installer_command(installer: Path) -> list[str]:
-    log = Path(tempfile.gettempdir()) / "Stage9Tutor-update" / "install.log"
+    log = Path(tempfile.gettempdir()) / f"{_app_id()}-update" / "install.log"
     # /CURRENTUSER keeps the per-user install (no administrator prompt).
     return [str(installer), "/SP-", "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS",
             "/CURRENTUSER", f"/LOG={log}"]

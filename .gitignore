@@ -4,3 +4,4 @@ build/
 dist/
 .pytest_cache/
 *.pyc
+app/_edition_build.py

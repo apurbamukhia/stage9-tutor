@@ -13,14 +13,26 @@ import os
 import sys
 from pathlib import Path
 
-APP_NAME = "Stage 9 Tutor"
-APP_ID = "Stage9Tutor"
-APP_VERSION = "0.10.1"
+from app import edition as _edition
+
+# v0.11.0: two products from one code base - Stage 9 Tutor (Student) and Stage 9 Studio (app/edition.py)
+APP_NAME = _edition.app_name()
+APP_ID = _edition.app_id()
+APP_VERSION = "0.11.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.11.0": [
+        "Two apps from now on. Stage 9 Tutor is the learner's app: it is always a Student computer and no longer "
+        "contains the Studio's tools. Stage 9 Studio is a separate app for the Studio computer only.",
+        "Learning records, books and settings on learners' computers stay exactly as they are; Stage 9 Tutor "
+        "keeps updating itself as before.",
+        "Stage 9 Studio is installed once, by hand, on the Studio computer. On its first start it offers to copy "
+        "the library you built in Stage 9 Tutor on that computer (Stage 9 Tutor's own copy is not changed).",
+        "Each app updates itself from its own installer.",
+    ],
     "0.10.1": [
         "Fix: a computer that installed content as a Student and was then made the Studio showed \"Newer content "
         "is in the master folder\" with Get latest content greyed out. It now starts from the content it has.",

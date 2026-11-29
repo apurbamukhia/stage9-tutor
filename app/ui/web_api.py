@@ -109,7 +109,8 @@ def shell(ctx, pending_update=None, pending_content=None) -> dict:
     c = content.config(ctx.settings)
     return {"version": APP_VERSION, "theme": ctx.settings.get("ui_theme") or "dark",
             "high_contrast": bool(ctx.settings.get("high_contrast")), "demo": bool(db.demo),
-            "role": content.role(ctx.settings), "content_version": c.get("installed_version") or 0,
+            "role": content.role(ctx.settings), "role_fixed": bool(__import__("app.edition", fromlist=["x"]).fixed_role()),
+            "app_name": __import__("app.config", fromlist=["x"]).APP_NAME, "content_version": c.get("installed_version") or 0,
             "review": review, "update": pending_update, "content": pending_content,
             "backup": (ctx.settings.get("backup") or {}).get("last_success")}
 

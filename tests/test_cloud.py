@@ -162,6 +162,7 @@ def fake(monkeypatch):
     g = FakeGoogle()
     monkeypatch.setattr(google_drive, "API", g.base + "/drive/v3")
     monkeypatch.setattr(google_drive, "UPLOAD", g.base + "/upload/drive/v3")
+    monkeypatch.setattr(google_auth, "REVOKE_URI", g.base + "/revoke")      # tests never reach Google
     yield g
     g.server.shutdown()
 

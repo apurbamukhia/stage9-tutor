@@ -168,10 +168,10 @@ class MainWindow(QMainWindow):
         bl.addWidget(mark)
         names = QVBoxLayout()
         names.setSpacing(0)
-        b = QLabel("Stage 9 Tutor")
+        b = QLabel(APP_NAME)
         b.setObjectName("Brand")
         names.addWidget(b)
-        s = QLabel("Checkpoint preparation")
+        s = QLabel("Library and publishing" if APP_NAME.endswith("Studio") else "Checkpoint preparation")
         s.setObjectName("BrandSub")
         names.addWidget(s)
         bl.addLayout(names, 1)
@@ -543,12 +543,14 @@ class MainWindow(QMainWindow):
             a = menu.addAction(text, lambda d=demo_: self._switch_data(d))
             a.setCheckable(True)
             a.setChecked(self.ctx.db.demo == demo_)
-        menu.addSection("This computer")
-        for key, text in (("standalone", "Standalone - this computer only"), ("studio", "Studio - publishes content"),
-                          ("student", "Student - receives content")):
-            a = menu.addAction(text, lambda k=key: self._switch_role(k))
-            a.setCheckable(True)
-            a.setChecked(content.role(self.ctx.settings) == key)
+        from app import edition
+        if not edition.fixed_role():      # v0.11.0: the two apps each have their own mode
+            menu.addSection("This computer")
+            for key, text in (("standalone", "Standalone - this computer only"), ("studio", "Studio - publishes content"),
+                              ("student", "Student - receives content")):
+                a = menu.addAction(text, lambda k=key: self._switch_role(k))
+                a.setCheckable(True)
+                a.setChecked(content.role(self.ctx.settings) == key)
         menu.addSeparator()
         menu.addAction("Shared content settings...", lambda: self._open_settings_card())
         old = getattr(self, "mode_menu", None)

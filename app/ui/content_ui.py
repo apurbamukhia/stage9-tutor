@@ -94,6 +94,11 @@ class ContentCard:
         lay.addLayout(hrow(self.auto, None, self.save_btn))
         # v0.9.3: a mode applies as soon as it is clicked (a Drive folder is asked for first when one is needed)
         self.role.changed.connect(self.pick)
+        from app import edition
+        if edition.fixed_role():       # v0.11.0: the mode comes with the app
+            form.setRowVisible(self.role, False)
+            title = ROLE_CHOICES[edition.fixed_role()][0]
+            lay.insertWidget(1, label(f"This computer is the <b>{title}</b>: that comes with this app.", "Small"))
         self.saved = label("", "Small")
         self.saved.setVisible(False)
         lay.addWidget(self.saved)

@@ -1,4 +1,4 @@
-# Stage 9 Tutor - version 0.10.1
+# Stage 9 Tutor - version 0.11.0
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -172,6 +172,7 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.11.0** - The split (decision 29 Nov): one code base, two products. app/edition.py (student / studio / dev; the build writes app/_edition_build.py). Stage 9 Tutor = student edition: role fixed to student, keeps AppId 6B0E3B8C and data folder Stage9Tutor, built without app.cloud, app.ui.google_ui and app.ui.batch_dialogs (CI checks the packed modules with pyi-archive_viewer). Stage 9 Studio = studio edition: role fixed to studio, new AppId EC358712-8909-40D8-9142-9FD0612F008B, folder Stage 9 Studio, data folder Stage9Studio; app/core/handover.py copies the Tutor library on first start (SQLite backup API, Tutor folder read-only, Tutor must be closed). Spec reads STAGE9_EDITION; ISCC /DEdition=studio; updater matches <AppId>-Setup-x.exe; CI builds, self-tests and releases both.
 - **0.10.1** - content.config(): on a Studio, based_on is at least installed_version (packs installed as a Student were not recorded as the starting point); content.set_role() records it on the switch.
 - **0.10.0** - Google Drive connection (decision 29 Nov, Option A: the owner's Google account, Studio computers only). app/cloud: storage.Storage interface with FolderStorage (Drive for desktop) and google_drive.GoogleDriveStorage (Drive v3 over plain HTTPS, drive.file scope, folder "Stage 9 Library", multipart and resumable uploads); google_auth (installed-app OAuth with PKCE and a 127.0.0.1 loopback, refresh token protected with DPAPI in google_token.bin, client key google_client.json in the data folder); manager (status, connect, test). Settings > Google Drive connection (app/ui/google_ui.py) only on Studio. Publishing still uses the folder until the switch-over. tests/test_cloud.py runs against local stand-ins for Google's servers.
 - **0.9.3** - Start-up flashes fixed at the cause: widgets were made visible before having a parent (Page subtitle, GroupPage tab bars, the parentless _WebCentral holder), so Windows showed each as a separate window; rule: before a widget is parented only ever hide() it. tests/web_smoke.py watches Show events while MainWindow is built. ContentCard.pick(): a mode applies when clicked (folder chooser first for Studio/Student; content_ui.choose_folder is patchable). STUDIO_ONLY_TABS hidden on Student computers.

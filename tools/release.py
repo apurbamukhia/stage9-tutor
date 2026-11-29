@@ -54,9 +54,10 @@ def notes() -> str:
     lines = ["### What's new", ""] + [f"- {i}" for i in items] + [
         "", "Your learning records, repositories, sessions and settings are kept. The app backs up your data "
         "before installing and again before any database change.",
-        "", "**Installing:** the app offers this update by itself (or use *Settings > About this version > Check for "
-        "updates now*). To install by hand, download `Stage9Tutor-Setup-" + cfg["APP_VERSION"] + ".exe` below and "
-        "run it - no need to uninstall first."]
+        "", "**Installing:** each app offers this update by itself (or use *Settings > About this version > Check for "
+        "updates now*). To install by hand, run the right installer below - no need to uninstall first:",
+        "", "- `Stage9Tutor-Setup-" + cfg["APP_VERSION"] + ".exe` - **Stage 9 Tutor**, for learners' computers",
+        "- `Stage9Studio-Setup-" + cfg["APP_VERSION"] + ".exe` - **Stage 9 Studio**, for the Studio computer only"]
     return "\n".join(lines)
 
 

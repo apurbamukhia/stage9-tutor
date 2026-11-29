@@ -42,37 +42,55 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python tests/ui_smoke.py build/ui_shots
 
-      - name: Build app folder
+      # v0.11.0: two products from one code base
+      - name: Build Stage 9 Tutor (Student)
+        env:
+          STAGE9_EDITION: student
         run: pyinstaller packaging/stage9_tutor.spec --noconfirm --clean
 
-      - name: Packaged app opens the new screens
-        shell: pwsh
-        run: |
-          $data = Join-Path $env:RUNNER_TEMP "s9-selftest"
-          New-Item -ItemType Directory -Force -Path $data | Out-Null
-          '{"demo_mode": true, "display_name": "Test"}' | Set-Content -Path (Join-Path $data "settings.json") -Encoding utf8
-          $out = Join-Path $env:RUNNER_TEMP "s9-selftest.txt"
-          $env:STAGE9_DATA_DIR = $data
-          $env:STAGE9_SELFTEST_WEB = $out
-          $env:STAGE9_WEB_FLAGS = "--disable-gpu"
-          $p = Start-Process -FilePath "dist/Stage9Tutor/Stage9Tutor.exe" -PassThru
-          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "The packaged app did not finish its self-test in 2 minutes" }
-          if (-not (Test-Path $out)) { throw "The packaged app wrote no self-test result" }
-          $res = Get-Content $out -Raw
-          Write-Host "Self-test: $res"
-          if ($res -ne "ok") { throw "Packaged app self-test failed: $res" }
+      - name: Build Stage 9 Studio
+        env:
+          STAGE9_EDITION: studio
+        run: pyinstaller packaging/stage9_tutor.spec --noconfirm --clean
 
-      - name: Packaged app reads a scanned page (Windows text recognition)
+      - name: Stage 9 Tutor contains no Studio code
         shell: pwsh
         run: |
-          $out = Join-Path $env:RUNNER_TEMP "s9-ocr.txt"
-          $env:STAGE9_SELFTEST_OCR = $out
-          $p = Start-Process -FilePath "dist/Stage9Tutor/Stage9Tutor.exe" -PassThru
-          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "The packaged app did not finish its text recognition check in 2 minutes" }
-          if (-not (Test-Path $out)) { throw "The packaged app wrote no text recognition result" }
-          $res = Get-Content $out -Raw
-          Write-Host "Text recognition self-test: $res"
-          if ($res.StartsWith("fail")) { throw "Packaged app text recognition failed: $res" }
+          $mods = pyi-archive_viewer -r -b dist/Stage9Tutor/Stage9Tutor.exe
+          $bad = $mods | Where-Object { $_ -match "^\s*app\.(cloud|ui\.google_ui|ui\.batch_dialogs)\b" }
+          if ($bad) { $bad | ForEach-Object { Write-Host $_ }; throw "Studio code found in the Student app" }
+          if (-not ($mods | Where-Object { $_ -match "^\s*app\._edition_build\b" })) { throw "Student app has no edition" }
+          $studio = pyi-archive_viewer -r -b dist/Stage9Studio/Stage9Studio.exe
+          if (-not ($studio | Where-Object { $_ -match "^\s*app\.cloud\.google_drive\b" })) { throw "Studio app is missing the Google connection" }
+          Write-Host "ok: Stage 9 Tutor has no Studio code; Stage 9 Studio has the Google connection"
+
+      - name: Packaged apps open the new screens and read a scanned page
+        shell: pwsh
+        run: |
+          foreach ($app in @("Stage9Tutor", "Stage9Studio")) {
+            $data = Join-Path $env:RUNNER_TEMP "s9-selftest-$app"
+            New-Item -ItemType Directory -Force -Path $data | Out-Null
+            '{"demo_mode": true, "display_name": "Test"}' | Set-Content -Path (Join-Path $data "settings.json") -Encoding utf8
+            $out = Join-Path $env:RUNNER_TEMP "s9-selftest-$app.txt"
+            $env:STAGE9_DATA_DIR = $data
+            $env:STAGE9_SELFTEST_WEB = $out
+            $env:STAGE9_WEB_FLAGS = "--disable-gpu"
+            $p = Start-Process -FilePath "dist/$app/$app.exe" -PassThru
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "$app did not finish its self-test in 2 minutes" }
+            if (-not (Test-Path $out)) { throw "$app wrote no self-test result" }
+            $res = Get-Content $out -Raw
+            Write-Host "$app self-test: $res"
+            if ($res -ne "ok") { throw "$app self-test failed: $res" }
+            Remove-Item Env:STAGE9_SELFTEST_WEB
+            $ocr = Join-Path $env:RUNNER_TEMP "s9-ocr-$app.txt"
+            $env:STAGE9_SELFTEST_OCR = $ocr
+            $p = Start-Process -FilePath "dist/$app/$app.exe" -PassThru
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "$app did not finish its text recognition check" }
+            $res = Get-Content $ocr -Raw
+            Write-Host "$app text recognition self-test: $res"
+            if ($res.StartsWith("fail")) { throw "$app text recognition failed: $res" }
+            Remove-Item Env:STAGE9_SELFTEST_OCR
+          }
 
       - name: Web screens smoke test
         env:
@@ -91,18 +109,22 @@ jobs:
           }
           & $iscc packaging/installer.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $iscc /DEdition=studio packaging/installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Checksum
         id: ver
         shell: pwsh
         run: |
           $ver = python tools/release.py version
-          $exe = "dist/installer/Stage9Tutor-Setup-$ver.exe"
-          if (-not (Test-Path $exe)) { throw "Installer $exe was not built" }
-          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
-          Set-Content -Path "$exe.sha256" -Value "$hash  Stage9Tutor-Setup-$ver.exe" -NoNewline -Encoding ascii
+          foreach ($app in @("Stage9Tutor", "Stage9Studio")) {
+            $exe = "dist/installer/$app-Setup-$ver.exe"
+            if (-not (Test-Path $exe)) { throw "Installer $exe was not built" }
+            $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+            Set-Content -Path "$exe.sha256" -Value "$hash  $app-Setup-$ver.exe" -NoNewline -Encoding ascii
+            Write-Host "$app-Setup-$ver.exe  $hash"
+          }
           "version=$ver" >> $env:GITHUB_OUTPUT
-          Write-Host "Stage9Tutor-Setup-$ver.exe  $hash"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -129,6 +151,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) { Write-Host "v$ver is already released - nothing to publish."; exit 0 }
           python tools/release.py notes | Out-File -FilePath release_notes.md -Encoding utf8
           gh release create "v$ver" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
-            --title "Stage 9 Tutor $ver" --notes-file release_notes.md `
-            "dist/installer/Stage9Tutor-Setup-$ver.exe" "dist/installer/Stage9Tutor-Setup-$ver.exe.sha256"
+            --title "Stage 9 Tutor and Stage 9 Studio $ver" --notes-file release_notes.md `
+            "dist/installer/Stage9Tutor-Setup-$ver.exe" "dist/installer/Stage9Tutor-Setup-$ver.exe.sha256" `
+            "dist/installer/Stage9Studio-Setup-$ver.exe" "dist/installer/Stage9Studio-Setup-$ver.exe.sha256"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

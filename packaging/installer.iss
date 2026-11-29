@@ -8,19 +8,34 @@
 ; %LOCALAPPDATA%\Stage9Tutor and are never touched by installing, upgrading or uninstalling.
 ; On first start after an upgrade the app backs up the databases and then migrates them.
 
-#define AppName "Stage 9 Tutor"
-#define AppVersion "0.10.1"
-#define AppExe "Stage9Tutor.exe"
+; v0.11.0: two products. ISCC /DEdition=studio builds Stage 9 Studio (its own AppId, folder and data);
+; without it, Stage 9 Tutor is built and keeps the AppId every installed computer already has.
+#ifndef Edition
+  #define Edition "student"
+#endif
+#if Edition == "studio"
+  #define AppName "Stage 9 Studio"
+  #define AppKey "Stage9Studio"
+  #define AppGuidPlain "EC358712-8909-40D8-9142-9FD0612F008B"
+  #define AppGuid "{{EC358712-8909-40D8-9142-9FD0612F008B}"
+#else
+  #define AppName "Stage 9 Tutor"
+  #define AppKey "Stage9Tutor"
+  #define AppGuidPlain "6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21"
+  #define AppGuid "{{6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21}"
+#endif
+#define AppVersion "0.11.0"
+#define AppExe AppKey + ".exe"
 
 [Setup]
-AppId={{6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21}
+AppId={#AppGuid}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 VersionInfoVersion={#AppVersion}.0
 VersionInfoProductVersion={#AppVersion}
 AppPublisher=Stage 9 Tutor
-DefaultDirName={localappdata}\Programs\Stage 9 Tutor
+DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 UsePreviousAppDir=yes
 UsePreviousGroup=yes
@@ -30,7 +45,7 @@ DisableProgramGroupPage=auto
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist\installer
-OutputBaseFilename=Stage9Tutor-Setup-{#AppVersion}
+OutputBaseFilename={#AppKey}-Setup-{#AppVersion}
 SetupIconFile=icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -52,7 +67,7 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
-Source: "..\dist\Stage9Tutor\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\{#AppKey}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExe}"
@@ -65,11 +80,11 @@ Filename: "{app}\{#AppExe}"; Description: "Start {#AppName} now"; Flags: nowait 
 Filename: "{app}\{#AppExe}"; Flags: nowait; Check: WizardSilent
 
 [Messages]
-FinishedLabel=Setup has installed [name] on your computer.%n%nYour learning records, repositories, sessions and settings are stored separately in your Windows user folder (AppData\Local\Stage9Tutor) and are kept when you upgrade or uninstall.
+FinishedLabel=Setup has installed [name] on your computer.%n%nYour learning records, repositories, sessions and settings are stored separately in your Windows user folder (AppData\Local\{#AppKey}) and are kept when you upgrade or uninstall.
 
 [Code]
 const
-  UninstKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21}_is1';
+  UninstKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#AppGuidPlain}}_is1';
 
 function PreviousVersion(): String;
 var

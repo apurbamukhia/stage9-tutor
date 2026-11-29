@@ -44,6 +44,9 @@ class Splash(QWidget):
         self.c = DARK if dark else LIGHT
         self.version = version
         self.status = "Starting..."
+        from app.config import APP_NAME
+        self.title = APP_NAME
+        self.subtitle = "Library and publishing" if APP_NAME.endswith("Studio") else "Checkpoint preparation"
         self.setFixedSize(self.W, self.H)
         self._t0 = time.monotonic()
         self._timer = QTimer(self)
@@ -103,13 +106,13 @@ class Splash(QWidget):
         p.setPen(QColor(c["text"]))
         x = badge.right() + 20
         p.drawText(QRectF(x, badge.top() - 4, card.right() - x - 24, 40), Qt.AlignLeft | Qt.AlignVCenter,
-                   "Stage 9 Tutor")
+                   self.title)
         f = QFont()
         f.setPixelSize(14)
         p.setFont(f)
         p.setPen(QColor(c["muted"]))
         p.drawText(QRectF(x, badge.top() + 34, card.right() - x - 24, 22), Qt.AlignLeft | Qt.AlignVCenter,
-                   "Checkpoint preparation")
+                   self.subtitle)
 
         # status line and an indeterminate bar
         p.setPen(QColor(c["muted"]))

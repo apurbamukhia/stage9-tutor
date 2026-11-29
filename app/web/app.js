@@ -72,7 +72,7 @@ function renderSide() {
   const extra = [];
   if (sh.update) extra.push(`<button class="pill-btn" data-act="update">${ic("spark", 16)}Update ${esc(sh.update)}</button>`);
   if (sh.content) extra.push(`<button class="pill-btn" data-act="content">${ic("cloud", 16)}New content v${esc(sh.content)}</button>`);
-  $("#side").innerHTML = `<div class="brand"><div class="mark">9</div>Stage 9 Tutor</div>` +
+  $("#side").innerHTML = `<div class="brand"><div class="mark">9</div>${esc(sh.app_name || "Stage 9 Tutor")}</div>` +
     NAV.map(([k, icon, text]) => `<button class="nav ${S.active === k ? "on" : ""}" data-nav="${k}" ${S.active === k ? 'aria-current="page"' : ""}>` +
       `${ic(icon, 18)}${text}${k === "review" && sh.review ? `<span class="count">${sh.review}</span>` : ""}</button>`).join("") +
     `<div class="side-gap"></div>${extra.join("")}` +
@@ -87,10 +87,11 @@ function modeMenu(anchor) {
   openMenu(anchor, `<h6>Data</h6>` +
     `<button data-act="data" data-v="0">${ic("home", 16)}Real data${tick(!sh.demo)}</button>` +
     `<button data-act="data" data-v="1">${ic("spark", 16)}Demo data (practice)${tick(sh.demo)}</button>` +
+    (sh.role_fixed ? "" :
     `<h6>This computer</h6>` +
     `<button data-act="role" data-v="standalone">${ic("home", 16)}Standalone, this computer only${tick(sh.role === "standalone")}</button>` +
     `<button data-act="role" data-v="studio">${ic("library", 16)}Studio, publishes content${tick(sh.role === "studio")}</button>` +
-    `<button data-act="role" data-v="student">${ic("learn", 16)}Student, receives content${tick(sh.role === "student")}</button>` +
+    `<button data-act="role" data-v="student">${ic("learn", 16)}Student, receives content${tick(sh.role === "student")}</button>`) +
     `<hr><button data-act="sharing">${ic("cloud", 16)}Shared content settings</button>`, true);
 }
 function applyTheme(theme, hc) {
