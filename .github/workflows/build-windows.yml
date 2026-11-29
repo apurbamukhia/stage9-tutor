@@ -90,6 +90,14 @@ jobs:
             Write-Host "$app text recognition self-test: $res"
             if ($res.StartsWith("fail")) { throw "$app text recognition failed: $res" }
             Remove-Item Env:STAGE9_SELFTEST_OCR
+            $dlv = Join-Path $env:RUNNER_TEMP "s9-delivery-$app.txt"
+            $env:STAGE9_SELFTEST_DELIVERY = $dlv
+            $p = Start-Process -FilePath "dist/$app/$app.exe" -PassThru
+            if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "$app did not finish its delivery check" }
+            $res = Get-Content $dlv -Raw
+            Write-Host "$app delivery self-test: $res"
+            if ($res -ne "ok") { throw "$app delivery check failed: $res" }
+            Remove-Item Env:STAGE9_SELFTEST_DELIVERY
           }
 
       - name: Web screens smoke test

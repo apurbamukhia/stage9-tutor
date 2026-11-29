@@ -15,7 +15,6 @@ import hashlib
 import http.server
 import json
 import secrets
-import sys
 import threading
 import time
 import urllib.error
@@ -80,46 +79,23 @@ def load_client(root: Path) -> Client | None:
 
 
 # ------------------------------------------------- protected token storage
+# v0.13.0: the Windows protection itself lives in app/core/protect.py (the Student app uses it too).
 def _protect(data: bytes) -> bytes:
-    if sys.platform != "win32":
-        return b"PLAIN" + data                  # only used when running tests on other systems
-    import ctypes
-    from ctypes import wintypes
-
-    class BLOB(ctypes.Structure):
-        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
-    src = ctypes.create_string_buffer(data, len(data))
-    inp = BLOB(len(data), ctypes.cast(src, ctypes.POINTER(ctypes.c_char)))
-    out = BLOB()
-    if not ctypes.windll.crypt32.CryptProtectData(ctypes.byref(inp), "Stage 9 Tutor", None, None, None, 0,
-                                                  ctypes.byref(out)):
-        raise AuthError("Windows could not protect the Google sign-in.")
+    from app.core.protect import ProtectError, protect
     try:
-        return b"DPAPI" + ctypes.string_at(out.pbData, out.cbData)
-    finally:
-        ctypes.windll.kernel32.LocalFree(out.pbData)
+        return protect(data)
+    except ProtectError:
+        raise AuthError("Windows could not protect the Google sign-in.")
 
 
 def _unprotect(blob: bytes) -> bytes:
-    if blob.startswith(b"PLAIN"):
-        return blob[5:]
-    if not blob.startswith(b"DPAPI") or sys.platform != "win32":
+    from app.core.protect import ProtectError, unprotect
+    if not blob.startswith((b"PLAIN", b"DPAPI")):
         raise AuthError("The saved Google sign-in cannot be read on this computer. Connect again.")
-    import ctypes
-    from ctypes import wintypes
-
-    class BLOB(ctypes.Structure):
-        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
-    data = blob[5:]
-    src = ctypes.create_string_buffer(data, len(data))
-    inp = BLOB(len(data), ctypes.cast(src, ctypes.POINTER(ctypes.c_char)))
-    out = BLOB()
-    if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(inp), None, None, None, None, 0, ctypes.byref(out)):
-        raise AuthError("The saved Google sign-in belongs to another Windows user or computer. Connect again.")
     try:
-        return ctypes.string_at(out.pbData, out.cbData)
-    finally:
-        ctypes.windll.kernel32.LocalFree(out.pbData)
+        return unprotect(blob)
+    except ProtectError:
+        raise AuthError("The saved Google sign-in belongs to another Windows user or computer. Connect again.")
 
 
 def save_token(root: Path, token: dict) -> None:

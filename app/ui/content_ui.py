@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
                                QLineEdit, QListWidget, QListWidgetItem, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
@@ -75,8 +75,9 @@ class ContentCard:
         lay.addWidget(label(
             "Keep one master copy of the books, questions and mark schemes in a Google Drive folder. The <b>Studio</b> "
             "computer adds and processes books and <b>publishes</b> a content pack; <b>Student</b> computers install it "
-            "with one click. Learning records always stay on their own computer. Install <i>Google Drive for desktop</i> "
-            "on each computer and share the folder with each computer's Google account - nothing is made public.",
+            "with one click. Learning records always stay on their own computer. The Studio uses <i>Google Drive for "
+            "desktop</i>; Student computers either use it too, or simply load a <b>connection file</b> from the "
+            "Studio and need no Drive app and no Google account.",
             "Small"))
         self.role = RoleChooser(c["role"])
         self.folder = QLineEdit(c["folder"])
@@ -109,10 +110,15 @@ class ContentCard:
         self.btn_publish = button("Publish content...", "Primary", self._publish,
                                   "Put this computer's repository in the master folder as the next content pack")
         self.btn_install = button("Install new content", "Primary", self._get_latest)
-        self.btn_check = button("Check now", None, self.refresh)
+        self.btn_check = button("Check now", None, self._check_now)
+        # v0.13.0: Student computers can get content through a connection file instead of the Drive app
+        self.btn_connect = button("Load connection file...", None, self._load_connection,
+                                  "The file made on the Studio: content then comes through Google Drive with no "
+                                  "Drive app and no Google account")
         self.btn_earlier = button("Install an earlier version...", None, self._earlier,
                                   "Go back to an earlier content pack - learning records are kept")
-        lay.addLayout(hrow(self.btn_check, self.btn_get, self.btn_install, self.btn_earlier, None, self.btn_publish))
+        lay.addLayout(hrow(self.btn_check, self.btn_get, self.btn_install, self.btn_earlier, self.btn_connect, None,
+                           self.btn_publish))
 
     # ------------------------------------------------------------------
     def _choose(self):
@@ -193,6 +199,11 @@ class ContentCard:
         r = c["role"]
         self.role.setCurrentIndex(max(0, self.role.findData(r)))     # always show the saved mode
         self._show_rows(r)
+        self.btn_connect.setVisible(r == "student")
+        if r == "student" and c.get("remote"):
+            self._refresh_remote(c)
+            return
+        self.btn_connect.setText("Load connection file...")
         newest = None
         problem = content.folder_problem(c["folder"]) if r != "standalone" else None
         if r != "standalone" and not problem:
@@ -239,6 +250,56 @@ class ContentCard:
                          "newer content will be.")
             self.status.setText("<br>".join(lines))
 
+    def _refresh_remote(self, c: dict) -> None:
+        """v0.13.0: a Student computer that uses a connection file (no master folder needed)."""
+        rem, db = c["remote"], self.ctx.db
+        self.form.setRowVisible(self.folder_row, False)
+        self.save_btn.setVisible(False)
+        here, newest = int(c["installed_version"] or 0), rem.get("newest")
+        lines = [f"Gets its content from <b>{rem.get('name') or 'your Studio'}</b> through Google Drive - no Drive "
+                 "app and no Google account needed. New content is installed by itself."]
+        lines.append(f"Newest content: <b>v{newest}</b>." if newest else "No content published yet.")
+        lines.append(f"This computer has content <b>v{here}</b> (installed {self.ctx.fmt_date(c['installed_at'], True)})."
+                     if here else "This computer has not installed any content yet.")
+        if rem.get("last_check"):
+            lines.append(f"Last checked {self.ctx.fmt_date(rem['last_check'], True)}.")
+        if rem.get("last_error"):
+            lines.append(f"<span style='color:#c0392b'>{rem['last_error']}</span>")
+        if db.demo:
+            lines.append("Switch to your real data to install content.")
+        self.status.setText("<br>".join(lines))
+        self.btn_check.setVisible(True)
+        self.btn_install.setVisible(True)
+        self.btn_install.setEnabled(not db.demo and bool(newest) and int(newest) > content.floor(self.ctx.settings))
+        for b in (self.btn_publish, self.btn_get, self.btn_earlier):
+            b.setVisible(False)
+        self.btn_connect.setText("Load another connection file...")
+
+    def _load_connection(self):
+        load_connection_file(self.page, self.ctx)
+        self.refresh()
+
+    def _fetch_remote(self):
+        """Read the connection's channel now (the person clicked). Returns the packs, or None."""
+        from app.core import delivery
+        r = content.remote(self.ctx.settings)
+        if not r:
+            return None
+        try:
+            packs = run_responsive(delivery.fetch_channel, r["channel"], r["key"], parent=self.page,
+                                   busy_text="Checking for new content...")
+        except Exception as exc:  # noqa: BLE001
+            content.note_remote(self.ctx.settings, last_check=content.now_iso(), last_error=str(exc))
+            return None
+        content.note_remote(self.ctx.settings, last_check=content.now_iso(), last_error=None,
+                            newest=packs[-1].version if packs else None)
+        return packs
+
+    def _check_now(self):
+        if content.role(self.ctx.settings) == "student" and content.remote(self.ctx.settings):
+            self._fetch_remote()
+        self.refresh()
+
     def _publish(self):
         publish_flow(self.page, self.ctx)
         self.refresh()
@@ -248,6 +309,14 @@ class ContentCard:
         self.refresh()
 
     def _get_latest(self):
+        if content.role(self.ctx.settings) == "student" and content.remote(self.ctx.settings):
+            from app.core import delivery
+            packs = self._fetch_remote()
+            rp = delivery.newest_after(packs or [], content.floor(self.ctx.settings))
+            if rp:
+                remote_install_flow(self.page, self.ctx, rp)
+            self.refresh()
+            return
         p = content.latest(content.config(self.ctx.settings)["folder"])
         if p:
             install_flow(self.page, self.ctx, p)
@@ -297,6 +366,9 @@ def publish_flow(parent, ctx, default_notes: str = "") -> bool:
     if r["missing"]:
         msg += (f"\n\n{len(r['missing'])} original file(s) are missing on this computer and were not copied - "
                 "their questions are included, but pages from them cannot be attached or viewed.")
+    sent = deliver_after_publish(parent, ctx, job)        # v0.13.0
+    if sent:
+        msg += "\n\n" + sent
     info(parent, "Published", msg)
     ctx.notify("content")
     return True
@@ -438,7 +510,223 @@ def auto_publish(parent, ctx, notes: str = "", on_close: bool = False) -> bool:
                                                     "this computer and will be published next time.", 20000)
         return False
     get_logger().info("Automatic publish: content v%s", job.version)
+    sent = deliver_after_publish(parent, ctx, job)        # v0.13.0
+    if sent and not on_close and parent is not None and hasattr(parent.window(), "statusBar"):
+        parent.window().statusBar().showMessage(sent, 20000)
     if not on_close and parent is not None and hasattr(parent.window(), "statusBar"):
         parent.window().statusBar().showMessage(f"Google Drive updated: content v{job.version} published.", 15000)
         ctx.notify("content")
     return True
+
+
+# ---------------------------------------------------------------- v0.13.0: delivery without the Drive app
+def deliver_after_publish(parent, ctx, job) -> str | None:
+    """Studio: after a publish, also send the pack (encrypted) to Google Drive for computers that use a
+    connection file. Returns a line for the message, or None when the Google connection is not set up.
+    A failure never undoes the publish; it is tried again next time."""
+    try:
+        from app.cloud import manager
+    except ImportError:               # Stage 9 Tutor has no Google connection
+        return None
+    try:
+        if not manager.status(ctx.paths, ctx.settings)["connected"]:
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    return send_pack(parent, ctx, Path(job.result["path"]), job.manifest)
+
+
+def send_pack(parent, ctx, pack_path: Path, manifest: dict) -> str:
+    from app.cloud import delivery as sd
+    from app.cloud import manager
+    root = ctx.paths.root
+    try:
+        key = sd.ensure_key(root)
+        state = sd.load_state(root)
+        store = manager.google_storage(ctx.paths, ctx.settings)
+        new = run_responsive(sd.upload, store, key, state, pack_path, manifest, parent=parent, with_progress=True,
+                             busy_text=f"Sending content v{manifest['version']} to Google Drive...")
+        changed = new.pop("channel_changed", False)
+        sd.save_state(root, new)
+        get_logger().info("Content v%s sent to Google Drive for connection files", manifest["version"])
+        line = f"Content v{manifest['version']} was also sent to Google Drive for the Student computers."
+        if share_connection_in_folder(ctx, new):
+            line += (" Student computers that still use the master folder switch over by themselves - after "
+                     "that they no longer need the Drive app.")
+        if changed:
+            line += (" The link changed, so make a new connection file (Settings > Google Drive) and load it on "
+                     "each Student computer.")
+        return line
+    except Exception as exc:  # noqa: BLE001
+        log_error("Sending content to Google Drive failed", exc)
+        try:
+            st = sd.load_state(root)
+            st["last_error"] = str(exc)
+            sd.save_state(root, st)
+        except Exception:  # noqa: BLE001
+            pass
+        return (f"Sending it to Google Drive for the Student computers did not work ({exc}). It is tried again at "
+                "the next publish, or use Settings > Google Drive > Send newest content now.")
+
+
+FOLDER_CONNECTION = "connection.s9connect"
+
+
+def share_connection_in_folder(ctx, state: dict) -> bool:
+    """v0.13.0: put the family connection file in the shared master folder, so Student computers that still
+    use the folder pick it up by themselves - nobody carries a file around. Returns True when written."""
+    from app.cloud import delivery as sd
+    folder = content.config(ctx.settings)["folder"]
+    if content.folder_problem(folder):
+        return False
+    target = Path(folder) / FOLDER_CONNECTION
+    try:
+        text = sd.connection_text(state, "Family")
+        if target.exists():
+            from app.core import delivery
+            old = delivery.parse_connection(target.read_text(encoding="utf-8"))
+            if old["channel"] == state["channel_id"] and old["key"] == sd.key_of(state):
+                return True
+        tmp = target.with_name(target.name + ".partial")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(target)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        log_error("The connection file could not be put in the master folder", exc)
+        return False
+
+
+def adopt_folder_connection(settings) -> bool:
+    """Stage 9 Tutor: a Student computer that uses the master folder finds the Studio's connection file there
+    and switches to it by itself (no file to carry, no question). Returns True when it switched."""
+    from app.core import delivery
+    c = content.config(settings)
+    if c["role"] != "student" or content.remote(settings) or content.folder_problem(c["folder"]):
+        return False
+    f = Path(c["folder"]) / FOLDER_CONNECTION
+    try:
+        conn = delivery.parse_connection(f.read_text(encoding="utf-8"))
+    except (OSError, delivery.DeliveryError):
+        return False
+    content.set_remote(settings, conn)
+    get_logger().info("Connection file found in the master folder: now getting content through Google Drive (%s)",
+                      conn["name"])
+    return True
+
+
+def load_connection_file(parent, ctx, path: str | None = None) -> bool:
+    """Stage 9 Tutor: load the connection file made on the Studio, then check it works."""
+    from app.core import delivery
+    if path is None:
+        path, _ = QFileDialog.getOpenFileName(parent, "Choose the connection file from your Studio",
+                                              str(Path.home() / "Downloads"), "Stage 9 connection (*.s9connect)")
+        if not path:
+            return False
+    try:
+        conn = delivery.parse_connection(Path(path).read_text(encoding="utf-8"))
+        packs = run_responsive(delivery.fetch_channel, conn["channel"], conn["key"], parent=parent,
+                               busy_text="Checking the connection...")
+    except (delivery.DeliveryError, OSError) as exc:
+        warn(parent, "Connection file", str(exc))
+        return False
+    content.set_remote(ctx.settings, conn)
+    newest = packs[-1].version if packs else None
+    content.note_remote(ctx.settings, last_check=content.now_iso(), newest=newest)
+    get_logger().info("Connection file loaded: %s (newest content v%s)", conn["name"], newest)
+    info(parent, "Connected", f"This computer now gets its content from <b>{conn['name']}</b> through Google Drive, "
+         "with no Drive app and no Google account. New content is installed by itself."
+         + (f"\n\nNewest content: v{newest}." if newest else ""))
+    ctx.notify("content")
+    return True
+
+
+def remote_install_flow(parent, ctx, rp, auto: bool = False) -> bool:
+    """Stage 9 Tutor: download, open and install one pack from the connection. Learning records are not
+    changed; a backup is made first (as for every install). auto: no questions, messages in the status bar."""
+    import shutil
+    from app.core import delivery
+    db, s = ctx.db, ctx.settings
+    r = content.remote(s)
+    if not r:
+        return False
+    win = parent.window() if parent is not None else None
+
+    def tell(title, text, bad=False):
+        if auto and win is not None and hasattr(win, "statusBar"):
+            win.statusBar().showMessage(text.replace("\n\n", " "), 20000)
+        elif bad:
+            warn(parent, title, text)
+        else:
+            info(parent, title, text)
+
+    if not auto:
+        text = f"Install content v{rp.version}" + (f" from {rp.publisher}" if rp.publisher else "") + \
+            (f", published {ctx.fmt_date(rp.created_at, True)}" if rp.created_at else "") + "?"
+        if rp.notes:
+            text += f"\n\nWhat changed: {rp.notes}"
+        text += "\n\nA backup is made first. Learning records are not changed."
+        if not ask(parent, "Install content", text, "Install"):
+            return False
+    session = getattr(win, "pages", {}).get("session") if win is not None else None
+    try:
+        if session is not None and session.has_open_session():
+            session.save_now()
+    except Exception:  # noqa: BLE001
+        pass
+    folder = None
+    try:
+        folder = run_responsive(delivery.download_pack, rp, r["key"], parent=parent, with_progress=True,
+                                busy_text=f"Getting new content v{rp.version}...")
+        name = f"stage9-content-v{rp.version:04d}.zip"
+        job = content.InstallJob(content.Pack(rp.version, folder / "releases" / name), None, ctx.paths.root)
+        run_responsive(content.run_install_files, job, busy_text=f"Installing content v{rp.version}...",
+                       parent=parent, with_progress=True)
+        res = content.apply_install(db, ctx.paths, s, job)
+    except (delivery.DeliveryError, content.ContentError) as exc:
+        content.note_remote(s, last_error=str(exc))
+        tell("Install content", f"New content v{rp.version} could not be installed: {exc}", bad=True)
+        return False
+    except Exception as exc:  # noqa: BLE001
+        content.note_remote(s, last_error=str(exc))
+        log_error("Installing content from the connection failed", exc)
+        if auto:
+            tell("Install content", f"New content v{rp.version} could not be installed now; it is tried again later.")
+        else:
+            show_error(parent, "The content could not be installed. This computer's content was not changed - or, "
+                               "if it was, the backup made first can be restored in Settings.", exc)
+        return False
+    finally:
+        if folder is not None:
+            shutil.rmtree(folder, ignore_errors=True)
+    content.note_remote(s, last_error=None)
+    get_logger().info("Content v%s installed from the connection%s", res["version"], " (automatic)" if auto else "")
+    tell("Content installed", f"Content v{res['version']} is installed. Learning records were not changed.")
+    ctx.notify("content")
+    return True
+
+
+class RemoteChecker(QObject):
+    """Looks for new content through the connection on a background thread (never blocks the window)."""
+    done = Signal(object, object)            # list of RemotePack or None, error text or None
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.busy = False
+
+    def start(self, settings) -> bool:
+        r = content.remote(settings)
+        if not r or self.busy:
+            return False
+        self.busy = True
+        import threading
+        from app.core import delivery
+
+        def run():
+            try:
+                packs, err = delivery.fetch_channel(r["channel"], r["key"]), None
+            except Exception as exc:  # noqa: BLE001
+                packs, err = None, str(exc)
+            self.busy = False
+            self.done.emit(packs, err)
+        threading.Thread(target=run, name="content-check", daemon=True).start()
+        return True

@@ -38,7 +38,8 @@ ROLES = ("standalone", "studio", "student")
 ROLE_NAMES = {"standalone": "Standalone (this computer only)", "studio": "Studio (publishes content)",
               "student": "Student (receives content)"}
 DEFAULTS = {"role": "standalone", "folder": "", "installed_version": 0, "installed_at": None, "based_on": 0,
-            "fingerprint": None, "last_check": None, "skipped": 0, "auto_publish": True}
+            "fingerprint": None, "last_check": None, "skipped": 0, "auto_publish": True,
+            "remote": None, "auto_install": True}     # v0.13.0: delivery through a connection file
 PACK_RE = re.compile(r"^stage9-content-v(\d{4,})\.zip$")
 # Rows written on a student computer that must survive installing a new pack.
 LOCAL_TABLES = ("retrieval_log", "error_log", "config_audit", "change_log")   # change_log: v0.12.0
@@ -82,6 +83,42 @@ def set_role(settings: Settings, new_role: str, **changes) -> dict:
 def role(settings: Settings) -> str:
     r = config(settings)["role"]
     return r if r in ROLES else "standalone"
+
+
+# ------------------------------------------------------------------ v0.13.0: connection file (no Drive app)
+def set_remote(settings: Settings, conn: dict) -> dict:
+    """Keep a loaded connection file: its link, name and key (protected for this Windows user)."""
+    from app.core import delivery
+    from app.core.protect import protect
+    return save(settings, remote={"name": conn["name"], "channel": conn["channel"],
+                                  "key": delivery.b64(protect(conn["key"])), "loaded_at": now_iso(),
+                                  "last_check": None, "last_error": None, "newest": None})
+
+
+def remote(settings: Settings) -> dict | None:
+    """The loaded connection, with its key, or None."""
+    r = config(settings).get("remote")
+    if not r or not r.get("channel") or not r.get("key"):
+        return None
+    from app.core import delivery
+    from app.core.protect import ProtectError, unprotect
+    try:
+        key = unprotect(delivery.unb64(r["key"]))
+    except (ProtectError, ValueError):
+        return None
+    return {**r, "key": key}
+
+
+def note_remote(settings: Settings, **changes) -> None:
+    r = dict(config(settings).get("remote") or {})
+    if r:
+        r.update(changes)
+        save(settings, remote=r)
+
+
+def floor(settings: Settings) -> int:
+    c = config(settings)
+    return max(int(c["installed_version"] or 0), int(c["skipped"] or 0))
 
 
 def repository_locked(settings: Settings, db: Database | None = None) -> bool:
@@ -359,7 +396,7 @@ def finish_publish(db: Database, settings: Settings, job: PublishJob) -> None:
 @dataclass
 class InstallJob:
     pack: Pack
-    folder: Path
+    folder: Path | None          # None: downloaded through a connection file, no master folder
     data_root: Path
     tmpdir: str = ""
     repo_file: Path | None = None
@@ -398,7 +435,9 @@ def run_install_files(job: InstallJob, progress=None) -> InstallJob:
     if not ok:
         raise ContentError(f"The repository inside the content pack failed its check: {msg}")
     job.curriculum = json.loads(cur.decode("utf-8"))
-    srcs = job.manifest.get("sources") or []
+    # v0.13.0: a pack downloaded through a connection file comes without original files (Student
+    # computers get the learning content only); anything already on this computer stays.
+    srcs = (job.manifest.get("sources") or []) if job.folder is not None else []
     for i, s in enumerate(srcs, start=1):
         if progress:
             progress(f"Copying originals {i} of {len(srcs)}")

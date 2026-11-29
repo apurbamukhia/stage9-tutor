@@ -260,7 +260,21 @@ def _ocr_self_test(out: str) -> int:
     return 0
 
 
+def _delivery_self_test(out: str) -> int:
+    """STAGE9_SELFTEST_DELIVERY=<file>: the build check proves encryption and key protection work inside the
+    packaged app (v0.13.0). Never used by students."""
+    try:
+        from app.core import delivery
+        res = delivery.self_check()
+    except Exception as exc:  # noqa: BLE001
+        res = f"fail: {type(exc).__name__}: {exc}"
+    Path(out).write_text(res, encoding="utf-8")
+    return 0
+
+
 def main() -> int:
+    if os.environ.get("STAGE9_SELFTEST_DELIVERY"):
+        return _delivery_self_test(os.environ["STAGE9_SELFTEST_DELIVERY"])
     _prepare_web_engine()
     app = QApplication(sys.argv)
     if os.environ.get("STAGE9_SELFTEST_OCR"):

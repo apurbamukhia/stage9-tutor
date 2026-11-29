@@ -228,6 +228,18 @@ class GoogleDriveStorage:
         if progress:
             progress(len(data), len(data))
 
+    # ------------------------------------------------- v0.13.0: delivery to Student computers
+    def file_id(self, path: str) -> str | None:
+        _, f, _ = self._file(path)
+        return f["id"] if f else None
+
+    def share_anyone(self, file_id: str) -> None:
+        """Anyone with the link can download this file (it is encrypted; only the app's key opens it).
+        drive.file allows this for files the app created itself."""
+        meta = json.dumps({"role": "reader", "type": "anyone", "allowFileDiscovery": False}).encode()
+        self._request("POST", f"{API}/files/{file_id}/permissions?fields=id", meta,
+                      {"Content-Type": "application/json"})
+
     def delete(self, path: str) -> None:
         parts = split(path)
         parent = self._folder_id(parts[:-1], create=False)

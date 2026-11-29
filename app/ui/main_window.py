@@ -262,7 +262,7 @@ class MainWindow(QMainWindow):
         self.content_btn = QPushButton("New content")
         self.content_btn.setObjectName("Primary")
         self.content_btn.setVisible(False)
-        self.content_btn.clicked.connect(self._open_content)
+        self.content_btn.clicked.connect(lambda: self._open_content())
         self.statusBar().addPermanentWidget(self.content_btn)
         self.content_timer = QTimer(self)
         self.content_timer.setInterval(3 * 60 * 60 * 1000)
@@ -619,6 +619,19 @@ class MainWindow(QMainWindow):
             self.content_btn.setVisible(False)
             return
         try:
+            from app.ui.content_ui import adopt_folder_connection
+            adopt_folder_connection(self.ctx.settings)      # v0.13.0: switch over by itself, no file to carry
+        except Exception as exc:  # noqa: BLE001
+            get_logger().warning("Connection file in the master folder could not be used: %s", exc)
+        if content.remote(self.ctx.settings):
+            # v0.13.0: through the connection file - checked on a background thread
+            if getattr(self, "remote_checker", None) is None:
+                from app.ui.content_ui import RemoteChecker
+                self.remote_checker = RemoteChecker(self)
+                self.remote_checker.done.connect(self._remote_checked)
+            self.remote_checker.start(self.ctx.settings)
+            return
+        try:
             p = content.check(self.ctx.settings)
         except Exception:  # noqa: BLE001 - a missing drive must never disturb the student
             p = None
@@ -626,9 +639,35 @@ class MainWindow(QMainWindow):
         self.content_btn.setText(f"New content v{p.version}" if p else "New content")
         self.content_btn.setVisible(bool(p))
 
-    def _open_content(self):
-        from app.ui.content_ui import install_flow
-        if self.pending_content and install_flow(self, self.ctx, self.pending_content):
+    def _remote_checked(self, packs, error):
+        """v0.13.0: the background check through the connection file has finished (main thread)."""
+        from app.core import content, delivery
+        if self.ctx.closing:
+            return
+        if error:
+            content.note_remote(self.ctx.settings, last_check=now_iso(), last_error=error)
+            get_logger().info("Content check through the connection: %s", error)
+            return
+        content.note_remote(self.ctx.settings, last_check=now_iso(), last_error=None,
+                            newest=packs[-1].version if packs else None)
+        rp = delivery.newest_after(packs, content.floor(self.ctx.settings))
+        self.pending_content = rp
+        self.content_btn.setText(f"New content v{rp.version}" if rp else "New content")
+        self.content_btn.setVisible(bool(rp))
+        self._update_chrome()
+        session = self.pages.get("session")
+        busy = bool(session is not None and session.has_open_session())
+        if rp and content.config(self.ctx.settings).get("auto_install", True) and not busy and not self.ctx.db.demo:
+            QTimer.singleShot(0, lambda: self._open_content(auto=True))
+
+    def _open_content(self, auto: bool = False):
+        from app.ui.content_ui import install_flow, remote_install_flow
+        p = self.pending_content
+        if not p:
+            return
+        done = (remote_install_flow(self, self.ctx, p, auto=auto) if not hasattr(p, "path")
+                else install_flow(self, self.ctx, p))
+        if done:
             self.content_btn.setVisible(False)
             self.pending_content = None
 
