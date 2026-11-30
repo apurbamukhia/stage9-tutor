@@ -64,6 +64,28 @@ def _locate(db: Database, item_key: str) -> dict | None:
     return dict(r) if r else None
 
 
+def write_pdf(writer, out: Path) -> Path:
+    """v0.15.2: write the PDF, also when an earlier copy is still open in a PDF viewer. Windows locks an open
+    file, so overwriting it fails ("Permission denied"); then the next free name is used (name-2.pdf, ...)."""
+    candidates = [out] + [out.with_name(f"{out.stem}-{n}{out.suffix}") for n in range(2, 30)]
+    last: Exception | None = None
+    for target in candidates:
+        tmp = target.with_name(target.name + ".tmp")
+        try:
+            with open(tmp, "wb") as fh:
+                writer.write(fh)
+            tmp.replace(target)
+            return target
+        except OSError as exc:            # PermissionError (file open elsewhere), IsADirectoryError, ...
+            last = exc
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+    raise OSError(f"The pages file could not be written: {last}. Close any window showing an earlier pages file "
+                  "and try again.")
+
+
 def plan_pages(db: Database, paths: Paths, item_keys: list[str]) -> tuple[list[dict], list[str]]:
     """Which pages of which files cover these items. Returns (groups, notes)."""
     groups: dict[str, dict] = {}
@@ -139,10 +161,7 @@ def build_pack(db: Database, paths: Paths, session_ref: str, item_keys: list[str
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", session_ref or "session")
     out = out_dir / f"{safe}-pages.pdf"
     writer.add_metadata({"/Title": f"Stage 9 Tutor - original pages for {session_ref}"})
-    tmp = out.with_suffix(".tmp")
-    with open(tmp, "wb") as fh:
-        writer.write(fh)
-    tmp.replace(out)
+    out = write_pdf(writer, out)
     pack.path, pack.page_count = out, total
     return pack
 

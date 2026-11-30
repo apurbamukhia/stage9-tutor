@@ -17,8 +17,8 @@ from app.ui.widgets import AppContext, Page, ask, button, hrow, info, label, sho
 REASONS = {"identical file": "Identical file", "same text": "Same text", "same name": "Same name"}
 
 
-def open_original(paths, doc) -> bool:
-    f = duplicates.original(paths, doc)
+def open_original(paths, doc, db=None, settings=None) -> bool:
+    f = duplicates.original(paths, doc, db, settings)
     if not f:
         return False
     QDesktopServices.openUrl(QUrl.fromLocalFile(str(f)))
@@ -44,9 +44,9 @@ class PairCard(QFrame):
                        f"{SUBJECT_NAMES.get(doc.subject or '', 'no subject')}{status} · {doc.filename or 'no file'} · "
                        f"{state}</span>")
             t.setWordWrap(True)
-            open_btn = button("Open", None, lambda d=doc: self._open(d), "Open the original to compare")
-            open_btn.setEnabled(bool(duplicates.original(page.ctx.paths, doc)))
-            ren = button("Rename...", None, lambda d=doc: self.page.rename(d))
+            # *_ : a button passes its checked state (False) first - it must never replace the document
+            open_btn = button("Open", None, lambda *_, d=doc: self._open(d), "Open the original to compare")
+            ren = button("Rename...", None, lambda *_, d=doc: self.page.rename(d))
             lay.addLayout(hrow(t, None, open_btn, ren))
         victim = pair.to_delete()
         if victim is None:
@@ -61,8 +61,10 @@ class PairCard(QFrame):
         lay.addLayout(hrow(None, button("Not the same", None, lambda: self.page.not_same(pair)), same))
 
     def _open(self, doc):
-        if not open_original(self.page.ctx.paths, doc):
-            warn(self, "Open", "The original file of this document is not on this computer.")
+        ctx = self.page.ctx
+        if not open_original(ctx.paths, doc, ctx.db, ctx.settings):
+            warn(self, "Open", f"The original file of '{doc.title}' is not on this computer and not in the shared "
+                               "Drive folder, so it cannot be shown.")
 
 
 class DuplicatesPage(Page):

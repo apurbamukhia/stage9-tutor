@@ -188,6 +188,5 @@ def part_pdf(paths: Paths, part: Part) -> Path | None:
     out_dir = paths.exports / "attachments"
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{part.source_key}-p{part.page_from}-{part.page_to}.pdf"
-    with open(out, "wb") as fh:
-        writer.write(fh)
-    return out
+    from app.core.attachments import write_pdf
+    return write_pdf(writer, out)          # v0.15.2: an earlier copy still open in a viewer no longer blocks this

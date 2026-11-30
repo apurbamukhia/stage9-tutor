@@ -18,12 +18,20 @@ from app import edition as _edition
 # v0.11.0: two products from one code base - Stage 9 Tutor (Student) and Stage 9 Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.15.1"
+APP_VERSION = "0.15.2"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.15.2": [
+        "Fixed: Copy prompt failed with \"Permission denied\" when an earlier pages PDF was still open in a PDF "
+        "viewer. The app now writes a new copy instead (name-2.pdf). The same fix applies to the pages file for "
+        "sessions.",
+        "Fixed: Library > Duplicates - Open showed \"'bool' object has no attribute 'stored_path'\" and Rename did "
+        "nothing useful. Open now also works when one copy's original is not on this computer (it opens the "
+        "identical copy, or the one in the shared Drive folder).",
+    ],
     "0.15.1": [
         "AI step: answers where the AI used its own field names (for example \"type\" and \"text\") are now "
         "understood, so questions and their diagrams, tables and equations are no longer left out.",

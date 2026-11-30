@@ -764,7 +764,7 @@ class SessionPage(Page):
     def _lo_card(self, o: dict, selected: bool) -> ChoiceCard:
         cc = ChoiceCard()
         cc.set_selected(selected)
-        cc.clicked.connect(lambda oid=o["lo_id"]: self._select_lo(oid, set_type=True))
+        cc.clicked.connect(lambda *_, oid=o["lo_id"]: self._select_lo(oid, set_type=True))
         lay = QHBoxLayout(cc)
         lay.setContentsMargins(12, 8, 12, 8)
         text = label(f"<b>{o['lo_code']}</b> &nbsp; {o['lo_text']}", None)

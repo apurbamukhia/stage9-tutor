@@ -179,8 +179,23 @@ def mark_not_same(db: Database, pair: Pair, by: str = "") -> None:
          now_iso(), now_iso()))
 
 
-def original(paths: Paths, doc: Doc) -> Path | None:
-    if not doc.stored_path:
-        return None
-    f = paths.root / doc.stored_path
-    return f if f.exists() else None
+def original(paths: Paths, doc: Doc, db: Database | None = None, settings=None) -> Path | None:
+    """The file to show for a document (v0.15.2): this computer's copy; else the shared Drive folder's copy;
+    else any identical copy (same bytes) of another document in the library."""
+    rels = [doc.stored_path] if doc.stored_path else []
+    if db is not None and doc.file_hash:
+        rels += [r[0] for r in db.repo.execute("SELECT stored_path FROM source_revisions WHERE file_hash=? AND "
+                                               "stored_path IS NOT NULL", (doc.file_hash,)) if r[0] not in rels]
+    folder = None
+    if settings is not None:
+        try:
+            from app.core import content
+            folder = content.config(settings).get("folder") or None
+        except Exception:  # noqa: BLE001
+            folder = None
+    for rel in rels:
+        for base in [paths.root] + ([Path(folder)] if folder else []):
+            f = base / Path(str(rel).replace("\\", "/"))
+            if f.exists():
+                return f
+    return None
