@@ -1,0 +1,86 @@
+"""Stage 9 Studio only: look after the credits server (Premium, step 1).
+
+The admin key lives protected in the Studio's data folder (premium_admin.json). Stage 9 Tutor is built
+without this module, so a learner's computer can never hold it.
+"""
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+
+from app.core import protect
+from app.premium.client import PremiumClient, PremiumError
+
+
+class AdminClient(PremiumClient):
+    def __init__(self, server: str, key_file: Path, app_version: str = "", opener=None):
+        super().__init__(server, key_file.with_name("premium_admin_unused.json"), app_version, opener)
+        self.key_file = Path(key_file)
+
+    # ------------------------------------------------------------ the key
+    def save_key(self, key: str) -> None:
+        key = (key or "").strip()
+        if len(key) < 24:
+            raise PremiumError("bad_key", "The admin key should be at least 24 characters.")
+        blob = base64.b64encode(protect.protect(key.encode("utf-8"), "Stage 9 Premium admin")).decode("ascii")
+        self.key_file.parent.mkdir(parents=True, exist_ok=True)
+        self.key_file.write_text(json.dumps({"key": blob}), encoding="utf-8")
+
+    def has_key(self) -> bool:
+        return bool(self._key())
+
+    def _key(self) -> str:
+        try:
+            blob = json.loads(self.key_file.read_text(encoding="utf-8"))["key"]
+            return protect.unprotect(base64.b64decode(blob)).decode("utf-8")
+        except (OSError, ValueError, KeyError, protect.ProtectError):
+            return ""
+
+    def _admin(self, method: str, path: str, body: dict | None = None) -> dict:
+        key = self._key()
+        if not key:
+            raise PremiumError("no_key", "Enter the admin key first.")
+        import urllib.error
+        import urllib.request
+        if not self.server:
+            raise PremiumError("no_server", "Enter the credits server address first.")
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        req = urllib.request.Request(self.server + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json", "X-Admin-Key": key,
+                                              "User-Agent": f"Stage9Studio/{self.app_version or 'dev'}"})
+        try:
+            with self._open(req, timeout=60) as r:
+                return json.loads(r.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as exc:
+            try:
+                payload = json.loads(exc.read().decode("utf-8") or "{}")
+            except ValueError:
+                payload = {}
+            raise PremiumError(str(payload.get("error") or f"http_{exc.code}"),
+                               str(payload.get("message") or f"The credits server answered {exc.code}."), exc.code) from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise PremiumError("offline", "Can't reach the credits server.") from exc
+
+    # ------------------------------------------------------------ what Studio uses
+    def health(self) -> dict:
+        return self._call("GET", "/v1/health")
+
+    def settings(self) -> dict:
+        return self._admin("GET", "/v1/admin/settings")
+
+    def save_settings(self, s: dict) -> dict:
+        return self._admin("PUT", "/v1/admin/settings", s)
+
+    def accounts(self) -> list[dict]:
+        return list(self._admin("GET", "/v1/admin/accounts").get("accounts") or [])
+
+    def credit(self, account: str, paise: int, reason: str = "") -> int:
+        return int(self._admin("POST", "/v1/admin/credit",
+                               {"account": account, "paise": int(paise), "reason": reason})["balance_paise"])
+
+    def note(self, account: str, note: str) -> None:
+        self._admin("POST", "/v1/admin/note", {"account": account, "note": note})
+
+    def usage(self) -> dict:
+        return self._admin("GET", "/v1/admin/usage")

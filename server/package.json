@@ -1,0 +1,17 @@
+{
+  "name": "stage9-credits",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Stage 9 Premium credits server (Cloudflare Worker + D1)",
+  "type": "module",
+  "scripts": {
+    "test": "node --test --test-timeout=60000 test/server.test.mjs",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:create": "wrangler d1 execute stage9-credits --remote --file=schema.sql"
+  },
+  "devDependencies": {
+    "miniflare": "^4.0.0",
+    "wrangler": "^4.0.0"
+  }
+}

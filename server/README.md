@@ -1,0 +1,66 @@
+# Stage 9 credits server (Premium)
+
+A small program in your own Cloudflare account. It keeps your OpenRouter key, gives each learner
+computer an account (with the ₹100 starter credit, once per computer), charges each tutor message from
+OpenRouter's own cost × your margin, and stops at zero. Learner apps never see the key.
+
+Cost: Cloudflare's free plan (100,000 requests a day) and OpenRouter's free plan while testing.
+
+## One-time setup (about 20 minutes, no installing)
+
+You make five secrets, store them in GitHub, and press one button. GitHub then builds the server in
+your Cloudflare account and tells you its address.
+
+### 1. Cloudflare (free)
+1. Sign up at **dash.cloudflare.com** (personal name is fine) and turn on two-step login.
+2. On the account home page, copy the **Account ID** (right-hand side, or *Workers & Pages* overview).
+   That is secret **CLOUDFLARE_ACCOUNT_ID**.
+3. Open *Workers & Pages* once and choose your free **workers.dev** subdomain when asked
+   (e.g. `yourname`). The server's address will be `https://stage9-credits.yourname.workers.dev`.
+4. *My Profile > API Tokens > Create Token* > template **Edit Cloudflare Workers** > *Use template*.
+   Under **Permissions** click *Add more* and add **Account · D1 · Edit**. Continue, create, copy the token.
+   That is secret **CLOUDFLARE_API_TOKEN** (shown only once).
+
+### 2. OpenRouter (free plan for now)
+1. Sign up at **openrouter.ai** and turn on two-step login.
+2. *Settings > API Keys > Create Key*, name it `stage9-credits`. Give it a **credit limit** (e.g. $5) so a
+   mistake can never spend more. Copy it: secret **OPENROUTER_KEY** (shown only once).
+
+### 3. Two keys you make up
+Make two long random passwords (a password manager can generate them):
+- **ADMIN_KEY** – at least 24 characters. Stage 9 Studio uses it to look after accounts. Keep a copy:
+  you will type it into Studio.
+- **TOKEN_SECRET** – at least 32 characters. Only the server uses it. Never change it later
+  (changing it signs every learner computer out and they reconnect by themselves, but avoid it).
+
+### 4. Put the five secrets in GitHub
+Repository **stage9-tutor** > *Settings > Secrets and variables > Actions > New repository secret*,
+once for each: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `OPENROUTER_KEY`, `ADMIN_KEY`, `TOKEN_SECRET`.
+Secrets are never shown in the logs, even though the repository is public.
+
+### 5. Deploy
+*Actions > Deploy credits server > Run workflow*. After about two minutes the run's summary shows the
+address, e.g. `https://stage9-credits.yourname.workers.dev`. Open `<address>/v1/health` in a browser: it
+says `"ok": true`.
+
+### 6. Connect Stage 9 Studio
+*Settings > Premium credits*: paste the address and the admin key, **Save**, **Test connection**.
+Then **Levels and prices...**: choose a model for Quick, Standard and Best (free models while testing),
+and set a **test price** so balances still go down with free models.
+
+Run the workflow again whenever the server code changes; accounts and balances are kept.
+
+## Doing it from your own computer instead
+Needs Node.js 22. In this folder: `npm install`, `npx wrangler login`, `npx wrangler d1 create stage9-credits`
+(paste the id into `wrangler.toml`), `npx wrangler d1 execute stage9-credits --remote --file=schema.sql`,
+`npx wrangler deploy`, then `npx wrangler secret put` for `OPENROUTER_KEY`, `ADMIN_KEY` and `TOKEN_SECRET`.
+
+## For developers
+- `npm test` runs the server on a local database with a fake OpenRouter (Miniflare).
+- `node test/dev_server.mjs` starts the same local server for the app's tests (`tests/test_premium.py`).
+- Requests: `POST /v1/hello` (computer IDs → account, token, balance, levels), `GET /v1/me`,
+  `POST /v1/chat` (level + messages → reply, charge, balance), and `/v1/admin/*` with the `X-Admin-Key` header
+  (`settings` GET/PUT, `accounts`, `credit`, `note`, `usage`).
+- Money is whole paise. A message holds at most the level's hold (never more than the balance), is charged
+  `ceil(cost_usd × rupees_per_usd × 100 × margin)` capped at the hold, and the rest is returned. If the AI
+  fails, nothing is charged. A safety prompt for 14-year-olds is always sent first by the server.

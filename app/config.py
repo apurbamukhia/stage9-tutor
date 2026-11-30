@@ -326,6 +326,8 @@ DEFAULT_SETTINGS: dict = {
     # Mathematics, Gemini for Science. Configurable, not proven rankings.
     "providers": {"MATH": "chatgpt", "ENG": "claude", "SCI": "gemini"},
     "demo_mode": False,
+    # v0.16.0: Premium (the tutor inside the app, paid with credits). Empty server = Premium off.
+    "premium": {"server": ""},
     "updates": {
         "auto_check": True,
         "last_check": None,

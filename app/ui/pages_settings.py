@@ -113,6 +113,11 @@ class SettingsPage(Page):
             from app.ui.google_ui import GoogleCard          # v0.10.0: Studio computers connect Google Drive
             self.google_card = GoogleCard(self)
             self.body.addWidget(self.google_card.frame)
+        self.premium_card = None
+        if not edition.is_student():          # v0.16.0: Premium credits are looked after from the Studio
+            from app.ui.premium_ui import PremiumCard
+            self.premium_card = PremiumCard(self)
+            self.body.addWidget(self.premium_card.frame)
 
         # Backups
         f, lay = card("Backups")
@@ -242,6 +247,8 @@ class SettingsPage(Page):
             self.content_card.refresh()
             if self.google_card is not None:
                 self.google_card.refresh()
+            if self.premium_card is not None:
+                self.premium_card.refresh()
         except Exception as exc:  # noqa: BLE001 - the rest of Settings must still show
             from app.logging_setup import log_error
             log_error("Shared content status could not be shown", exc)

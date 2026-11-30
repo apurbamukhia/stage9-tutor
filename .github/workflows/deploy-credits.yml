@@ -1,0 +1,90 @@
+name: Deploy credits server
+
+# Premium step 1 (v0.16.0): puts the credits server (server/) into the owner's Cloudflare account.
+# Run it by hand: Actions > Deploy credits server > Run workflow. Safe to run again: the database
+# and its tables are only created when missing, and nothing in them is changed.
+#
+# Repository secrets it needs (Settings > Secrets and variables > Actions):
+#   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, OPENROUTER_KEY, ADMIN_KEY, TOKEN_SECRET
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-credits
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check the secrets are there
+        env:
+          OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
+          ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
+          TOKEN_SECRET: ${{ secrets.TOKEN_SECRET }}
+        run: |
+          missing=""
+          for n in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID OPENROUTER_KEY ADMIN_KEY TOKEN_SECRET; do
+            [ -n "${!n}" ] || missing="$missing $n"
+          done
+          if [ -n "$missing" ]; then echo "::error::Missing repository secrets:$missing"; exit 1; fi
+          [ ${#ADMIN_KEY} -ge 24 ] || { echo "::error::ADMIN_KEY must be at least 24 characters"; exit 1; }
+          [ ${#TOKEN_SECRET} -ge 32 ] || { echo "::error::TOKEN_SECRET must be at least 32 characters"; exit 1; }
+
+      - name: Install
+        run: npm install --no-audit --no-fund
+
+      - name: Test the server code
+        run: npm test
+
+      - name: Create the database if it is missing
+        run: |
+          id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name=="stage9-credits") | .uuid')
+          if [ -z "$id" ]; then
+            npx wrangler d1 create stage9-credits
+            id=$(npx wrangler d1 list --json | jq -r '.[] | select(.name=="stage9-credits") | .uuid')
+          fi
+          [ -n "$id" ] || { echo "::error::Could not create or find the database"; exit 1; }
+          sed -i "s/REPLACE-WITH-YOUR-DATABASE-ID/$id/" wrangler.toml
+          npx wrangler d1 execute stage9-credits --remote --file=schema.sql
+
+      - name: Deploy
+        run: npx wrangler deploy | tee deploy.log
+
+      - name: Put the secrets on the server
+        env:
+          OPENROUTER_KEY: ${{ secrets.OPENROUTER_KEY }}
+          ADMIN_KEY: ${{ secrets.ADMIN_KEY }}
+          TOKEN_SECRET: ${{ secrets.TOKEN_SECRET }}
+        run: |
+          umask 077
+          jq -n --arg a "$OPENROUTER_KEY" --arg b "$ADMIN_KEY" --arg c "$TOKEN_SECRET" \
+            '{OPENROUTER_KEY:$a, ADMIN_KEY:$b, TOKEN_SECRET:$c}' > "$RUNNER_TEMP/s9secrets.json"
+          npx wrangler secret bulk "$RUNNER_TEMP/s9secrets.json"
+          rm -f "$RUNNER_TEMP/s9secrets.json"
+
+      - name: Check it answers
+        run: |
+          url=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          [ -n "$url" ] || { echo "::error::No workers.dev address in the deploy output"; exit 1; }
+          sleep 5
+          curl -fsS "$url/v1/health"
+          echo
+          echo "### Credits server is live" >> "$GITHUB_STEP_SUMMARY"
+          echo "Address for Stage 9 Studio > Settings > Premium credits: \`$url\`" >> "$GITHUB_STEP_SUMMARY"

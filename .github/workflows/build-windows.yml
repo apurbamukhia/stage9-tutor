@@ -57,7 +57,7 @@ jobs:
         shell: pwsh
         run: |
           $mods = pyi-archive_viewer -r -b dist/Stage9Tutor/Stage9Tutor.exe
-          $bad = $mods | Where-Object { $_ -match "^\s*app\.(cloud|ui\.google_ui|ui\.batch_dialogs|ui\.classify_ui)\b" }
+          $bad = $mods | Where-Object { $_ -match "^\s*app\.(cloud|ui\.google_ui|ui\.batch_dialogs|ui\.classify_ui|ui\.premium_ui|premium\.admin)\b" }
           if ($bad) { $bad | ForEach-Object { Write-Host $_ }; throw "Studio code found in the Student app" }
           if (-not ($mods | Where-Object { $_ -match "^\s*app\._edition_build\b" })) { throw "Student app has no edition" }
           $studio = pyi-archive_viewer -r -b dist/Stage9Studio/Stage9Studio.exe

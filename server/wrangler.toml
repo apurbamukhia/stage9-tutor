@@ -1,0 +1,15 @@
+# Stage 9 credits server - Cloudflare Worker settings.
+# The database id below is filled in once, after `npx wrangler d1 create stage9-credits` (see server/README.md).
+# Secrets are never written here: OPENROUTER_KEY, ADMIN_KEY and TOKEN_SECRET are set with `npx wrangler secret put`.
+name = "stage9-credits"
+main = "src/index.js"
+compatibility_date = "2026-08-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "stage9-credits"
+database_id = "REPLACE-WITH-YOUR-DATABASE-ID"
+
+[observability]
+enabled = true
