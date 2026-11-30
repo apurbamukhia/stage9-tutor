@@ -220,6 +220,18 @@ class ClassifyDialog(QDialog):
             return
         self.waiting = False
         self._show_plan()
+        lost = [p for p in self.plan.problems if p.startswith("New item")]
+        kept = len([c for c in self.plan.changes if c.kind == "new"])
+        if len(lost) >= 3 and len(lost) > kept:
+            # v0.15.1: most of the AI's new items are unusable - applying would mark this part done without them
+            self.waiting = True
+            self.next.setStyleSheet(self.next.styleSheet().replace("#fff4d6", "#fde7e7").replace("#f0d58a", "#f2b8b5"))
+            self._set_next(f"<b>don't apply yet</b> - {len(lost)} of the AI's new items could not be used (see "
+                           "<i>Left out</i>). In the AI chat, ask: <i>\"Please send the complete result again as one "
+                           "JSON object, using exactly the field names from OUTPUT SHAPE (item_type, body_text, "
+                           "question_label ...)\"</i>, then copy its answer - it is picked up by itself.")
+            return
+        self.next.setStyleSheet(self.next.styleSheet().replace("#fde7e7", "#fff4d6").replace("#f2b8b5", "#f0d58a"))
         self._set_next("check the changes (hover over a row to see the wording), untick anything you disagree "
                        "with, then press <b>Apply ticked changes</b>.")
 

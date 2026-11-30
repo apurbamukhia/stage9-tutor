@@ -18,12 +18,20 @@ from app import edition as _edition
 # v0.11.0: two products from one code base - Stage 9 Tutor (Student) and Stage 9 Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.15.0"
+APP_VERSION = "0.15.1"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.15.1": [
+        "AI step: answers where the AI used its own field names (for example \"type\" and \"text\") are now "
+        "understood, so questions and their diagrams, tables and equations are no longer left out.",
+        "Mark-scheme rows (answer, part marks, guidance) are kept even though they have no question wording - "
+        "this is why all 29 rows of the Maths April 2024 mark scheme were left out.",
+        "Anything still left out says exactly why and which fields the AI sent.",
+        "If most of the AI's new items cannot be used, the window says \"don't apply yet\" and what to ask the AI.",
+    ],
     "0.15.0": [
         "Import as many files as you like, duplicates included: identical files are kept, not refused.",
         "New Library > Duplicates: documents that may be the same, side by side with Open buttons to compare. "

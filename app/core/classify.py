@@ -38,6 +38,51 @@ DOC_TYPES = {
 }
 ITEM_TYPES = {"question": "question", "mark_scheme": "mark_scheme", "examiner_guidance": "explanation",
               "explanation": "explanation", "solution": "solution"}
+# v0.15.1: what chat AIs sometimes write instead of the asked-for names
+TYPE_ALIASES = {"question_part": "question", "sub_question": "question", "subquestion": "question", "part": "question",
+                "multiple_choice": "question", "mcq": "question", "short_answer": "question", "structured": "question",
+                "item": "question", "task": "question", "exercise": "question",
+                "answer": "mark_scheme", "markscheme": "mark_scheme", "mark scheme": "mark_scheme",
+                "marking_point": "mark_scheme", "ms": "mark_scheme", "answer_key": "mark_scheme",
+                "guidance": "examiner_guidance", "examiner_comment": "examiner_guidance", "examiner_note": "examiner_guidance",
+                "examiner guidance": "examiner_guidance", "worked_solution": "solution", "working": "solution"}
+FIELD_ALIASES = {
+    "item_type": ("item_type", "type", "kind", "item_kind", "category", "itemType"),
+    "body_text": ("body_text", "text", "wording", "question_text", "body", "content", "stem", "prompt",
+                  "bodyText", "exact_text", "statement"),
+    "answer_text": ("answer_text", "answer", "correct_answer", "answerText", "solution_text"),
+    "question_label": ("question_label", "question_number", "number", "label", "q", "question_no", "questionLabel",
+                       "question"),
+    "subpart_label": ("subpart_label", "subpart", "sub_part", "part_label", "subpartLabel"),
+    "max_marks": ("max_marks", "marks", "mark", "maxMarks", "total_marks"),
+    "page_ref": ("page_ref", "page", "page_number", "pageRef"),
+    "part_marks": ("part_marks", "partial_marks", "method_marks", "partMarks", "part_mark"),
+    "guidance": ("guidance", "examiner_guidance", "marking_guidance", "notes", "comments", "accept"),
+    "item": ("item", "item_key", "ref", "item_ref", "for", "item_id", "key"),
+    "item_key": ("item_key", "key", "id", "item"),
+    "lo_code": ("lo_code", "code", "objective", "objective_code", "lo"),
+    "bloom_level": ("bloom_level", "bloom", "blooms", "bloom_taxonomy"),
+    "kind": ("kind", "type", "asset_type"),
+}
+
+
+def _alias(d: dict, field: str, skip: tuple = ()):
+    """The value of field, also under the names AIs use instead. A dict/list value (not text) is ignored."""
+    for name in FIELD_ALIASES.get(field, (field,)):
+        if name in skip or name not in d:
+            continue
+        v = d[name]
+        if isinstance(v, (dict, list)):
+            continue
+        if v is not None and v != "":
+            return v
+    return None
+
+
+def _item_type(v) -> str | None:
+    t = str(v or "").strip().lower().replace("-", "_")
+    t = TYPE_ALIASES.get(t, TYPE_ALIASES.get(t.replace("_", " "), t))
+    return t if t in ITEM_TYPES else None
 SESSIONS = {"february": "02", "march": "03", "april": "04", "may": "05", "june": "06", "october": "10",
             "november": "11"}
 REVISABLE = ("item_type", "question_label", "subpart_label", "max_marks", "page_ref", "body_text", "answer_text")
@@ -118,6 +163,11 @@ WHAT TO DO
    table, equations as LaTeX, pictures described in words.
 
 STRICT RULES
+- Use EXACTLY the field names shown under OUTPUT SHAPE (item_type, body_text, question_label, ...).
+- For a mark-scheme entry, body_text is what the row says to award - the answer with its part marks and
+  guidance (e.g. "Answer: (x =) 10, (y =) 4. Part marks: Award 1 mark for x = 10 or y = 4 ... Guidance: ...");
+  put the answer alone in answer_text too. Answers drawn as ticks, graphs, number lines or diagrams: describe
+  them in words in body_text and add an asset for them.
 - Copy wording exactly as printed. Never reword, complete or invent questions, answers, marks, pages or codes;
   use null when unknown.
 - Only objective codes from the list. Only item_keys from STORED ITEMS.
@@ -229,7 +279,9 @@ def plan(db: Database, source_id: int, part: tuple[int, int], answer: str, valid
 
     # what each stored item really is
     for e in data.get("existing") or []:
-        key = str(e.get("item_key") or "")
+        if not isinstance(e, dict):
+            continue
+        key = str(_alias(e, "item_key") or "")
         if key not in current:
             pl.problems.append(f"{key or 'An entry'} is not an item of this document - ignored.")
             continue
@@ -247,13 +299,14 @@ def plan(db: Database, source_id: int, part: tuple[int, int], answer: str, valid
             continue
         diff = {}
         for f in REVISABLE:
-            if f not in e or e[f] is None:
+            raw = _alias(e, f, skip=("item", "key", "id")) if f != "item_type" else _alias(e, f)
+            if raw is None:
                 continue
-            v = _clean(e[f])
+            v = _clean(raw)
             if f == "item_type":
-                v = ITEM_TYPES.get(str(v).lower())
+                v = ITEM_TYPES.get(_item_type(v) or "")
                 if not v:
-                    pl.problems.append(f"{key}: unknown item type '{e[f]}' - ignored.")
+                    pl.problems.append(f"{key}: unknown item type '{raw}' - ignored.")
                     continue
             if f == "max_marks":
                 try:
@@ -284,13 +337,36 @@ def plan(db: Database, source_id: int, part: tuple[int, int], answer: str, valid
     seen = {(c["item_type"], c["question_label"], c["subpart_label"], repository._norm(c["body_text"] or ""))
             for c in current.values()}
     for i, n in enumerate(data.get("new_items") or [], start=1):
-        ref = str(n.get("ref") or f"N{i}")
-        itype = ITEM_TYPES.get(str(n.get("item_type") or "").lower())
-        body = _clean(n.get("body_text"))
-        if not itype or not body or repository._is_placeholder(body):
-            pl.problems.append(f"New item {ref} has no usable type or wording - left out.")
+        if not isinstance(n, dict):
             continue
-        if (n.get("item_type") or "") == "examiner_guidance" and n.get("question_label") in (None, ""):
+        ref = str(n.get("ref") or n.get("id") or f"N{i}")
+        raw_type = _alias(n, "item_type")
+        named = _item_type(raw_type)
+        itype = ITEM_TYPES.get(named or "")
+        body = _clean(_alias(n, "body_text"))
+        if not isinstance(body, str):
+            body = str(body) if body is not None else None
+        if itype == "mark_scheme" and not body:
+            # v0.15.1: a mark-scheme row has no question wording - its answer, part marks and guidance ARE its text
+            # (Cambridge tables: Question | Answer | Marks | Part marks | Guidance).
+            rows = [(label, _clean(str(v)) if v is not None else None) for label, v in (
+                ("Answer", _alias(n, "answer_text")), ("Part marks", _alias(n, "part_marks")),
+                ("Guidance", _alias(n, "guidance")))]
+            body = "\n".join(f"{label}: {v}" for label, v in rows if v) or None
+        if not itype or not body or repository._is_placeholder(body):
+            why = ("no wording" if not body else "only the prompt's example text" if itype else
+                   f"type '{raw_type}' is not one the app knows" if raw_type else "no type")
+            pl.problems.append(f"New item {ref}: {why} (fields received: {', '.join(sorted(n)) or 'none'}) - left out.")
+            continue
+        n = {**n, "item_type": named, "question_label": _alias(n, "question_label"),
+             "subpart_label": _alias(n, "subpart_label"), "page_ref": _alias(n, "page_ref"),
+             "max_marks": _alias(n, "max_marks"), "answer_text": _alias(n, "answer_text")}
+        if isinstance(n["max_marks"], str):
+            try:
+                n["max_marks"] = float(n["max_marks"].strip("[] marks"))
+            except ValueError:
+                n["max_marks"] = None
+        if named == "examiner_guidance" and n.get("question_label") in (None, ""):
             pl.problems.append(f"General instructions to examiners ({body[:50]!r}...) are not for a particular "
                                "question - left out.")
             continue
@@ -315,7 +391,10 @@ def plan(db: Database, source_id: int, part: tuple[int, int], answer: str, valid
     have = {(r["item_key"], r["lo_code"]) for r in db.repo.execute(
         "SELECT item_key, lo_code FROM item_mappings WHERE status != 'rejected'")}
     for m in data.get("mappings") or []:
-        it, code, bloom = str(m.get("item") or ""), str(m.get("lo_code") or ""), str(m.get("bloom_level") or "").lower()
+        if not isinstance(m, dict):
+            continue
+        it, code = str(_alias(m, "item") or ""), str(_alias(m, "lo_code") or "")
+        bloom = str(_alias(m, "bloom_level") or "").lower()
         if it not in current and it not in refs:
             pl.problems.append(f"Objective link for unknown item {it or '?'} - left out.")
             continue
@@ -333,9 +412,16 @@ def plan(db: Database, source_id: int, part: tuple[int, int], answer: str, valid
 
     # diagrams, graphs, tables, equations
     for a in data.get("assets") or []:
-        it, kind = str(a.get("item") or ""), str(a.get("kind") or "").lower()
-        if (it not in current and it not in refs) or kind not in ASSET_KINDS:
-            pl.problems.append(f"A {kind or 'picture'} for {it or '?'} could not be placed - left out.")
+        if not isinstance(a, dict):
+            continue
+        it, kind = str(_alias(a, "item") or ""), str(_alias(a, "kind") or "").lower()
+        if kind not in ASSET_KINDS:
+            pl.problems.append(f"A {kind or 'picture'} for {it or '?'}: unknown kind - left out.")
+            continue
+        if it not in current and it not in refs:
+            pl.problems.append(f"A {kind} for {it or '?'} could not be placed: "
+                               + ("that item was left out above." if it.startswith("N") else "no such item.")
+                               + " - left out.")
             continue
         fmt = str(a.get("content_format") or "").lower() or None
         fmt = fmt if fmt in ("latex", "markdown", "text") else ("text" if a.get("content") else None)

@@ -1,4 +1,4 @@
-# Stage 9 Tutor - version 0.15.0
+# Stage 9 Tutor - version 0.15.1
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -172,6 +172,7 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.15.1** - classify.plan accepts field-name and type aliases (FIELD_ALIASES / TYPE_ALIASES: type/text/question_number/marks/page/for/objective/bloom ...); a question number is never taken as wording; problems name the reason and the fields received; assets explain when their item was left out; prompt asks for exact field names; the AI window says "don't apply yet" when most new items are unusable and keeps watching for the corrected answer. (User saw 29 new items "no usable type or wording" from ChatGPT: the 29 rows of the Maths 0862/01 April 2024 mark scheme - answers with no question wording. Mark-scheme rows now build body_text from Answer / Part marks / Guidance.)
 - **0.15.0** - Repository redesign (user, 30 Nov). `import_file(allow_duplicate=True)` keeps identical files and returns `duplicate_of`. app/core/duplicates.py: pairs by identical file / same text (MinHash >= 0.9) / same name; `resolve_same` deletes only the copy without processed work (items or AI runs) via delete_source; both processed = both stay; `mark_not_same` stored in decisions (kind duplicate_pair). app/ui/duplicates_ui.py: Library > Duplicates (Studio). app/core/workflow.py: AI step (classify parts done) and Verify step (unverified items + proposed mappings) per source; card buttons; `verification_queue(source_id)` + VerificationPage.set_source. AI window: Next line, clipboard pickup, Verify now. Top button = Next AI step; older tools in a submenu.
 - **0.14.2** - `duplicate_where` names the matching document (title, subject, archived/deactivated, older version, original file) in single and batch import. `_parse_json_blob` repairs curly quotes, escaped quotes and trailing commas, then reads Python-style dicts with ast.literal_eval as a last resort. Classify prompt: question wording in mark schemes stays a question; examiner guidance only per question; objectives on questions. Retire proposals start unticked; general examiner instructions left out; hover shows old/new wording. `rename_source` (change log keeps the old title).
 - **0.14.1** - Fix: the Paste AI answer button passed its checked state (False) as the pasted text; the pilot test now clicks the real buttons.
