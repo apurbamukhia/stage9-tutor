@@ -197,12 +197,16 @@ def test_sign_in_key_must_be_a_desktop_client(tmp_path):
 
 
 def test_token_is_stored_protected_and_round_trips(tmp_path):
-    google_auth.save_token(tmp_path, {"refresh_token": "R1"})
+    # A long, distinctive token: a 2-letter one ("R1") could turn up by chance in the encrypted bytes
+    # (it did once on the build machine), which made this test fail now and then.
+    token = "refresh-token-Stage9-7f3a9c1e5b2d4086"
+    google_auth.save_token(tmp_path, {"refresh_token": token})
     raw = (tmp_path / google_auth.TOKEN_FILE).read_bytes()
     assert raw.startswith(b"DPAPI" if sys.platform == "win32" else b"PLAIN")
     if sys.platform == "win32":
-        assert b"R1" not in raw, "the refresh token must not be readable in the file"
-    assert google_auth.load_token(tmp_path) == {"refresh_token": "R1"}
+        assert token.encode() not in raw and b"refresh_token" not in raw, \
+            "the refresh token must not be readable in the file"
+    assert google_auth.load_token(tmp_path) == {"refresh_token": token}
 
 
 def test_browser_sign_in_with_pkce(fake, tmp_path):
