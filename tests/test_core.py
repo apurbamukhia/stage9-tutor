@@ -307,7 +307,7 @@ def test_import_duplicate_and_proposals(env, tmp_path):
     out = repository.import_file(db, paths, settings, f, {"title": "Demo paper", "subject_code": "MATH",
                                                            "resource_role": "question", "source_type": "past_paper"})
     assert out["outcome"] == "new"
-    dup = repository.import_file(db, paths, settings, f, {"title": "Again"})
+    dup = repository.import_file(db, paths, settings, f, {"title": "Again"}, allow_duplicate=False)
     assert dup["outcome"] == "duplicate"
     prop = {"items": [
         {"ref": "1a", "item_type": "question", "question_label": "1", "subpart_label": "a",

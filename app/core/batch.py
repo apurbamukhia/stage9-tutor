@@ -66,7 +66,8 @@ def import_many(db: Database, paths: Paths, settings: Settings, files: list[tupl
         try:
             out = repository.import_file(db, paths, settings, Path(path), meta, extractor=extractor)
             results.append({"file": path.name, "outcome": out["outcome"], "title": out.get("title") or meta["title"],
-                            "detail": out["extraction"].quality if out.get("extraction") else out.get("where", "")})
+                            "detail": out["extraction"].quality if out.get("extraction") else out.get("where", ""),
+                            "duplicate_of": out.get("duplicate_of")})
         except Exception as exc:  # noqa: BLE001 - reported per file
             results.append({"file": path.name, "outcome": "failed", "title": meta.get("title"), "detail": str(exc)})
     return results

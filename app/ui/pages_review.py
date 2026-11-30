@@ -209,6 +209,14 @@ class VerificationPage(Page):
         super().__init__(ctx, "Verify repository",
                          "AI proposals for questions, mark schemes and objective links, most important first. They can "
                          "be used for practice meanwhile, labelled as unverified.", scroll=False)
+        self.source_filter: tuple[int, str] | None = None        # v0.15.0: one document only
+        self.filter_label = label("", "Small")
+        self.show_all_btn = button("Show everything", None, self.clear_source)
+        self.filter_row = QWidget()
+        self.filter_row.setLayout(hrow(self.filter_label, None, self.show_all_btn))
+        self.filter_row.layout().setContentsMargins(0, 0, 0, 0)
+        self.filter_row.setVisible(False)
+        self.body.addWidget(self.filter_row)
         self.count_note = label("", "Small")
         self.body.addWidget(self.count_note)
         split = QSplitter(Qt.Vertical)
@@ -244,7 +252,11 @@ class VerificationPage(Page):
             self.table.fill([], [])
             self.detail.setHtml("")
             return
-        allrows = repository.verification_queue(self.ctx.db)
+        sf = self.source_filter
+        self.filter_row.setVisible(bool(sf))
+        if sf:
+            self.filter_label.setText(f"Showing only <b>{esc(sf[1])}</b>.")
+        allrows = repository.verification_queue(self.ctx.db, sf[0] if sf else None)
         # v0.5.1: show the highest-priority part of the queue only. Thousands of rows made this page (and every
         # Approve / Reject, which refreshes it) freeze for seconds. The next ones move up as you work.
         rows = allrows[:self.SHOW]
@@ -254,6 +266,13 @@ class VerificationPage(Page):
         self.table.fill([[r["priority"], r["kind"], r["title"], r["detail"][:160], r["confidence"] or "-", r["uses"],
                           r["flags"]] for r in rows], rows)
         self.detail.setHtml("" if rows else "<p>Nothing is waiting for verification.</p>")
+
+    def set_source(self, source_id: int, title: str):
+        self.source_filter = (source_id, title)
+
+    def clear_source(self):
+        self.source_filter = None
+        self.refresh()
 
     def _show(self):
         r = self.table.selected_payload()
@@ -474,7 +493,7 @@ LIFE_LABEL = {"retired": "Archived", "excluded": "Deactivated"}
 class SourceCard(QFrame):
     """One repository source as a card (v0.3.1)."""
 
-    def __init__(self, r: dict, hc: bool):
+    def __init__(self, r: dict, hc: bool, steps: dict | None = None, on_ai=None, on_verify=None):
         super().__init__()
         from app.ui import theme
         self.setObjectName("SourceCard")
@@ -520,6 +539,31 @@ class SourceCard(QFrame):
             chip_(LIFE_LABEL[r["lifecycle_status"]], "due")
         chips.addStretch(1)
         lay.addLayout(chips)
+        if steps:      # v0.15.0: the two steps, always clickable (also to run them again)
+            row = QHBoxLayout()
+            row.setSpacing(6)
+            self.ai_btn = self._step(steps["ai"], on_ai, "Take the questions out and classify them with AI"
+                                     + (" - done; click to run it again" if steps["ai"]["done"] else ""))
+            self.verify_btn = self._step(steps["verify"], on_verify, "Check what the AI proposed"
+                                         + (" - all checked; click to look again" if steps["verify"]["done"] else ""))
+            row.addWidget(self.ai_btn)
+            row.addWidget(self.verify_btn)
+            row.addStretch(1)
+            lay.addLayout(row)
+
+    @staticmethod
+    def _step(st: dict, fn, tip: str):
+        from PySide6.QtWidgets import QPushButton
+        b = QPushButton(("\u2713 " if st["done"] else "") + st["label"])
+        b.setObjectName("StepDone" if st["done"] else "StepPending")
+        b.setToolTip(tip)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setStyleSheet("QPushButton{padding:3px 10px; border-radius:10px; font-size:12px;"
+                        + ("background:#e6f4ea; color:#1e7a3c; border:1px solid #b7dfc3;}" if st["done"] else
+                           "background:#fff4d6; color:#8a6100; border:1px solid #f0d58a;}"))
+        if fn:
+            b.clicked.connect(lambda: fn())
+        return b
 
     def set_selected(self, on: bool):
         self.setProperty("selected", on)
@@ -530,7 +574,8 @@ class SourceCard(QFrame):
 class RepositoryPage(Page):
     def __init__(self, ctx: AppContext):
         super().__init__(ctx, "Repository", "Books, papers and worksheets, and the questions taken from them. PDF, Word, "
-                                            "PowerPoint, Excel and text files; exact duplicates are spotted automatically.",
+                                            "PowerPoint, Excel and text files. Identical files are kept and listed under "
+                                            "Library > Duplicates for you to compare.",
                          scroll=False)
         tabs = QTabWidget()
         self.body.addWidget(tabs, 1)
@@ -585,10 +630,14 @@ class RepositoryPage(Page):
         self.vset.setVisible(False)
         more = button("More actions", None, None, "Revisions, notes, verification, archive and delete")
         menu = QMenu(more)
-        menu.addAction("Extraction prompt for this source...", self._prompt)
-        menu.addAction("Paste AI proposals for this source...", self._proposals)
-        menu.addAction("Process with AI, including sources done before...", lambda: self._process(True))
-        menu.addAction("Classify with AI (pilot)...", self._classify)          # v0.14.0
+        # v0.15.0: the AI and Verify steps are buttons on each card; the older tools stay available here
+        menu.addAction("AI step for this document...", self._classify)
+        menu.addAction("Verify this document...", self._verify_selected)
+        older = menu.addMenu("Older AI tools")
+        older.addAction("Extraction prompt for this source...", self._prompt)
+        older.addAction("Paste AI proposals for this source...", self._proposals)
+        older.addAction("Process with AI (older queue)...", lambda: self._process(False))
+        older.addAction("Process with AI, including sources done before...", lambda: self._process(True))
         menu.addSeparator()
         menu.addAction("Rename...", self._rename)                               # v0.14.2
         menu.addAction("New revision...", self._revision)
@@ -612,8 +661,8 @@ class RepositoryPage(Page):
         menu.addAction("Check library against Drive...", lambda: self._check_drive())   # v0.12.0, read-only
         more.setMenu(menu)
         # v0.4.0: several files at once (or drag files onto this page), then one queue for the AI work.
-        self.process_btn = button("Process with AI", "Primary", lambda: self._process(False),
-                                  "Work through every part waiting for the AI to propose questions and objective links")
+        self.process_btn = button("Next AI step", "Primary", self._next_ai,
+                                  "Open the AI step of the next document that still needs it")
         self.import_btn = button("Import files...", "Primary", self._import,
                                  "Choose one or more files - or drag files onto this page")
         self.more_btn = more
@@ -665,13 +714,20 @@ class RepositoryPage(Page):
             self.cards.setCurrentRow(row)
 
     def _fill_cards(self, rows):
+        from app.core import workflow
         self.cards.clear()
-        size = QSize(330, 168)
+        size = QSize(330, 196)
+        try:
+            steps = workflow.all_steps(self.ctx.db)
+        except Exception:  # noqa: BLE001
+            steps = {}
+        locked = self._locked()
         for r in rows:
             it = QListWidgetItem()
             it.setSizeHint(size)
             self.cards.addItem(it)
-            w = SourceCard(r, self.ctx.hc)
+            w = SourceCard(r, self.ctx.hc, None if locked else steps.get(r["source_id"]),
+                           lambda rr=dict(r): self.open_ai(rr), lambda rr=dict(r): self.open_verify(rr))
             w.setFixedSize(size - QSize(8, 8))
             self.cards.setItemWidget(it, w)
         if not rows:
@@ -697,12 +753,14 @@ class RepositoryPage(Page):
         self._apply_view()
         self._fill_cards(rows)
         self.count_label.setText(f"{len(rows)} source(s)" + ("" if locked else " - drag files here to import them"))
-        try:
-            from app.core import batch
-            n = len(batch.pending_parts(self.ctx.db))
-        except Exception:
+        try:      # v0.15.0: documents whose AI step is not finished
+            from app.core import workflow
+            active = {r["source_id"] for r in repository.list_sources(self.ctx.db, None, None, None, "active", None)}
+            n = sum(1 for sid, st in workflow.all_steps(self.ctx.db).items()
+                    if sid in active and st["ai"]["state"] in ("pending", "partly"))
+        except Exception:  # noqa: BLE001
             n = 0
-        self.process_btn.setText(f"Process with AI ({n})" if n else "Process with AI")
+        self.process_btn.setText(f"Next AI step ({n} to do)" if n else "Next AI step")
         self.table.fill([[r["title"], SUBJECT_NAMES.get(r["subject_code"] or "", "-"), r["resource_role"], r["source_type"],
                           r["edition"] or "unknown", r["revision_no"] or "-",
                           f"{r['extraction_status']} ({r['pages_with_text']}/{r['page_count']} pages)"
@@ -722,6 +780,36 @@ class RepositoryPage(Page):
         if paths:
             from app.ui.batch_dialogs import run_batch_import
             run_batch_import(self, self.ctx, [Path(p) for p in paths])
+
+    # ---------------------------------------------------------------- v0.15.0: the two steps
+    def open_ai(self, r: dict):
+        from app.ui.classify_ui import ClassifyDialog
+        ClassifyDialog(self, self.ctx, dict(r)).exec()
+        self.ctx.notify("repository")
+
+    def open_verify(self, r: dict):
+        win = self.window()
+        page = getattr(win, "pages", {}).get("verification")
+        if page is None:
+            return
+        page.set_source(r["source_id"], r["title"])
+        win.show_page("verification")
+
+    def _verify_selected(self):
+        r = self._sel()
+        if r:
+            self.open_verify(dict(r))
+
+    def _next_ai(self):
+        from app.core import workflow
+        steps = workflow.all_steps(self.ctx.db)
+        for r in repository.list_sources(self.ctx.db, None, None, None, "active", None):
+            st = steps.get(r["source_id"], {}).get("ai", {})
+            if st.get("state") in ("pending", "partly"):
+                self.open_ai(dict(r))
+                return
+        info(self, "Next AI step", "Every active document has had its AI step. You can still open any document's "
+                                   "AI button to run it again.")
 
     def _process(self, include_processed: bool):
         from app.ui.batch_dialogs import ProcessQueueDialog
@@ -759,6 +847,9 @@ class RepositoryPage(Page):
         else:
             ex = out["extraction"]
             msg = f"Imported. {ex.quality}"
+            if out.get("duplicate_of"):       # v0.15.0
+                msg += (f"\n\nThis file is identical to {out['duplicate_of']}. Both are kept - compare them in "
+                        "Library > Duplicates.")
             if ex.warnings:
                 msg += "\n\n" + "\n".join(ex.warnings[:5])
             msg += ("\n\nNext: use 'Extraction prompt...' to have an AI propose questions and objective mappings, then "
@@ -968,11 +1059,8 @@ class RepositoryPage(Page):
 
     def _classify(self):
         r = self._sel()
-        if not r:
-            return
-        from app.ui.classify_ui import ClassifyDialog
-        ClassifyDialog(self, self.ctx, dict(r)).exec()
-        self.ctx.notify("repository")
+        if r:
+            self.open_ai(dict(r))
 
     def _set_origin(self, origin: str):
         r = self._sel()

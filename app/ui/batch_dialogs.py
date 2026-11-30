@@ -114,7 +114,11 @@ def run_batch_import(parent, ctx, files: list[Path]) -> bool:
     new = [r for r in results if r["outcome"] not in ("duplicate", "failed")]
     dup = [r for r in results if r["outcome"] == "duplicate"]
     bad = [r for r in results if r["outcome"] == "failed"]
-    lines = [f"Imported {len(new)} new file(s)."]
+    lines = [f"Imported {len(new)} file(s)."]
+    same = [r for r in new if r.get("duplicate_of")]
+    if same:      # v0.15.0: kept, and listed in Library > Duplicates for you to compare
+        lines.append(f"{len(same)} of them are identical to a file already in the library - both are kept. Compare "
+                     "them in Library > Duplicates:\n" + "\n".join(f"- {r['file']} = {r['duplicate_of']}" for r in same))
     if dup:
         # v0.14.2: say where each identical file already is (it may be hidden by the Library's filters)
         lines.append(f"{len(dup)} already in the repository - the identical file is stored, so no copy was made:\n"

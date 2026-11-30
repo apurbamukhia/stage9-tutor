@@ -1,4 +1,4 @@
-# Stage 9 Tutor - version 0.14.2
+# Stage 9 Tutor - version 0.15.0
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -172,6 +172,7 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.15.0** - Repository redesign (user, 30 Nov). `import_file(allow_duplicate=True)` keeps identical files and returns `duplicate_of`. app/core/duplicates.py: pairs by identical file / same text (MinHash >= 0.9) / same name; `resolve_same` deletes only the copy without processed work (items or AI runs) via delete_source; both processed = both stay; `mark_not_same` stored in decisions (kind duplicate_pair). app/ui/duplicates_ui.py: Library > Duplicates (Studio). app/core/workflow.py: AI step (classify parts done) and Verify step (unverified items + proposed mappings) per source; card buttons; `verification_queue(source_id)` + VerificationPage.set_source. AI window: Next line, clipboard pickup, Verify now. Top button = Next AI step; older tools in a submenu.
 - **0.14.2** - `duplicate_where` names the matching document (title, subject, archived/deactivated, older version, original file) in single and batch import. `_parse_json_blob` repairs curly quotes, escaped quotes and trailing commas, then reads Python-style dicts with ast.literal_eval as a last resort. Classify prompt: question wording in mark schemes stays a question; examiner guidance only per question; objectives on questions. Retire proposals start unticked; general examiner instructions left out; hover shows old/new wording. `rename_source` (change log keeps the old title).
 - **0.14.1** - Fix: the Paste AI answer button passed its checked state (False) as the pasted text; the pilot test now clicks the real buttons.
 - **0.14.0** - AI classification pilot (Studio). app/core/classify.py: task classify_v1 per part (prompt lists the stored items for those pages + objective codes; PDF pages attached), `plan` validates the JSON into reviewable changes (document / revise / retire / new / mapping / asset, with problems listed), `apply` applies only ticked changes in one transaction: `revise_item` makes a new revision with the same item_key (item_type may change), retire = review_status retired, everything in change_log; series stored as year + publication_date (YYYY-MM), paper; import_runs kind ai_classify (classify:v1:pA-B). `partner`/`link_pair`: question ↔ mark scheme / examiner guidance by question number across the paper and its mark scheme. app/ui/classify_ui.py (excluded from Stage 9 Tutor): Repository > More actions > Classify with AI (pilot).

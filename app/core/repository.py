@@ -163,7 +163,7 @@ def _new_key(prefix: str) -> str:
 
 
 def import_file(db: Database, paths: Paths, settings: Settings, file_path: Path, meta: dict,
-                extractor=None) -> dict:
+                extractor=None, allow_duplicate: bool = True) -> dict:
     """Register a source file, keep the original, extract text.
 
     extractor: optional replacement for extract_text (v0.5.1: the window passes one that reads the file
@@ -181,11 +181,13 @@ def import_file(db: Database, paths: Paths, settings: Settings, file_path: Path,
         "SELECT r.revision_id, r.source_id, r.revision_no, r.is_current, r.original_filename, s.title, s.source_key, "
         "s.subject_code, s.lifecycle_status FROM source_revisions r JOIN sources s ON s.source_id=r.source_id "
         "WHERE r.file_hash=?", (digest,)).fetchone()
-    if dup:
+    # v0.15.0: identical files are kept too (the person decides in Library > Duplicates); allow_duplicate=False
+    # keeps the old refusal for callers that want it.
+    dup_where = duplicate_where(dict(dup)) if dup else None
+    if dup and not allow_duplicate:
         conn.execute("INSERT INTO upload_records(file_hash, original_filename, uploaded_at, outcome, revision_id) "
                      "VALUES (?,?,?,?,?)", (digest, file_path.name, now_iso(), "duplicate", dup["revision_id"]))
-        return {"outcome": "duplicate", "source_id": dup["source_id"], "title": dup["title"],
-                "where": duplicate_where(dict(dup))}
+        return {"outcome": "duplicate", "source_id": dup["source_id"], "title": dup["title"], "where": dup_where}
 
     ex = (extractor or extract_text)(file_path)
     retain = meta.get("retain_original")
@@ -269,7 +271,7 @@ def import_file(db: Database, paths: Paths, settings: Settings, file_path: Path,
         except OSError:
             pass
     return {"outcome": outcome, "source_id": source_id, "source_key": source_key, "revision_id": rev_id,
-            "extraction": ex}
+            "extraction": ex, "duplicate_of": dup_where}
 
 
 # --------------------------------------------------------------- AI proposals
@@ -545,9 +547,10 @@ def _ver_event(db, entity_type, entity_id, decision, route, reviewer, comment, p
          json.dumps(new, default=str) if new is not None else None, now_iso()))
 
 
-def verification_queue(db: Database) -> list[dict]:
+def verification_queue(db: Database, source_id: int | None = None) -> list[dict]:
     """Pending items, mappings and prerequisites, prioritised by assessment-validity
-    impact, mapping issues, frequency of use and unresolved flags (Decision 180B)."""
+    impact, mapping issues, frequency of use and unresolved flags (Decision 180B).
+    v0.15.0: source_id = only that document's items and their objective links."""
     use_counts: dict[str, int] = {}
     for r in db.repo.execute("SELECT selected_item_keys FROM retrieval_log"):
         for k in json.loads(r[0] or "[]"):
@@ -558,7 +561,8 @@ def verification_queue(db: Database) -> list[dict]:
     out = []
     for r in db.repo.execute(
             "SELECT i.*, s.title AS source_title, s.source_key FROM content_items i LEFT JOIN sources s ON s.source_id=i.source_id "
-            "WHERE i.is_current=1 AND i.review_status IN ('unverified','usable') AND i.item_type != 'passage'"):
+            "WHERE i.is_current=1 AND i.review_status IN ('unverified','usable') AND i.item_type != 'passage'"
+            + (" AND i.source_id=?" if source_id else ""), (source_id,) if source_id else ()):
         impact = {"mark_scheme": 50, "question": 40, "solution": 25}.get(r["item_type"], 10)
         score = impact + 10 * r["extraction_uncertain"] + 5 * use_counts.get(r["item_key"], 0) + 15 * flags.get(r["item_key"], 0)
         out.append({"kind": "item", "id": r["item_id"], "key": r["item_key"], "title": f"{r['item_type']} {r['question_label'] or ''}{r['subpart_label'] or ''}".strip(),
@@ -567,7 +571,8 @@ def verification_queue(db: Database) -> list[dict]:
                     "uses": use_counts.get(r["item_key"], 0), "flags": flags.get(r["item_key"], 0)})
     for r in db.repo.execute(
             "SELECT m.*, i.item_type, i.body_text FROM item_mappings m LEFT JOIN content_items i "
-            "ON i.item_key=m.item_key AND i.is_current=1 WHERE m.status='proposed'"):
+            "ON i.item_key=m.item_key AND i.is_current=1 WHERE m.status='proposed'"
+            + (" AND i.source_id=?" if source_id else ""), (source_id,) if source_id else ()):
         score = 30 + 5 * use_counts.get(r["item_key"], 0) + 15 * flags.get(r["item_key"], 0)
         out.append({"kind": "mapping", "id": r["mapping_id"], "key": r["item_key"],
                     "title": f"Mapping {r['item_key']} -> {r['lo_code']} ({r['bloom_level'] or 'Bloom not set'})",
@@ -575,7 +580,7 @@ def verification_queue(db: Database) -> list[dict]:
                     "source": (r["body_text"] or "")[:80], "priority": score, "confidence": r["confidence"],
                     "uncertain": r["confidence"] != "high", "uses": use_counts.get(r["item_key"], 0),
                     "flags": flags.get(r["item_key"], 0)})
-    for r in db.repo.execute("SELECT * FROM lo_prerequisites WHERE status='proposed'"):
+    for r in ([] if source_id else db.repo.execute("SELECT * FROM lo_prerequisites WHERE status='proposed'")):
         out.append({"kind": "prerequisite", "id": r["prereq_id"], "key": f"{r['prerequisite_lo_code']}->{r['lo_code']}",
                     "title": f"Prerequisite: {r['prerequisite_lo_code']} before {r['lo_code']}",
                     "detail": f"{r['rationale'] or ''} | evidence: {r['source_evidence'] or 'none cited'}",

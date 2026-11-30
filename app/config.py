@@ -18,12 +18,22 @@ from app import edition as _edition
 # v0.11.0: two products from one code base - Stage 9 Tutor (Student) and Stage 9 Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.14.2"
+APP_VERSION = "0.15.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.15.0": [
+        "Import as many files as you like, duplicates included: identical files are kept, not refused.",
+        "New Library > Duplicates: documents that may be the same, side by side with Open buttons to compare. "
+        "Same document deletes the copy without processed work (a processed document always stays); Not the same "
+        "is remembered, and you can rename either one there.",
+        "Every document card shows its two steps - AI and Verify - as buttons. Click them any time, also to redo.",
+        "The AI step window always says what to do next and picks up the AI's answer by itself when you copy it.",
+        "Next AI step (top of the Repository) opens the next document that still needs it. The older AI tools are "
+        "under More actions > Older AI tools.",
+    ],
     "0.14.2": [
         "When a file is already in the library, the import now says where: its title, subject, whether it is "
         "archived or deactivated, or an older version - even if the Library's filters hide it.",

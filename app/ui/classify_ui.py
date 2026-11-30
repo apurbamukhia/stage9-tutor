@@ -52,7 +52,7 @@ class ClassifyDialog(QDialog):
     def __init__(self, parent, ctx, source: dict):
         super().__init__(parent)
         self.ctx, self.source = ctx, source
-        self.setWindowTitle(f"Classify with AI - {source['title']}")
+        self.setWindowTitle(f"AI step - {source['title']}")
         self.resize(1100, 720)
         self.parts = batch.plan_parts(ctx.db, source["source_id"])
         done = classify.done_parts(ctx.db, source["source_id"])
@@ -60,11 +60,18 @@ class ClassifyDialog(QDialog):
         self.plan: classify.Plan | None = None
         self.pdf: Path | None = None
         self._own_clip = ""
+        self.waiting = False        # v0.15.0: watching the clipboard for the AI's answer
         lay = QVBoxLayout(self)
-        lay.addWidget(label("<b>1</b> Copy the prompt and open the AI; drag in the pages PDF. <b>2</b> Copy the AI's whole "
-                            "answer and press <b>Paste AI answer</b>. <b>3</b> Read the proposed changes, untick anything "
-                            "you disagree with, and press <b>Apply ticked changes</b>. Nothing changes before that; "
-                            "corrections are kept as new versions and nothing is deleted.", "Muted"))
+        # v0.15.0: one line that always says what to do next
+        self.next = QLabel("")
+        self.next.setWordWrap(True)
+        self.next.setStyleSheet("QLabel{background:#fff4d6; color:#5c4100; border:1px solid #f0d58a; "
+                                "border-radius:8px; padding:8px 12px; font-size:14px;}")
+        lay.addWidget(self.next)
+        lay.addWidget(label("The AI takes the questions out and classifies them, part by part. Nothing changes until "
+                            "you press Apply; corrections are kept as new versions and nothing is deleted.", "Muted"))
+        self.verify_btn = button("Verify now", "Primary", self._verify)
+        self.verify_btn.setVisible(False)
         body = QHBoxLayout()
         self.list = QListWidget()
         self.list.setMaximumWidth(260)
@@ -100,12 +107,15 @@ class ClassifyDialog(QDialog):
         right.addLayout(hrow(None, self.apply_btn))
         body.addLayout(right, 1)
         lay.addLayout(body, 1)
-        lay.addLayout(hrow(None, button("Close", None, self.accept)))
+        lay.addLayout(hrow(None, self.verify_btn, button("Close", None, self.accept)))
+        QGuiApplication.clipboard().dataChanged.connect(self._clip_changed)
         if self.parts:
             first = next((i for i in range(self.list.count()) if not self.list.item(i).data(Qt.UserRole)), 0)
             self.list.setCurrentRow(first)
         else:
             self.result.setText("This document has no extracted text to classify.")
+            self._set_next("This document has no text the AI could read (for example a scan that has not been read "
+                           "yet). Library > Knowledge > Prepare now reads scanned pages.")
             for b in (self.copy_btn, self.paste_btn):
                 b.setEnabled(False)
 
@@ -114,14 +124,34 @@ class ClassifyDialog(QDialog):
         row = self.list.currentRow()
         return self.parts[row] if 0 <= row < len(self.parts) else None
 
+    def _set_next(self, text: str):
+        self.next.setText("<b>Next:</b> " + text)
+
     def _select(self, row: int):
         self.plan = None
         self.tree.clear()
         self.apply_btn.setEnabled(False)
         self.pdf = None
         self.pdf_btn.setEnabled(False)
+        self.waiting = False
         done = bool(self.list.item(row).data(Qt.UserRole)) if row >= 0 else False
-        self.result.setText("Already classified. You can run it again: unchanged items are simply kept." if done else "")
+        self.result.setText("Already done. You can run it again: unchanged items are simply kept." if done else "")
+        self._set_next(f"press <b>Copy prompt &amp; open AI</b> for part {row + 1} of {len(self.parts)}.")
+
+    def _clip_changed(self):
+        """v0.15.0: the AI's answer was copied - pick it up by itself."""
+        if not self.waiting:
+            return
+        text = QGuiApplication.clipboard().text() or ""
+        if text and text != self._own_clip and "{" in text and any(
+                k in text for k in ('"existing"', '"new_items"', '"document"', "existing", "new_items")):
+            self._paste(text)
+
+    def _verify(self):
+        page = self.parent()
+        self.accept()
+        if page is not None and hasattr(page, "open_verify"):
+            page.open_verify(self.source)
 
     def _codes(self):
         return [(o["lo_code"], o["lo_text"]) for o in curriculum.objectives(self.ctx.db, self.source.get("subject_code"))]
@@ -149,9 +179,11 @@ class ClassifyDialog(QDialog):
         copy_to_clipboard(text)
         QDesktopServices.openUrl(QUrl(PROVIDERS[self.provider.currentData()]["url"]))
         self.pdf_btn.setEnabled(bool(self.pdf))
-        self.result.setText("Prompt copied - paste it into a <b>new chat</b> with Ctrl+V"
-                            + (" and drag in the pages PDF (<i>Show pages PDF</i>)" if self.pdf else "")
-                            + ". When the AI replies, copy its whole answer and press <b>Paste AI answer</b>.")
+        self.result.setText("Prompt copied.")
+        self.waiting = True
+        self._set_next("in the AI chat, start a <b>new chat</b> and press <b>Ctrl+V</b>"
+                       + (", then drag in the pages file (<i>Show pages PDF</i> opens its folder)" if self.pdf else "")
+                       + ". When the AI has answered, <b>copy its whole answer</b> - it appears here by itself.")
 
     def _stored_path(self) -> str | None:
         r = self.ctx.db.repo.execute("SELECT stored_path FROM source_revisions WHERE source_id=? AND is_current=1",
@@ -175,15 +207,21 @@ class ClassifyDialog(QDialog):
         if not text.strip() or text == self._own_clip:
             self.result.setText("<span style='color:#b42318'>Copy the AI's whole answer first (the clipboard holds "
                                 + ("the prompt" if text.strip() else "nothing") + ").</span>")
+            self.waiting = True
             return
         codes = {o["lo_code"] for o in curriculum.objectives(self.ctx.db)}
         try:
             self.plan = classify.plan(self.ctx.db, self.source["source_id"], p, text, codes)
         except repository.RepositoryError as exc:
-            self.result.setText(f"<span style='color:#b42318'><b>Not usable:</b> {exc}</span><br>Tip: ask the AI "
-                                "\"Please send the result again as one JSON object only\".")
+            self.result.setText(f"<span style='color:#b42318'><b>Not usable:</b> {exc}</span>")
+            self.waiting = True
+            self._set_next("ask the AI <i>\"Please send the complete result again as one JSON object in a code "
+                           "block\"</i>, then copy its answer - it is picked up by itself.")
             return
+        self.waiting = False
         self._show_plan()
+        self._set_next("check the changes (hover over a row to see the wording), untick anything you disagree "
+                       "with, then press <b>Apply ticked changes</b>.")
 
     def _show_plan(self):
         pl = self.plan
@@ -252,12 +290,20 @@ class ClassifyDialog(QDialog):
         nxt = next((i for i in range(self.list.count()) if not self.list.item(i).data(Qt.UserRole)), None)
         msg = "<b>Applied:</b> " + (", ".join(parts) if parts else "nothing to change") + "."
         if nxt is None:
-            self.result.setText(msg + "<br><br><b>Every part of this document is classified.</b>")
+            self.result.setText(msg + "<br><br><b>Every part of this document has had its AI step.</b>")
+            self._set_next("press <b>Verify now</b> to check what the AI proposed - or Close and verify later "
+                           "(the document's Verify button).")
+            self.verify_btn.setVisible(True)
             return
         self.list.setCurrentRow(nxt)
-        self.result.setText(msg + "<br><br>Next part is ready - press <b>Copy prompt &amp; open AI</b>.")
+        self.result.setText(msg)
 
     def done(self, r):
+        self.waiting = False
+        try:
+            QGuiApplication.clipboard().dataChanged.disconnect(self._clip_changed)
+        except (RuntimeError, TypeError):
+            pass
         super().done(r)
         if self.applied:
             from app.ui.content_ui import auto_publish

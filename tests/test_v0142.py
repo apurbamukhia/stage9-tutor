@@ -30,8 +30,8 @@ def test_duplicate_says_where_even_when_filters_hide_it(env):
     copy = tmp / "copy.txt"
     copy.write_bytes(f.read_bytes())
     res = batch.import_many(db, paths, settings, [(copy, {"title": "copy"})])
-    assert res[0]["outcome"] == "duplicate"
-    d = res[0]["detail"]
+    assert res[0]["outcome"] == "new", "v0.15.0: identical files are kept"
+    d = res[0]["duplicate_of"]
     assert "'Old upload'" in d and "Science" in d and "archived" in d and f.name in d
     # an older version of a document
     g = tmp / "v1.txt"
@@ -40,7 +40,7 @@ def test_duplicate_says_where_even_when_filters_hide_it(env):
     h = tmp / "v2.txt"
     h.write_text("second edition\n" * 5)
     repository.import_file(db, paths, settings, h, {"title": "Workbook", "new_revision_of": s2["source_id"]})
-    again = repository.import_file(db, paths, settings, g, {"title": "x"})
+    again = repository.import_file(db, paths, settings, g, {"title": "x"}, allow_duplicate=False)
     assert again["outcome"] == "duplicate" and "older version 1" in again["where"]
 
 

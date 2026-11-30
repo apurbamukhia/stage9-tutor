@@ -32,8 +32,8 @@ GROUPS = [
     ("progress", "Progress", [("progress", "Progress report"), ("history", "Session history"),
                               ("parent", "Parent / teacher")]),
     ("review", "Review", [("evidence", "Evidence"), ("issues", "Report issues"), ("verification", "Verification")]),
-    ("library", "Library", [("repository", "Repository"), ("knowledge", "Knowledge"), ("curriculum", "Curriculum"),
-                            ("errorlog", "Improvement log")]),
+    ("library", "Library", [("repository", "Repository"), ("duplicates", "Duplicates"), ("knowledge", "Knowledge"),
+                            ("curriculum", "Curriculum"), ("errorlog", "Improvement log")]),
     ("settings", "Settings", [("settings", "Settings")]),
 ]
 PAGE_GROUP = {page: g for g, _, pages in GROUPS for page, _ in pages}
@@ -226,6 +226,7 @@ class MainWindow(QMainWindow):
         root.addWidget(right, 1)
 
         # v0.9.0: documents are prepared for search in the background (Library > Knowledge)
+        from app.ui.duplicates_ui import DuplicatesPage
         from app.ui.knowledge_ui import KnowledgePage, KnowledgeRunner
         ctx.knowledge = KnowledgeRunner(ctx, self)
         self.pages = {
@@ -234,6 +235,7 @@ class MainWindow(QMainWindow):
             "evidence": EvidenceReviewPage(ctx), "issues": ReportIssuesPage(ctx), "verification": VerificationPage(ctx),
             "repository": RepositoryPage(ctx), "curriculum": CurriculumPage(ctx), "errorlog": ErrorLogPage(ctx),
             "knowledge": KnowledgePage(ctx), "settings": SettingsPage(ctx),
+            "duplicates": DuplicatesPage(ctx),          # v0.15.0
         }
         self.groups: dict[str, GroupPage] = {}
         self.group_last: dict[str, str] = {}
@@ -427,7 +429,7 @@ class MainWindow(QMainWindow):
 
     # Tabs that only make sense where the library is managed (Standalone and Studio). On a Student computer
     # books, questions and their checking come from the Studio, so these stay out of the way.
-    STUDIO_ONLY_TABS = (("review", "verification"), ("library", "errorlog"))
+    STUDIO_ONLY_TABS = (("review", "verification"), ("library", "errorlog"), ("library", "duplicates"))
 
     def _apply_mode_tabs(self):
         from app.core import content
