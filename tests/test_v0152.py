@@ -59,7 +59,9 @@ def test_duplicates_open_and_rename_buttons(tmp_path, monkeypatch):
     for x in btns:
         x.click()
     stored = db.repo.execute("SELECT stored_path FROM source_revisions WHERE source_id=?", (a["source_id"],)).fetchone()[0]
-    assert opened == [str(paths.root / stored)] * 2, "the copy without a kept original opens its identical twin"
+    # compare as paths: on Windows the opened URL gives C:/... while str(Path) gives C:\\...
+    assert [Path(p) for p in opened] == [paths.root / stored] * 2, \
+        "the copy without a kept original opens its identical twin"
     [x for x in card.findChildren(QPushButton) if x.text() == "Rename..."][1].click()
     assert renamed == ["Cambridge copy"]
     db.close()
