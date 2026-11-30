@@ -161,6 +161,7 @@ class ClassifyDialog(QDialog):
         if not p:
             return
         n = self.list.currentRow() + 1
+        why = ""
         try:
             text = classify.prompt(self.ctx.db, self.source["source_id"], p[0], p[1], self._codes(),
                                    f"part {n} of {len(self.parts)}, pages {p[0]}-{p[1]}")
@@ -168,7 +169,7 @@ class ClassifyDialog(QDialog):
                 bp = batch.Part(self.source["source_id"], self.source["source_key"], self.source["title"],
                                 self.source.get("subject_code"), p[0], p[1], n, len(self.parts),
                                 self._stored_path())
-                self.pdf = batch.part_pdf(self.ctx.paths, bp)
+                self.pdf, why = batch.part_pdf_why(self.ctx.paths, bp, self.ctx.db, self.ctx.settings)
         except Exception as exc:  # noqa: BLE001
             show_error(self, "The prompt could not be prepared.", exc)
             return
@@ -179,7 +180,10 @@ class ClassifyDialog(QDialog):
         copy_to_clipboard(text)
         QDesktopServices.openUrl(QUrl(PROVIDERS[self.provider.currentData()]["url"]))
         self.pdf_btn.setEnabled(bool(self.pdf))
-        self.result.setText("Prompt copied.")
+        self.result.setText("Prompt copied." + (
+            f" <span style='color:#b42318'><b>No pages file:</b> {why}. The AI works from the text alone - diagrams, "
+            "tables and stacked fractions may be missed. To fix it, give this document its PDF again with More "
+            "actions &gt; New revision.</span>" if why else ""))
         self.waiting = True
         self._set_next("in the AI chat, start a <b>new chat</b> and press <b>Ctrl+V</b>"
                        + (", then drag in the pages file (<i>Show pages PDF</i> opens its folder)" if self.pdf else "")

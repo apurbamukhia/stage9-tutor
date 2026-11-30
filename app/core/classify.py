@@ -108,6 +108,40 @@ EXAMPLE = {
 
 
 # ------------------------------------------------------------------ the task
+def _has_words(text: str | None) -> bool:
+    return bool(re.search(r"[A-Za-z]{2}", text or ""))
+
+
+def source_text(db: Database, source_id: int, page_from: int, page_to: int, max_chars: int = 35000) -> str:
+    """v0.15.3: the pages' text for the AI. A page with no text of its own (a scan) uses what Windows read from it
+    (Library > Knowledge reads scans); such pages are marked, so the AI checks them against the attached PDF."""
+    passages = db.repo.execute(
+        "SELECT page_ref, body_text FROM content_items WHERE source_id=? AND item_type='passage' AND is_current=1 "
+        "ORDER BY item_id", (source_id,)).fetchall()
+    rev = db.repo.execute("SELECT revision_id FROM source_revisions WHERE source_id=? AND is_current=1",
+                          (source_id,)).fetchone()
+    ocr = {}
+    if rev:
+        try:
+            ocr = {r["page_no"]: r["text"] for r in db.repo.execute(
+                "SELECT page_no, text FROM page_texts WHERE revision_id=? AND method='ocr' AND chars > 0", (rev[0],))}
+        except Exception:  # noqa: BLE001 - older database without page_texts
+            ocr = {}
+    chosen = []
+    pages = [(i, p["page_ref"], p["body_text"]) for i, p in enumerate(passages, start=1)] or \
+        [(n, str(n), "") for n in sorted(ocr)]
+    for i, ref, body in pages:
+        if i < page_from or i > page_to:
+            continue
+        if _has_words(body):
+            chosen.append(f"--- page/section {ref} ---\n{body}")
+        elif _has_words(ocr.get(i)):
+            chosen.append(f"--- page {ref} (read from a scan - check it against the attached PDF) ---\n{ocr[i]}")
+        else:
+            chosen.append(f"--- page {ref} (no text could be read - use the attached PDF) ---")
+    return "\n".join(chosen)[:max_chars]
+
+
 def _items_for(db: Database, source_id: int, page_from: int, page_to: int, first: bool) -> list[dict]:
     rows = db.repo.execute(
         "SELECT item_key, item_type, question_label, subpart_label, max_marks, page_ref, body_text, answer_text "
@@ -127,8 +161,7 @@ def _items_for(db: Database, source_id: int, page_from: int, page_to: int, first
 def prompt(db: Database, source_id: int, page_from: int, page_to: int, objective_codes: list[tuple[str, str]],
            part_label: str = "") -> str:
     src = db.repo.execute("SELECT * FROM sources WHERE source_id=?", (source_id,)).fetchone()
-    text = repository.item_extraction_prompt(db, source_id, objective_codes, page_from, page_to, max_chars=35000)
-    source_text = text.split("\nSOURCE TEXT", 1)[1] if "\nSOURCE TEXT" in text else ""
+    pages_text = source_text(db, source_id, page_from, page_to)
     items = _items_for(db, source_id, page_from, page_to, first=page_from == 1)
     listed = "\n".join(
         f"- {i['item_key']} | {i['item_type']} | Q{i['question_label'] or '?'}{i['subpart_label'] or ''} | "
@@ -183,7 +216,8 @@ STORED ITEMS (item_key | type | question | marks | page | text)
 OUTPUT SHAPE
 {json.dumps(EXAMPLE, indent=1)}
 
-SOURCE TEXT{source_text}"""
+SOURCE TEXT
+{pages_text}"""
 
 
 # ------------------------------------------------------------------ the plan

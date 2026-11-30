@@ -285,7 +285,7 @@ class ProcessQueueDialog(QDialog):
             codes = [(o["lo_code"], o["lo_text"]) for o in curriculum.objectives(self.ctx.db, p.subject_code)]
             text = batch.part_prompt(self.ctx.db, p, codes)
             if self.attach.isChecked() and self.attach.isEnabled():
-                self.pdf = batch.part_pdf(self.ctx.paths, p)
+                self.pdf = batch.part_pdf(self.ctx.paths, p, self.ctx.db, self.ctx.settings)
         except Exception as exc:  # noqa: BLE001
             show_error(self, "The prompt could not be prepared.", exc)
             return

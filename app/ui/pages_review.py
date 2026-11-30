@@ -663,6 +663,10 @@ class RepositoryPage(Page):
         # v0.4.0: several files at once (or drag files onto this page), then one queue for the AI work.
         self.process_btn = button("Next AI step", "Primary", self._next_ai,
                                   "Open the AI step of the next document that still needs it")
+        # v0.15.3: cards with no text and no work done
+        self.empty_btn = button("Empty cards", None, self._empty_cards,
+                                "Cards with no text and no work done: remove them, or have Windows read the scans")
+        self.empty_btn.setVisible(False)
         self.import_btn = button("Import files...", "Primary", self._import,
                                  "Choose one or more files - or drag files onto this page")
         self.more_btn = more
@@ -670,7 +674,7 @@ class RepositoryPage(Page):
         v.insertWidget(0, self.locked_note)
         v.addLayout(hrow(self.import_btn, self.process_btn,
                          button("Items...", None, self._items, "Questions and passages extracted from this source"),
-                         None, more))
+                         self.empty_btn, None, more))
         self.setAcceptDrops(True)
         tabs.addTab(w, "Sources")
         # Search tab
@@ -761,6 +765,13 @@ class RepositoryPage(Page):
         except Exception:  # noqa: BLE001
             n = 0
         self.process_btn.setText(f"Next AI step ({n} to do)" if n else "Next AI step")
+        try:
+            from app.core import cleanup
+            e = 0 if self._locked() else len(cleanup.empty_documents(self.ctx.db, self.ctx.paths, self.ctx.settings))
+        except Exception:  # noqa: BLE001
+            e = 0
+        self.empty_btn.setText(f"Empty cards ({e})")
+        self.empty_btn.setVisible(bool(e))
         self.table.fill([[r["title"], SUBJECT_NAMES.get(r["subject_code"] or "", "-"), r["resource_role"], r["source_type"],
                           r["edition"] or "unknown", r["revision_no"] or "-",
                           f"{r['extraction_status']} ({r['pages_with_text']}/{r['page_count']} pages)"
@@ -799,6 +810,11 @@ class RepositoryPage(Page):
         r = self._sel()
         if r:
             self.open_verify(dict(r))
+
+    def _empty_cards(self):
+        from app.ui.cleanup_ui import EmptyCardsDialog
+        EmptyCardsDialog(self, self.ctx).exec()
+        self.ctx.notify("repository")
 
     def _next_ai(self):
         from app.core import workflow

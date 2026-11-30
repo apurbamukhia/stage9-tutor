@@ -64,6 +64,29 @@ def _locate(db: Database, item_key: str) -> dict | None:
     return dict(r) if r else None
 
 
+def locate_original(paths: Paths, stored_path: str | None, file_hash: str | None = None, db: Database | None = None,
+                    settings=None) -> Path | None:
+    """v0.15.3: find an original file - on this computer, else in the shared Drive folder, else any identical copy
+    (same bytes) of another document in the library."""
+    rels = [stored_path] if stored_path else []
+    if db is not None and file_hash:
+        rels += [r[0] for r in db.repo.execute("SELECT stored_path FROM source_revisions WHERE file_hash=? AND "
+                                               "stored_path IS NOT NULL", (file_hash,)) if r[0] not in rels]
+    folder = None
+    if settings is not None:
+        try:
+            from app.core import content
+            folder = content.config(settings).get("folder") or None
+        except Exception:  # noqa: BLE001
+            folder = None
+    for rel in rels:
+        for base in [paths.root] + ([Path(folder)] if folder else []):
+            f = base / Path(str(rel).replace("\\", "/"))
+            if f.exists():
+                return f
+    return None
+
+
 def write_pdf(writer, out: Path) -> Path:
     """v0.15.2: write the PDF, also when an earlier copy is still open in a PDF viewer. Windows locks an open
     file, so overwriting it fails ("Permission denied"); then the next free name is used (name-2.pdf, ...)."""

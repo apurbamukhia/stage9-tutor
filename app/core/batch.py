@@ -171,22 +171,44 @@ def store_part(db: Database, settings: Settings, part: Part, answer: str, valid_
     return repository.apply_proposals(db, settings, part.source_id, answer, valid_codes, part=part.key)
 
 
-def part_pdf(paths: Paths, part: Part) -> Path | None:
+def part_pdf(paths: Paths, part: Part, db=None, settings=None) -> Path | None:
     """The original pages of this part as a PDF to attach to the AI chat (PDF sources only)."""
-    if not part.stored_path:
-        return None
-    src = paths.root / part.stored_path
-    if src.suffix.lower() != ".pdf" or not src.exists():
-        return None
+    return part_pdf_why(paths, part, db, settings)[0]
+
+
+def part_pdf_why(paths: Paths, part: Part, db=None, settings=None) -> tuple[Path | None, str]:
+    """v0.15.3: the pages file, or None with the reason in plain words. Looks for the original on this computer,
+    in the shared Drive folder and in identical copies."""
+    from app.core.attachments import locate_original
+    file_hash = None
+    if db is not None:
+        r = db.repo.execute("SELECT stored_path, file_hash, original_retained FROM source_revisions WHERE source_id=? "
+                            "AND is_current=1", (part.source_id,)).fetchone()
+        if r:
+            file_hash = r["file_hash"]
+            if not part.stored_path and not r["original_retained"]:
+                return None, "its original file was not kept when it was imported"
+    rel = part.stored_path
+    if rel and Path(str(rel)).suffix.lower() != ".pdf":
+        return None, f"its original is a {Path(str(rel)).suffix.lstrip('.').upper()} file - only PDF pages can be attached"
+    src = locate_original(paths, rel, file_hash, db, settings)
+    if src is None:
+        return None, ("its original file is not on this computer, in the shared Drive folder or in an identical "
+                      "copy in the library" if rel or file_hash else "it has no original file")
+    if src.suffix.lower() != ".pdf":
+        return None, "its original is not a PDF - only PDF pages can be attached"
     from pypdf import PdfReader, PdfWriter
-    reader = PdfReader(str(src))
-    writer = PdfWriter()
-    for p in range(part.page_from, min(part.page_to, len(reader.pages)) + 1):
-        writer.add_page(reader.pages[p - 1])
+    try:
+        reader = PdfReader(str(src))
+        writer = PdfWriter()
+        for p in range(part.page_from, min(part.page_to, len(reader.pages)) + 1):
+            writer.add_page(reader.pages[p - 1])
+    except Exception as exc:  # noqa: BLE001
+        return None, f"the original PDF could not be read ({exc})"
     if not writer.pages:
-        return None
+        return None, f"the original PDF has no pages {part.page_from}-{part.page_to}"
     out_dir = paths.exports / "attachments"
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"{part.source_key}-p{part.page_from}-{part.page_to}.pdf"
     from app.core.attachments import write_pdf
-    return write_pdf(writer, out)          # v0.15.2: an earlier copy still open in a viewer no longer blocks this
+    return write_pdf(writer, out), ""      # v0.15.2: an earlier copy still open in a viewer no longer blocks this
