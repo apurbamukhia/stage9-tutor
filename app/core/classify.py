@@ -95,12 +95,13 @@ EXAMPLE = {
                   "item_type": "question|mark_scheme|examiner_guidance|solution", "question_label": "3",
                   "subpart_label": "b", "max_marks": 2, "page_ref": "4",
                   "body_text": "<exact corrected wording, or null to leave it>",
-                  "answer_text": "<exact answer, or null>", "reason": "<why this change>"}],
+                  "answer_text": "<exact answer, or null>", "reason": "<why this change>",
+                  "confidence": "high|medium|low"}],
     "new_items": [{"ref": "N1", "item_type": "question|mark_scheme|examiner_guidance|solution",
                    "question_label": "5", "subpart_label": None, "page_ref": "6", "max_marks": 1,
                    "body_text": "<exact wording as printed>", "answer_text": None, "confidence": "high"}],
     "mappings": [{"item": "<item_key or ref>", "lo_code": "<code from the list>",
-                  "bloom_level": "|".join(BLOOM_LEVELS), "rationale": "<why>"}],
+                  "bloom_level": "|".join(BLOOM_LEVELS), "rationale": "<why>", "confidence": "high|medium|low"}],
     "assets": [{"item": "<item_key or ref>", "kind": "|".join(ASSET_KINDS), "page_ref": "4",
                 "description": "<what it shows>", "content": "<LaTeX for equations, a Markdown table for tables, "
                                                             "else null>", "content_format": "latex|markdown|text"}],
@@ -205,6 +206,9 @@ STRICT RULES
   use null when unknown.
 - Only objective codes from the list. Only item_keys from STORED ITEMS.
 - If the text depends on something you cannot see, use the attached PDF; if still unclear, say so in "reason".
+- Give every entry and objective link a "confidence": high = certain it is exactly right, medium = very likely
+  right, low = unsure (garbled text, unclear picture, guessed objective). High and medium are accepted without a
+  person checking them, so use low whenever you are not sure.
 - Return ONE JSON object only, no commentary.
 
 OBJECTIVE CODES
@@ -253,6 +257,11 @@ def _series(text: str | None) -> tuple[int | None, str | None]:
     month = next((m for name, m in SESSIONS.items() if name in text.lower()), None)
     y = int(year.group(1)) if year else None
     return y, (f"{y}-{month}" if y and month else None)
+
+
+def _confidence(d: dict, default: str = "medium") -> str:
+    c = str(d.get("confidence") or "").strip().lower()
+    return c if c in ("high", "medium", "low") else default
 
 
 def _clean(v):
@@ -363,8 +372,9 @@ def plan(db: Database, source_id: int, part: tuple[int, int], answer: str, valid
                   for f in diff if f not in ("item_type", "body_text", "answer_text")]
         if "answer_text" in diff:
             parts.append("answer " + ("added" if not cur["answer_text"] else "corrected"))
-        pl.changes.append(Change("revise", key, f"{key}: " + "; ".join(parts), reason,
-                                 {"fields": diff, "before": {f: cur[f] for f in diff}}))
+        conf = _confidence(e)
+        pl.changes.append(Change("revise", key, f"{key}: " + "; ".join(parts) + ("  [low confidence]" if conf == "low" else ""),
+                                 reason, {"fields": diff, "before": {f: cur[f] for f in diff}, "confidence": conf}))
 
     # missing items
     refs: dict[str, str] = {}
@@ -440,9 +450,11 @@ def plan(db: Database, source_id: int, part: tuple[int, int], answer: str, valid
         if (it, code) in have:
             continue
         have.add((it, code))
-        pl.changes.append(Change("mapping", it, f"{it} -> objective {code}" + (f" ({bloom})" if bloom else ""),
+        conf = _confidence(m)
+        pl.changes.append(Change("mapping", it, f"{it} -> objective {code}" + (f" ({bloom})" if bloom else "")
+                                 + ("  [low confidence]" if conf == "low" else ""),
                                  _clean(m.get("rationale")) or "AI classification",
-                                 {"lo_code": code, "bloom_level": bloom}))
+                                 {"lo_code": code, "bloom_level": bloom, "confidence": conf}))
 
     # diagrams, graphs, tables, equations
     for a in data.get("assets") or []:
@@ -473,7 +485,7 @@ def _new_key(prefix: str) -> str:
 
 
 def revise_item(db: Database, item_key: str, fields: dict, reason: str, by: str = "ai",
-                status: str | None = None) -> int:
+                status: str | None = None, confidence: str | None = None) -> int:
     """A new revision of the item with the same permanent key; the old revision stays in the history.
     Call inside a transaction."""
     cur = db.repo.execute("SELECT * FROM content_items WHERE item_key=? AND is_current=1", (item_key,)).fetchone()
@@ -486,6 +498,8 @@ def revise_item(db: Database, item_key: str, fields: dict, reason: str, by: str 
     ts = now_iso()
     db.repo.execute("UPDATE content_items SET is_current=0, updated_at=? WHERE item_id=?", (ts, cur["item_id"]))
     cols = [c for c in new if c not in ("item_id",)]
+    if confidence:
+        new["extraction_confidence"] = confidence
     new.update({"revision_no": cur["revision_no"] + 1, "is_current": 1, "previous_item_id": cur["item_id"],
                 "review_status": status or ("unverified" if by == "ai" else cur["review_status"]),
                 "correction_reason": reason, "created_at": ts, "updated_at": ts})
@@ -493,14 +507,17 @@ def revise_item(db: Database, item_key: str, fields: dict, reason: str, by: str 
                            [new[c] for c in cols]).lastrowid
 
 
-def apply(db: Database, pl: Plan, confirmed_by: str = "") -> dict:
-    """Apply the ticked changes in one transaction. Returns counts."""
+def apply(db: Database, pl: Plan, confirmed_by: str = "", auto: bool = True) -> dict:
+    """Apply the ticked changes in one transaction. Returns counts.
+    v0.15.5 auto: what the AI rated high or medium confidence is accepted automatically; low waits in Verify."""
     chosen = [c for c in pl.changes if c.selected]
     src = db.repo.execute("SELECT * FROM sources WHERE source_id=?", (pl.source_id,)).fetchone()
     rev = db.repo.execute("SELECT revision_id FROM source_revisions WHERE source_id=? AND is_current=1",
                           (pl.source_id,)).fetchone()
     counts = {k: 0 for k in ("document", "revise", "retire", "new", "mapping", "asset")}
     keys: dict[str, str] = {}
+    touched: set[str] = set()
+    new_maps: list[int] = []
     ts = now_iso()
     with db.tx(db.repo):
         for c in chosen:
@@ -512,7 +529,9 @@ def apply(db: Database, pl: Plan, confirmed_by: str = "") -> dict:
                                       details={"before": c.data["before"], "after": new})
             elif c.kind in ("revise", "retire"):
                 fields = c.data.get("fields", {})
-                revise_item(db, c.ref, fields, c.reason, status="retired" if c.kind == "retire" else None)
+                revise_item(db, c.ref, fields, c.reason, status="retired" if c.kind == "retire" else None,
+                            confidence=c.data.get("confidence") if c.kind == "revise" else None)
+                touched.add(c.ref)
                 repository.log_change(db, "ai_" + c.kind, "item", c.ref, c.reason, confirmed_by,
                                       details={"fields": fields})
             elif c.kind == "new":
@@ -527,15 +546,18 @@ def apply(db: Database, pl: Plan, confirmed_by: str = "") -> dict:
                      d["question_label"], d["subpart_label"], d["page_ref"], d["body_text"], d["answer_text"],
                      d["max_marks"], d["confidence"], "examiner guidance" if d.get("guidance") else None, ts, ts))
                 keys[c.ref] = key
+                touched.add(key)
             else:
                 continue                     # objective links and assets come next, once new items have keys
             counts[c.kind] += 1
         for c in chosen:
             key = keys.get(c.ref, c.ref)
             if c.kind == "mapping":
-                db.repo.execute("INSERT INTO item_mappings(item_key, lo_code, bloom_level, rationale, confidence, status, "
-                                "proposed_by, created_at) VALUES (?,?,?,?,?,'proposed','ai',?)",
-                                (key, c.data["lo_code"], c.data["bloom_level"], c.reason, "medium", ts))
+                new_maps.append(db.repo.execute(
+                    "INSERT INTO item_mappings(item_key, lo_code, bloom_level, rationale, confidence, status, "
+                    "proposed_by, created_at) VALUES (?,?,?,?,?,'proposed','ai',?)",
+                    (key, c.data["lo_code"], c.data["bloom_level"], c.reason, c.data.get("confidence", "medium"),
+                     ts)).lastrowid)
                 counts["mapping"] += 1
             elif c.kind == "asset":
                 d = c.data
@@ -549,6 +571,11 @@ def apply(db: Database, pl: Plan, confirmed_by: str = "") -> dict:
                         (rev[0] if rev else None, "ai_classify", ts, ts, "complete", counts["new"],
                          f"{RUN_PREFIX}p{pl.part[0]}-{pl.part[1]}"))
     counts["links"] = link_pair(db, pl.source_id)
+    counts["auto_items"] = counts["auto_mappings"] = 0
+    if auto:
+        acc = repository.auto_accept(db, item_keys=touched, mapping_ids=new_maps)
+        counts["auto_items"], counts["auto_mappings"] = acc["items"], acc["mappings"]
+    counts["needs_you"] = len(touched) - counts["auto_items"] + len(new_maps) - counts["auto_mappings"]
     return counts
 
 

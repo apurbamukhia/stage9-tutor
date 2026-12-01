@@ -18,12 +18,21 @@ from app import edition as _edition
 # v0.11.0: two products from one code base - Stage 9 Tutor (Student) and Stage 9 Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.15.4"
+APP_VERSION = "0.15.5"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.15.5": [
+        "Sessions now use the mark scheme from a paper's separate mark-scheme document (linked by the AI step), so "
+        "the tutor marks with the official answers.",
+        "What the AI rates high or medium confidence is accepted automatically; only low confidence waits in "
+        "Review > Verification, where Correct... lets you edit and accept. Older confident items: Accept them now. "
+        "(Switch on the Verification page.)",
+        "New Review > All items: find any question or mark scheme at any time - by its ID from a report, words, "
+        "question number or document - see its history, and correct, accept, reject, set aside or bring it back.",
+    ],
     "0.15.4": [
         "Import a folder... (Library > Repository): every PDF in a folder and all its subfolders - for Google Drive, "
         "choose the Drive folder on this computer. Files already in the library are skipped, so running it again "

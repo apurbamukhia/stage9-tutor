@@ -217,6 +217,21 @@ class VerificationPage(Page):
         self.filter_row.layout().setContentsMargins(0, 0, 0, 0)
         self.filter_row.setVisible(False)
         self.body.addWidget(self.filter_row)
+        # v0.15.5: only low confidence needs a person
+        from PySide6.QtWidgets import QCheckBox
+        self.auto_box = QCheckBox("Accept what the AI rates high or medium confidence automatically - only low "
+                                  "confidence waits here")
+        self.auto_box.setChecked(bool(ctx.settings.get("auto_accept", True)))
+        self.auto_box.toggled.connect(lambda on: (self.ctx.settings.set("auto_accept", bool(on)), self.refresh()))
+        self.auto_btn = button("Accept them now", "Primary", self._accept_confident,
+                               "Accept the high/medium-confidence items and objective links still waiting (made "
+                               "before automatic acceptance). Recorded as accepted automatically.")
+        self.auto_row = QWidget()
+        self.auto_note = label("", "Small")
+        self.auto_row.setLayout(hrow(self.auto_note, None, self.auto_btn))
+        self.auto_row.layout().setContentsMargins(0, 0, 0, 0)
+        self.body.addWidget(self.auto_box)
+        self.body.addWidget(self.auto_row)
         self.count_note = label("", "Small")
         self.body.addWidget(self.count_note)
         split = QSplitter(Qt.Vertical)
@@ -252,6 +267,10 @@ class VerificationPage(Page):
             self.table.fill([], [])
             self.detail.setHtml("")
             return
+        n_conf = repository.pending_confident(self.ctx.db) if self.auto_box.isChecked() else 0
+        self.auto_row.setVisible(bool(n_conf))
+        self.auto_note.setText(f"<b>{n_conf}</b> high/medium-confidence item(s) and link(s) from before are still "
+                               "waiting here.")
         sf = self.source_filter
         self.filter_row.setVisible(bool(sf))
         if sf:
@@ -266,6 +285,18 @@ class VerificationPage(Page):
         self.table.fill([[r["priority"], r["kind"], r["title"], r["detail"][:160], r["confidence"] or "-", r["uses"],
                           r["flags"]] for r in rows], rows)
         self.detail.setHtml("" if rows else "<p>Nothing is waiting for verification.</p>")
+
+    def _accept_confident(self):
+        n = repository.pending_confident(self.ctx.db)
+        if not n or not ask(self, "Accept automatically", f"Accept {n} high/medium-confidence item(s) and link(s)? "
+                                                        "They stay findable in Review > All items (status \"Accepted "
+                                                        "automatically\") to check later.", "Accept"):
+            return
+        res = repository.auto_accept(self.ctx.db)
+        info(self, "Accepted", f"{res['items']} item(s) and {res['mappings']} objective link(s) accepted automatically. "
+                               "What is left here is low confidence.")
+        self.ctx.notify("repository")
+        self.refresh()
 
     def set_source(self, source_id: int, title: str):
         self.source_filter = (source_id, title)

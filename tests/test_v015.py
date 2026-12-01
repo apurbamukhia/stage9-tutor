@@ -106,7 +106,7 @@ def test_steps_follow_the_work(env):
     answer = json.dumps({"new_items": [{"ref": "N1", "item_type": "question", "question_label": "1",
                                         "body_text": "Simplify 3x + 2x.", "page_ref": "1"}],
                          "mappings": [{"item": "N1", "lo_code": "DEMO-M1.1", "bloom_level": "apply"}]})
-    classify.apply(db, classify.plan(db, src["source_id"], (1, 1), answer, {"DEMO-M1.1"}))
+    classify.apply(db, classify.plan(db, src["source_id"], (1, 1), answer, {"DEMO-M1.1"}), auto=False)
     st = workflow.all_steps(db)[src["source_id"]]
     assert st["ai"]["state"] == "done" and st["verify"]["state"] == "pending" and st["verify"]["waiting"] == 2
     q = repository.verification_queue(db, src["source_id"])

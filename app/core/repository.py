@@ -1051,13 +1051,162 @@ def items_for_lo(db: Database, settings: Settings, lo_code: str, item_types=("qu
     return items
 
 
+def linked_mark_scheme(db: Database, item: dict) -> dict | None:
+    """v0.15.5: the mark-scheme entry linked to this question (a paper and its separate mark scheme, linked by the
+    AI step). Checked links first. None if there is no link or no table for links (older database)."""
+    if not item.get("item_key") or not _has_v3(db):
+        return None
+    r = db.repo.execute(
+        "SELECT i.* FROM item_links l JOIN content_items i ON i.item_key=l.to_item_key AND i.is_current=1 "
+        "WHERE l.from_item_key=? AND l.link_type='mark_scheme' AND l.status != 'rejected' "
+        "AND i.review_status NOT IN ('rejected','retired') "
+        "ORDER BY (l.status='verified') DESC, (i.review_status='verified') DESC, i.item_id LIMIT 1",
+        (item["item_key"],)).fetchone()
+    return dict(r) if r else None
+
+
+# ------------------------------------------------------- v0.15.5: automatic acceptance and search
+AUTO_LEVELS = ("high", "medium")
+AUTO_WHO = "auto"
+
+
+def auto_accept(db: Database, item_keys=None, mapping_ids=None) -> dict:
+    """Accept what the AI was confident about (high or medium): items become verified and objective links
+    verified - recorded as accepted automatically (route 'auto'), so they can be found and checked again later.
+    Low confidence stays in Verify. item_keys / mapping_ids limit it to those; None = everything pending."""
+    out = {"items": 0, "mappings": 0}
+    q = ("SELECT item_id, item_key, extraction_confidence FROM content_items WHERE is_current=1 "
+         "AND review_status='unverified' AND item_type != 'passage' AND extraction_confidence IN ('high','medium')")
+    args: list = []
+    if item_keys is not None:
+        keys = list(item_keys)
+        if not keys:
+            q += " AND 0"
+        else:
+            q += f" AND item_key IN ({','.join('?' * len(keys))})"
+            args += keys
+    ts = now_iso()
+    with db.tx(db.repo):
+        for r in db.repo.execute(q, args).fetchall():
+            db.repo.execute("UPDATE content_items SET review_status='verified', updated_at=? WHERE item_id=?",
+                            (ts, r["item_id"]))
+            _ver_event(db, "item", r["item_key"], "approved", "auto", AUTO_WHO,
+                       f"Accepted automatically: AI confidence {r['extraction_confidence']}")
+            out["items"] += 1
+        mq = "SELECT mapping_id, confidence FROM item_mappings WHERE status='proposed' AND confidence IN ('high','medium')"
+        margs: list = []
+        if mapping_ids is not None:
+            ids = list(mapping_ids)
+            mq += f" AND mapping_id IN ({','.join('?' * len(ids))})" if ids else " AND 0"
+            margs += ids
+        for m in db.repo.execute(mq, margs).fetchall():
+            db.repo.execute("UPDATE item_mappings SET status='verified', reviewed_by=?, reviewed_at=? WHERE mapping_id=?",
+                            (AUTO_WHO, ts, m["mapping_id"]))
+            _ver_event(db, "mapping", m["mapping_id"], "approved", "auto", AUTO_WHO,
+                       f"Accepted automatically: AI confidence {m['confidence']}")
+            out["mappings"] += 1
+    return out
+
+
+def pending_confident(db: Database) -> int:
+    """Items and links still waiting although the AI was confident (made before automatic acceptance)."""
+    a = db.repo.execute("SELECT COUNT(*) FROM content_items WHERE is_current=1 AND review_status='unverified' "
+                        "AND item_type != 'passage' AND extraction_confidence IN ('high','medium')").fetchone()[0]
+    b = db.repo.execute("SELECT COUNT(*) FROM item_mappings WHERE status='proposed' "
+                        "AND confidence IN ('high','medium')").fetchone()[0]
+    return a + b
+
+
+def accepted_automatically(db: Database) -> set[str]:
+    """Item keys accepted automatically and not looked at by a person since."""
+    rows = db.repo.execute("SELECT entity_id, route FROM verification_events WHERE entity_type='item' "
+                           "ORDER BY event_id").fetchall()
+    last = {}
+    for r in rows:
+        last[r["entity_id"]] = r["route"]
+    return {k for k, route in last.items() if route == "auto"}
+
+
+SEARCH_STATUS = {"any": "Any status", "needs_you": "Needs you (low confidence)", "auto": "Accepted automatically",
+                 "verified": "Accepted / checked", "unverified": "Not checked", "rejected": "Rejected",
+                 "retired": "Set aside"}
+
+
+def search_items(db: Database, text: str = "", subject: str | None = None, status: str = "any",
+                 item_type: str | None = None, limit: int = 300) -> list[dict]:
+    """v0.15.5: find any question / mark scheme / guidance, whatever its status - by its ID, words in its text or
+    answer, its question number, or its document's title."""
+    where = ["i.is_current=1", "i.item_type != 'passage'"]
+    args: list = []
+    t = (text or "").strip()
+    qnum = re.fullmatch(r"(?:q|question\s*)?(\d{1,2})\s*\(?([a-z]{0,4})\)?", t.lower()) if t else None
+    if qnum:            # "3", "7a", "7(b)", "Q12": a question number
+        where.append("i.question_label = ? AND (? = '' OR lower(coalesce(i.subpart_label,'')) = ?)")
+        args += [qnum.group(1), qnum.group(2), qnum.group(2)]
+        t = ""
+    if t:
+        like = f"%{t}%"
+        where.append("(i.item_key = ? OR i.item_key LIKE ? OR i.body_text LIKE ? OR i.answer_text LIKE ? "
+                     "OR s.title LIKE ? OR s.source_key = ?)")
+        args += [t.upper(), like, like, like, like, t.upper()]
+    if subject:
+        where.append("coalesce(i.subject_code, s.subject_code) = ?")
+        args.append(subject)
+    if item_type:
+        where.append("i.item_type = ?")
+        args.append(item_type)
+    if status in ("verified", "unverified", "rejected", "retired"):
+        where.append("i.review_status = ?")
+        args.append(status)
+    elif status == "needs_you":
+        where.append("i.review_status IN ('unverified','usable') AND coalesce(i.extraction_confidence,'low') "
+                     "NOT IN ('high','medium')")
+    rows = db.repo.execute(
+        "SELECT i.*, s.title AS source_title, s.source_key, (SELECT COUNT(*) FROM item_mappings m WHERE "
+        "m.item_key=i.item_key AND m.status IN ('proposed','verified')) AS objectives FROM content_items i "
+        "LEFT JOIN sources s ON s.source_id=i.source_id WHERE " + " AND ".join(where)
+        + " ORDER BY s.title COLLATE NOCASE, i.item_id LIMIT ?", args + [limit * 4 if status == "auto" else limit]).fetchall()
+    out = [dict(r) for r in rows]
+    autos = accepted_automatically(db)
+    for r in out:
+        r["auto"] = r["item_key"] in autos
+    if status == "auto":
+        out = [r for r in out if r["auto"] and r["review_status"] == "verified"][:limit]
+    return out
+
+
+def item_history(db: Database, item_key: str) -> dict:
+    revs = [dict(r) for r in db.repo.execute(
+        "SELECT revision_no, item_type, body_text, answer_text, review_status, correction_reason, created_at "
+        "FROM content_items WHERE item_key=? ORDER BY revision_no", (item_key,))]
+    events = [dict(r) for r in db.repo.execute(
+        "SELECT decision, route, reviewer, comment, created_at FROM verification_events WHERE entity_type='item' "
+        "AND entity_id=? ORDER BY event_id", (item_key,))]
+    changes = change_history(db, item_key) if _has_v3(db) else []
+    maps = [dict(r) for r in db.repo.execute(
+        "SELECT mapping_id, lo_code, bloom_level, status, confidence, reviewed_by FROM item_mappings WHERE item_key=? "
+        "AND status != 'retired' ORDER BY mapping_id", (item_key,))]
+    return {"revisions": revs, "events": events, "changes": changes, "mappings": maps}
+
+
+def bring_back(db: Database, item_id: int, reviewer: str, comment: str = "") -> None:
+    """A rejected or set-aside item goes back to 'not checked' (it can be used and checked again)."""
+    item = get_item(db, item_id=item_id)
+    if not item:
+        raise RepositoryError("Item not found.")
+    with db.tx(db.repo):
+        db.repo.execute("UPDATE content_items SET review_status='unverified', updated_at=? WHERE item_id=?",
+                        (now_iso(), item_id))
+        _ver_event(db, "item", item["item_key"], "restored", "human", reviewer, comment or "Brought back")
+
+
 def bundle_mark_scheme(db: Database, item: dict) -> dict | None:
     if not item.get("bundle_key"):
-        return None
+        return linked_mark_scheme(db, item)
     r = db.repo.execute("SELECT * FROM content_items WHERE bundle_key=? AND item_type='mark_scheme' AND is_current=1 "
                         "AND review_status NOT IN ('rejected','retired') ORDER BY item_id LIMIT 1",
                         (item["bundle_key"],)).fetchone()
-    return dict(r) if r else None
+    return dict(r) if r else linked_mark_scheme(db, item)
 
 
 def is_authoritative(db: Database, item_key: str, lo_code: str) -> tuple[bool, list[str]]:

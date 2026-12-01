@@ -129,7 +129,7 @@ def test_plan_then_apply_only_ticked_changes_keeping_history(env):
     assert db.repo.execute("SELECT kind, content_format FROM item_assets").fetchone()[:] == ("table", "markdown")
     m = db.repo.execute("SELECT bloom_level, status FROM item_mappings WHERE item_key=? AND lo_code='DEMO-M1.1'",
                         (keys[0],)).fetchone()
-    assert m[:] == ("remember", "proposed")
+    assert m[:] == ("remember", "verified"), "v0.15.5: medium confidence (the default) is accepted automatically"
     assert classify.done_parts(db, src["source_id"]) == {(1, 1)}
     # running the same answer again proposes nothing new for what is already done
     again = classify.plan(db, src["source_id"], (1, 1), _answer(keys), codes)

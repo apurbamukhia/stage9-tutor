@@ -298,7 +298,8 @@ class ClassifyDialog(QDialog):
             return
         self._ticked()
         try:
-            res = classify.apply(self.ctx.db, self.plan, self.ctx.settings.get("display_name") or "")
+            res = classify.apply(self.ctx.db, self.plan, self.ctx.settings.get("display_name") or "",
+                                 auto=bool(self.ctx.settings.get("auto_accept", True)))
         except Exception as exc:  # noqa: BLE001
             show_error(self, "The changes could not be applied. Nothing was changed.", exc)
             return
@@ -307,6 +308,10 @@ class ClassifyDialog(QDialog):
                                                 ("set aside", res["retire"]), ("new item", res["new"]),
                                                 ("objective link", res["mapping"]), ("diagram/table/equation", res["asset"]),
                                                 ("question-to-mark-scheme link", res["links"])) if n]
+        if res.get("auto_items") or res.get("auto_mappings"):
+            parts.append(f"{res['auto_items'] + res['auto_mappings']} accepted automatically (high/medium confidence)")
+        if res.get("needs_you"):
+            parts.append(f"{res['needs_you']} low-confidence one(s) wait for you in Verify")
         item = self.list.currentItem()
         item.setData(Qt.UserRole, True)
         if not item.text().startswith("Done - "):
