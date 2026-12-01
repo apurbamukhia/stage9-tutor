@@ -631,6 +631,7 @@ class RepositoryPage(Page):
         more = button("More actions", None, None, "Revisions, notes, verification, archive and delete")
         menu = QMenu(more)
         # v0.15.0: the AI and Verify steps are buttons on each card; the older tools stay available here
+        menu.addAction("Find missing files...", lambda: self._import_folder(restore_only=True))   # v0.15.4
         menu.addAction("AI step for this document...", self._classify)
         menu.addAction("Verify this document...", self._verify_selected)
         older = menu.addMenu("Older AI tools")
@@ -663,6 +664,11 @@ class RepositoryPage(Page):
         # v0.4.0: several files at once (or drag files onto this page), then one queue for the AI work.
         self.process_btn = button("Next AI step", "Primary", self._next_ai,
                                   "Open the AI step of the next document that still needs it")
+        # v0.15.4: a whole folder (and subfolders), and putting missing originals back
+        self.folder_btn = button("Import a folder...", None, self._import_folder,
+                                 "Import every PDF in a folder and its subfolders (for Google Drive: the Drive "
+                                 "folder on this computer). Files already in the library are skipped; missing "
+                                 "originals are put back on their cards.")
         # v0.15.3: cards with no text and no work done
         self.empty_btn = button("Empty cards", None, self._empty_cards,
                                 "Cards with no text and no work done: remove them, or have Windows read the scans")
@@ -672,7 +678,7 @@ class RepositoryPage(Page):
         self.more_btn = more
         self.locked_note = banner("This is a <b>Student</b> computer: books, questions and mark schemes come from your Studio as content packs and are managed there (Settings &gt; Shared content).", "info")
         v.insertWidget(0, self.locked_note)
-        v.addLayout(hrow(self.import_btn, self.process_btn,
+        v.addLayout(hrow(self.import_btn, self.folder_btn, self.process_btn,
                          button("Items...", None, self._items, "Questions and passages extracted from this source"),
                          self.empty_btn, None, more))
         self.setAcceptDrops(True)
@@ -750,7 +756,7 @@ class RepositoryPage(Page):
     def refresh(self):
         locked = self._locked()          # v0.6.0: Student computers only look
         self.locked_note.setVisible(locked)
-        for w in (self.import_btn, self.process_btn, self.more_btn):
+        for w in (self.import_btn, self.folder_btn, self.process_btn, self.more_btn):
             w.setVisible(not locked)
         rows = repository.list_sources(self.ctx.db, self.subject.currentData(), self.role.currentData(),
                                        self.vstatus.currentData(), self.life.currentData(), self.q.text().strip() or None)
@@ -810,6 +816,11 @@ class RepositoryPage(Page):
         r = self._sel()
         if r:
             self.open_verify(dict(r))
+
+    def _import_folder(self, restore_only: bool = False):
+        from app.ui import folder_import_ui
+        folder_import_ui.run(self, self.ctx, restore_only=restore_only)
+        self.ctx.notify("repository")
 
     def _empty_cards(self):
         from app.ui.cleanup_ui import EmptyCardsDialog

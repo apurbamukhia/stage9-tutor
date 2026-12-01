@@ -18,12 +18,19 @@ from app import edition as _edition
 # v0.11.0: two products from one code base - Stage 9 Tutor (Student) and Stage 9 Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.15.3"
+APP_VERSION = "0.15.4"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.15.4": [
+        "Import a folder... (Library > Repository): every PDF in a folder and all its subfolders - for Google Drive, "
+        "choose the Drive folder on this computer. Files already in the library are skipped, so running it again "
+        "adds nothing twice.",
+        "Find missing files... (More actions, the AI window and Empty cards): choose a folder and every missing "
+        "original found there - recognised by its contents, whatever its name - is put back on its card.",
+    ],
     "0.15.3": [
         "AI step: the pages PDF is now also made when the original is not on this computer but is in the shared "
         "Drive folder or exists as an identical copy in the library.",

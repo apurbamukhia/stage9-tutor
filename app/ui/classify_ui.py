@@ -93,9 +93,12 @@ class ClassifyDialog(QDialog):
         self.copy_btn = button("Copy prompt && open AI", "Primary", self._copy)
         self.pdf_btn = button("Show pages PDF", None, self._show_pdf)
         self.pdf_btn.setEnabled(False)
+        self.find_btn = button("Find missing files...", None, self._find_missing,
+                               "Choose a folder with your PDFs; the missing original is put back on this card")
+        self.find_btn.setVisible(False)
         # lambda: a button passes its checked state (False), which must never be taken for the pasted text
         self.paste_btn = button("Paste AI answer", "Primary", lambda: self._paste())
-        right.addLayout(hrow(self.copy_btn, self.pdf_btn, None, self.paste_btn))
+        right.addLayout(hrow(self.copy_btn, self.pdf_btn, self.find_btn, None, self.paste_btn))
         self.result = label("")
         right.addWidget(self.result)
         self.tree = QTreeWidget()
@@ -180,14 +183,24 @@ class ClassifyDialog(QDialog):
         copy_to_clipboard(text)
         QDesktopServices.openUrl(QUrl(PROVIDERS[self.provider.currentData()]["url"]))
         self.pdf_btn.setEnabled(bool(self.pdf))
+        self.find_btn.setVisible(bool(why) and "not on this computer" in why)
         self.result.setText("Prompt copied." + (
             f" <span style='color:#b42318'><b>No pages file:</b> {why}. The AI works from the text alone - diagrams, "
-            "tables and stacked fractions may be missed. To fix it, give this document its PDF again with More "
-            "actions &gt; New revision.</span>" if why else ""))
+            "tables and stacked fractions may be missed."
+            + (" Press <b>Find missing files</b> and choose the folder with your PDFs." if "not on this computer" in why
+               else " Give this document its PDF with More actions &gt; New revision.") + "</span>" if why else ""))
         self.waiting = True
         self._set_next("in the AI chat, start a <b>new chat</b> and press <b>Ctrl+V</b>"
                        + (", then drag in the pages file (<i>Show pages PDF</i> opens its folder)" if self.pdf else "")
                        + ". When the AI has answered, <b>copy its whole answer</b> - it appears here by itself.")
+
+    def _find_missing(self):
+        from app.ui import folder_import_ui
+        if folder_import_ui.run(self, self.ctx, restore_only=True):
+            self.find_btn.setVisible(False)
+            self.result.setText("Missing files put back. Press <b>Copy prompt &amp; open AI</b> again - the pages "
+                                "PDF is attached now.")
+            self._set_next("press <b>Copy prompt &amp; open AI</b> again.")
 
     def _stored_path(self) -> str | None:
         r = self.ctx.db.repo.execute("SELECT stored_path FROM source_revisions WHERE source_id=? AND is_current=1",

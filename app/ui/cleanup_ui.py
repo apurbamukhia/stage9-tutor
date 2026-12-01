@@ -31,7 +31,9 @@ class EmptyCardsDialog(QDialog):
         self.read_btn = button("Read scans now", None, self._read,
                                "Windows reads the scanned pages in the background (Library > Knowledge)")
         self.remove_btn = button("Remove ticked", "Danger", self._remove)
-        lay.addLayout(hrow(self.read_btn, None, self.remove_btn, button("Close", None, self.accept)))
+        self.find_btn = button("Find missing files...", None, self._find,
+                               "Choose a folder with your PDFs; files that belong to these cards are put back")
+        lay.addLayout(hrow(self.read_btn, self.find_btn, None, self.remove_btn, button("Close", None, self.accept)))
         self.refresh()
 
     def refresh(self):
@@ -81,6 +83,11 @@ class EmptyCardsDialog(QDialog):
             return
         info(self, "Removed", f"{n} empty card(s) removed (backup: {bfile.name}).")
         self.ctx.notify("repository")
+        self.refresh()
+
+    def _find(self):
+        from app.ui import folder_import_ui
+        folder_import_ui.run(self, self.ctx, restore_only=True)
         self.refresh()
 
     def _read(self):
