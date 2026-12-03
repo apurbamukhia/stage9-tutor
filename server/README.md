@@ -28,7 +28,7 @@ your Cloudflare account and tells you its address.
 
 ### 3. Two keys you make up
 Make two long random passwords (a password manager can generate them):
-- **ADMIN_KEY** – at least 24 characters. Stage 9 Studio uses it to look after accounts. Keep a copy:
+- **ADMIN_KEY** – at least 24 characters. Kagay Jr Studio uses it to look after accounts. Keep a copy:
   you will type it into Studio.
 - **TOKEN_SECRET** – at least 32 characters. Only the server uses it. Never change it later
   (changing it signs every learner computer out and they reconnect by themselves, but avoid it).
@@ -43,7 +43,7 @@ Secrets are never shown in the logs, even though the repository is public.
 address, e.g. `https://stage9-credits.yourname.workers.dev`. Open `<address>/v1/health` in a browser: it
 says `"ok": true`.
 
-### 6. Connect Stage 9 Studio
+### 6. Connect Kagay Jr Studio
 *Settings > Premium credits*: paste the address and the admin key, **Save**, **Test connection**.
 Then **Levels and prices...**: choose a model for Quick, Standard and Best (free models while testing),
 and set a **test price** so balances still go down with free models.

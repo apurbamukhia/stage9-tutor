@@ -105,7 +105,7 @@ class _WebCentral(QWidget):
 
     def __init__(self, web, legacy, sidebar: int, parent=None):
         # v0.9.3: created inside the main window. Without a parent, showing the web view here made this holder
-        # appear for a moment as a separate, empty "Stage 9 Tutor" window during start-up.
+        # appear for a moment as a separate, empty "Kagay Jr" window during start-up.
         super().__init__(parent)
         self.web, self.legacy, self.sidebar, self.zoom = web, legacy, sidebar, 1.0
         web.setParent(self)
@@ -576,7 +576,7 @@ class MainWindow(QMainWindow):
         if old is not None:
             old.deleteLater()
         self.mode_menu = menu
-        # v0.11.1: Stage 9 Tutor and Stage 9 Studio each have a fixed mode - no mode/data button
+        # v0.11.1: Kagay Jr and Kagay Jr Studio each have a fixed mode - no mode/data button
         # (demo data stays in Settings > Data).
         self.mode_btn.setVisible(not edition.fixed_role())
 

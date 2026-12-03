@@ -1,4 +1,4 @@
-"""Settings > Premium credits (Stage 9 Studio only; Premium step 1, 30 Nov 2026).
+"""Settings > Premium credits (Kagay Jr Studio only; Premium step 1, 30 Nov 2026).
 
 The owner connects the Studio to the credits server once (address + admin key), then can:
   * set the three levels (which OpenRouter model sits behind Quick / Standard / Best), the margin,
@@ -6,7 +6,7 @@ The owner connects the Studio to the credits server once (address + admin key), 
   * see every learner computer's account, balance and spending, add credit and write a note;
   * see the totals: what OpenRouter cost and what learners were charged.
 
-Stage 9 Tutor is built without this file.
+Kagay Jr is built without this file.
 """
 from __future__ import annotations
 

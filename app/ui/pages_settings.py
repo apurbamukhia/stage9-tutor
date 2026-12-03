@@ -8,7 +8,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QLineEdit,
                                QListWidget, QRadioButton, QSpinBox, QVBoxLayout)
 
-from app.config import APP_VERSION, PROVIDERS, SUBJECTS, set_data_dir
+from app.config import APP_NAME, APP_VERSION, PROVIDERS, SUBJECTS, set_data_dir
 from app.core import backup, curriculum, export, planner, repository
 from app.db.connection import integrity_check, now_iso
 from app.ui.widgets import (AppContext, Page, Table, ask, banner, button, card, hrow, info, label, show_error, warn)
@@ -30,7 +30,7 @@ PRIVACY = (
 
 class SettingsPage(Page):
     def __init__(self, ctx: AppContext):
-        super().__init__(ctx, "Settings", f"Stage 9 Tutor {APP_VERSION}")
+        super().__init__(ctx, "Settings", f"{APP_NAME} {APP_VERSION}")
         s = ctx.settings
         self.body.addWidget(banner(PRIVACY, "info"))
 
@@ -109,7 +109,7 @@ class SettingsPage(Page):
         self.body.addWidget(self.content_card.frame)
         from app import edition
         self.google_card = None
-        if not edition.is_student():          # v0.11.0: Stage 9 Tutor is built without the Google connection
+        if not edition.is_student():          # v0.11.0: Kagay Jr is built without the Google connection
             from app.ui.google_ui import GoogleCard          # v0.10.0: Studio computers connect Google Drive
             self.google_card = GoogleCard(self)
             self.body.addWidget(self.google_card.frame)
@@ -259,7 +259,7 @@ class SettingsPage(Page):
         last = hist[-1] if hist else None
         notes = "".join(f"<li>{n}</li>" for n in WHATS_NEW.get(APP_VERSION, []))
         self.about.setText(
-            f"<b>Stage 9 Tutor version {APP_VERSION}</b> (the same number appears in Windows Settings &gt; Apps).<br>"
+            f"<b>{APP_NAME} version {APP_VERSION}</b> (the same number appears in Windows Settings &gt; Apps).<br>"
             f"Database versions: repository v{sv['repository']}, student v{sv['student']}.<br>"
             + (f"Last upgrade: from {last['from']} to {last['to']} on {self.ctx.fmt_date(last['at'], True)}"
                + (f"; backup taken first: {Path(last['backup']).name}" if last.get('backup') else "") + ".<br>"

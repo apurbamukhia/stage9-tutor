@@ -15,15 +15,20 @@ from pathlib import Path
 
 from app import edition as _edition
 
-# v0.11.0: two products from one code base - Stage 9 Tutor (Student) and Stage 9 Studio (app/edition.py)
+# v0.11.0: two products from one code base; v0.16.0 names: Kagay Jr (Student) and Kagay Jr Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.15.5"
+APP_VERSION = "0.16.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.16.0": [
+        "New name: the learner's app is now Kagay Jr, and the Studio's app is Kagay Jr Studio, with a new icon. "
+        "Your learning records, library, settings and updates are unchanged.",
+        "The Start menu and desktop shortcuts are renamed; the old Stage 9 shortcuts are removed.",
+    ],
     "0.15.5": [
         "Sessions now use the mark scheme from a paper's separate mark-scheme document (linked by the AI step), so "
         "the tutor marks with the official answers.",
@@ -125,16 +130,16 @@ WHATS_NEW = {
     "0.11.1": [
         "The mode button at the bottom of the sidebar is gone in both apps: each app has one fixed mode. "
         "Demo data is still in Settings > Data.",
-        "Stage 9 Tutor no longer shows the Library. The curriculum and questions arrive with the content from the "
+        "Kagay Jr no longer shows the Library. The curriculum and questions arrive with the content from the "
         "Studio (Get content).",
     ],
     "0.11.0": [
-        "Two apps from now on. Stage 9 Tutor is the learner's app: it is always a Student computer and no longer "
-        "contains the Studio's tools. Stage 9 Studio is a separate app for the Studio computer only.",
-        "Learning records, books and settings on learners' computers stay exactly as they are; Stage 9 Tutor "
+        "Two apps from now on. Kagay Jr is the learner's app: it is always a Student computer and no longer "
+        "contains the Studio's tools. Kagay Jr Studio is a separate app for the Studio computer only.",
+        "Learning records, books and settings on learners' computers stay exactly as they are; Kagay Jr "
         "keeps updating itself as before.",
-        "Stage 9 Studio is installed once, by hand, on the Studio computer. On its first start it offers to copy "
-        "the library you built in Stage 9 Tutor on that computer (Stage 9 Tutor's own copy is not changed).",
+        "Kagay Jr Studio is installed once, by hand, on the Studio computer. On its first start it offers to copy "
+        "the library you built in Kagay Jr on that computer (Kagay Jr's own copy is not changed).",
         "Each app updates itself from its own installer.",
     ],
     "0.10.1": [

@@ -1,4 +1,4 @@
-"""v0.11.0: one code base, two products - Stage 9 Tutor (Student) and Stage 9 Studio."""
+"""v0.11.0: one code base, two products - Kagay Jr (Student) and Kagay Jr Studio."""
 import hashlib
 import importlib
 import os
@@ -30,10 +30,10 @@ def as_edition(monkeypatch):
 
 def test_names_and_fixed_modes(as_edition):
     as_edition("student")
-    assert edition.app_name() == "Stage 9 Tutor" and edition.app_id() == "Stage9Tutor"
+    assert edition.app_name() == "Kagay Jr" and edition.app_id() == "Stage9Tutor"
     assert edition.fixed_role() == "student"
     as_edition("studio")
-    assert edition.app_name() == "Stage 9 Studio" and edition.app_id() == "Stage9Studio"
+    assert edition.app_name() == "Kagay Jr Studio" and edition.app_id() == "Stage9Studio"
     assert edition.fixed_role() == "studio"
     as_edition("dev")
     assert edition.fixed_role() is None
@@ -45,7 +45,7 @@ def test_mode_comes_with_the_app(as_edition, tmp_path):
     as_edition("student")
     assert content.role(s) == "student"
     content.set_role(s, "studio")
-    assert content.role(s) == "student", "Stage 9 Tutor can never become the Studio"
+    assert content.role(s) == "student", "Kagay Jr can never become the Studio"
     as_edition("studio")
     assert content.role(s) == "studio"
     as_edition("dev")
@@ -97,13 +97,13 @@ def test_student_app_screens(as_edition, qapp, tmp_path, monkeypatch):
     win = _window(qapp, tmp_path)
     try:
         settings = win.pages["settings"]
-        assert settings.google_card is None, "Stage 9 Tutor has no Google connection"
+        assert settings.google_card is None, "Kagay Jr has no Google connection"
         card = settings.content_card
-        assert not card.form.isRowVisible(card.role), "no mode choice in Stage 9 Tutor"
+        assert not card.form.isRowVisible(card.role), "no mode choice in Kagay Jr"
         labels = [a.text() for a in win.mode_menu.actions() if a.text()]
         assert "Studio - publishes content" not in labels and "Real data" in labels
         assert not win.groups["review"].tab_visible("verification")
-        # v0.11.1: no mode/data button and no Library in Stage 9 Tutor
+        # v0.11.1: no mode/data button and no Library in Kagay Jr
         assert win.mode_btn.isHidden()
         assert not win.navs["library"].isVisibleTo(win)
         win.show_page("repository")
@@ -124,7 +124,7 @@ def test_studio_app_screens(as_edition, qapp, tmp_path, monkeypatch):
         assert content.role(win.ctx.settings) == "studio"
         labels = [a.text() for a in win.mode_menu.actions() if a.text()]
         assert "Student - receives content" not in labels
-        # v0.11.1: no mode/data button in Stage 9 Studio either; the Library stays
+        # v0.11.1: no mode/data button in Kagay Jr Studio either; the Library stays
         assert win.mode_btn.isHidden()
         assert not win.navs["library"].isHidden()
     finally:
@@ -172,7 +172,7 @@ def test_studio_takes_over_the_library_without_changing_tutor(tmp_path, monkeypa
     dest = tmp_path / "Stage9Studio"
     res = handover.copy_library(src, dest)
     assert res["files"] == 1
-    assert _digest(src) == before, "Stage 9 Tutor's folder must not change"
+    assert _digest(src) == before, "Kagay Jr's folder must not change"
     paths = Paths(dest)
     db = Database(paths)
     db.open()
@@ -191,11 +191,11 @@ def test_studio_first_start_offers_the_hand_over(tmp_path, monkeypatch, qapp, as
     dest = Paths(tmp_path / "studio-data")
     dest.ensure()
     as_edition("student")
-    assert main.offer_handover(dest) is False, "only Stage 9 Studio offers it"
+    assert main.offer_handover(dest) is False, "only Kagay Jr Studio offers it"
     as_edition("studio")
     asked = []
     monkeypatch.setattr(main, "_ask", lambda title, *a, **k: asked.append(title) or 1)     # "Start empty"
-    assert main.offer_handover(dest) is False and asked == ["Use your library from Stage 9 Tutor?"]
+    assert main.offer_handover(dest) is False and asked == ["Use your library from Kagay Jr?"]
     monkeypatch.setattr(main, "_ask", lambda *a, **k: 0)                                    # "Copy my library"
     assert main.offer_handover(dest) is True
     assert (dest.root / "repository.db").exists() and (dest.root / "sources").exists()

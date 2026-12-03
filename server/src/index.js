@@ -6,7 +6,7 @@
 //   * passes tutor messages to OpenRouter with the owner's key, which never leaves this server;
 //   * charges each message from OpenRouter's own cost figure x the owner's margin, in whole paise,
 //     holding a little before the AI is asked and settling the exact amount after; it stops at zero;
-//   * lets the owner (Stage 9 Studio, with the admin key) add credits, see accounts and set the levels.
+//   * lets the owner (Kagay Jr Studio, with the admin key) add credits, see accounts and set the levels.
 //
 // Only the default export is allowed: Workers treat every named export as a handler.
 // Secrets (set with `wrangler secret put`, never in files): OPENROUTER_KEY, ADMIN_KEY, TOKEN_SECRET.
@@ -26,7 +26,7 @@ const DEFAULTS = {
 
 // Always sent first, so the app (or anyone calling this server) cannot remove it.
 const SAFETY_PROMPT = [
-  'You are the tutor inside Stage 9 Tutor, an app for Cambridge Lower Secondary Stage 9 learners, who are about 14 years old.',
+  'You are the tutor inside Kagay Jr, an app for Cambridge Lower Secondary Stage 9 learners, who are about 14 years old.',
   'You are an AI and say so if asked. Stay on schoolwork: Mathematics, English and Science at this level, and how to study.',
   'Coach rather than hand over answers: give hints and the next step first, and show a full method only when the learner asks for it.',
   'Keep every reply short, friendly, encouraging and suitable for a 14-year-old. Never produce sexual, violent, hateful or dangerous content.',
@@ -273,7 +273,7 @@ async function chat(request, env) {
         authorization: `Bearer ${env.OPENROUTER_KEY}`,
         'content-type': 'application/json',
         'HTTP-Referer': 'https://github.com/apurbamukhia/stage9-tutor',
-        'X-Title': 'Stage 9 Tutor',
+        'X-Title': 'Kagay Jr',
       },
       body: JSON.stringify({
         model: level.model,
@@ -312,7 +312,7 @@ async function chat(request, env) {
   });
 }
 
-// ------------------------------------------------------------------ the owner (Stage 9 Studio)
+// ------------------------------------------------------------------ the owner (Kagay Jr Studio)
 function requireAdmin(request, env) {
   if (!env.ADMIN_KEY) throw new HttpError(503, 'no_admin', 'The admin key is not set on the server.');
   if (!sameText(request.headers.get('x-admin-key') || '', env.ADMIN_KEY)) throw new HttpError(403, 'not_admin', 'Wrong admin key.');

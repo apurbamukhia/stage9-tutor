@@ -1,6 +1,6 @@
-"""Stage 9 Studio only: look after the credits server (Premium, step 1).
+"""Kagay Jr Studio only: look after the credits server (Premium, step 1).
 
-The admin key lives protected in the Studio's data folder (premium_admin.json). Stage 9 Tutor is built
+The admin key lives protected in the Studio's data folder (premium_admin.json). Kagay Jr is built
 without this module, so a learner's computer can never hold it.
 """
 from __future__ import annotations

@@ -3,7 +3,7 @@
 The Studio encrypts each content pack and uploads it to its own Drive folder ("Stage 9 Library/Delivery"),
 shared as "anyone with the link". A small encrypted *channel* file in the same folder keeps the same link for
 good and always lists the newest packs. A *connection file* made on the Studio carries the channel's link and
-the key. Stage 9 Tutor loads it once; from then on it downloads with no Google account, no sign-in and no
+the key. Kagay Jr loads it once; from then on it downloads with no Google account, no sign-in and no
 Drive app. Without the key the files in Drive are unreadable.
 
 This module is in both apps: encryption, the connection file, the channel, and the public download.

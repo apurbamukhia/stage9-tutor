@@ -16,7 +16,7 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 
-from app.config import APP_VERSION, SUBJECT_NAMES
+from app.config import APP_NAME, APP_VERSION, SUBJECT_NAMES
 from app.core import curriculum, scoring
 from app.db.connection import Database
 
@@ -106,7 +106,7 @@ def export(db: Database, level: str, dest: Path, subject: str | None = None) -> 
         return target
     target = dest if dest.suffix == ".zip" else dest / f"stage9-{level}-export-{stamp}.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("README.txt", f"Stage 9 Tutor export ({LEVELS[level][0]}), app {APP_VERSION}, created {stamp}.\n"
+        z.writestr("README.txt", f"{APP_NAME} export ({LEVELS[level][0]}), app {APP_VERSION}, created {stamp}.\n"
                                  f"{LEVELS[level][1]}\n{explain}")
         z.writestr("progress.csv", _csv(progress_rows(db, subject)))
         sessions = [dict(r) for r in db.student.execute(

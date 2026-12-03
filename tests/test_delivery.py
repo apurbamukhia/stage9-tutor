@@ -292,7 +292,7 @@ def test_screens_jane_makes_the_file_mary_installs_by_itself(tmp_path, monkeypat
     from PySide6.QtWidgets import QInputDialog
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("Family", True)))
 
-    # Jane (Stage 9 Studio): publish - the pack is also sent to Google Drive - then make the connection file
+    # Jane (Kagay Jr Studio): publish - the pack is also sent to Google Drive - then make the connection file
     master = tmp_path / "master"
     master.mkdir()
     jane = _win(tmp_path / "jane", monkeypatch, "studio")
@@ -313,7 +313,7 @@ def test_screens_jane_makes_the_file_mary_installs_by_itself(tmp_path, monkeypat
     finally:
         _close(jane)
 
-    # Mary (Stage 9 Tutor, no Drive app): load the file once; content then installs by itself
+    # Mary (Kagay Jr, no Drive app): load the file once; content then installs by itself
     said.clear()
     mary = _win(tmp_path / "mary", monkeypatch, "student")
     try:

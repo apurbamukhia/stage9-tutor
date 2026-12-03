@@ -1,7 +1,7 @@
-"""v0.11.0: Stage 9 Studio's first start - take over the library from Stage 9 Tutor on the same computer.
+"""v0.11.0: Kagay Jr Studio's first start - take over the library from Kagay Jr on the same computer.
 
-Stage 9 Studio keeps its data in its own folder (Stage9Studio). The first time it starts with an empty
-folder, it looks for Stage 9 Tutor's data on this computer and offers to copy it: both databases, the
+Kagay Jr Studio keeps its data in its own folder (Stage9Studio). The first time it starts with an empty
+folder, it looks for Kagay Jr's data on this computer and offers to copy it: both databases, the
 stored originals, the settings and the Google connection. The Tutor folder is only read, never changed.
 Databases are copied with SQLite's backup function, so the copy is consistent."""
 from __future__ import annotations
@@ -21,7 +21,7 @@ DATABASES = ("repository.db", "student.db")
 
 
 def tutor_data_dir() -> Path | None:
-    """Stage 9 Tutor's data folder on this computer (its chosen location, else the default), if it has data."""
+    """Kagay Jr's data folder on this computer (its chosen location, else the default), if it has data."""
     candidates = []
     if sys.platform.startswith("win"):
         roaming = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
@@ -64,7 +64,7 @@ def summary(src: Path) -> dict:
 
 
 def copy_library(src: Path, dest: Path, progress=None) -> dict:
-    """Copy Stage 9 Tutor's library into Stage 9 Studio's (empty) data folder. Never writes to src."""
+    """Copy Kagay Jr's library into Kagay Jr Studio's (empty) data folder. Never writes to src."""
     src, dest = Path(src), Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     say = progress or (lambda _t: None)

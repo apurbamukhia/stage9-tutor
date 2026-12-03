@@ -144,7 +144,7 @@ def _post(url: str, fields: dict) -> dict:
         raise AuthError(f"Google could not be reached. Check the internet connection ({exc.reason}).")
 
 
-_PAGE = ("<!doctype html><html><head><meta charset='utf-8'><title>Stage 9 Tutor</title></head>"
+_PAGE = ("<!doctype html><html><head><meta charset='utf-8'><title>Kagay Jr Studio</title></head>"
          "<body style='font-family:Segoe UI,sans-serif;background:#0B1020;color:#E9EDF5;display:flex;"
          "align-items:center;justify-content:center;height:100vh;margin:0'><div style='text-align:center'>"
          "<div style='display:inline-block;background:#FFD95A;color:#1A1500;font-weight:700;font-size:28px;"
@@ -171,8 +171,8 @@ def sign_in(client: Client, open_browser=webbrowser.open, timeout: float = 300, 
             result.update({"code": q.get("code", [None])[0], "error": q.get("error", [None])[0],
                            "state_ok": q.get("state", [""])[0] == state})
             body = _PAGE.format(title="Connected" if ok else "Not connected",
-                                text="You can close this tab and go back to Stage 9 Tutor." if ok else
-                                "Google did not give permission. Go back to Stage 9 Tutor and try again.")
+                                text="You can close this tab and go back to Kagay Jr Studio." if ok else
+                                "Google did not give permission. Go back to Kagay Jr Studio and try again.")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
@@ -205,7 +205,7 @@ def sign_in(client: Client, open_browser=webbrowser.open, timeout: float = 300, 
                                    "client_secret": client.client_secret, "redirect_uri": redirect,
                                    "grant_type": "authorization_code", "code_verifier": verifier})
     if not tok.get("refresh_token"):
-        raise AuthError("Google did not return a lasting sign-in. Remove Stage 9 Tutor from your Google "
+        raise AuthError("Google did not return a lasting sign-in. Remove Kagay Jr Studio from your Google "
                         "account's third-party access and connect again.")
     tok["obtained_at"] = time.time()
     return tok

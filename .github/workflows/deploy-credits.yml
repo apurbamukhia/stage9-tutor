@@ -87,4 +87,4 @@ jobs:
           curl -fsS "$url/v1/health"
           echo
           echo "### Credits server is live" >> "$GITHUB_STEP_SUMMARY"
-          echo "Address for Stage 9 Studio > Settings > Premium credits: \`$url\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Address for Kagay Jr Studio > Settings > Premium credits: \`$url\`" >> "$GITHUB_STEP_SUMMARY"

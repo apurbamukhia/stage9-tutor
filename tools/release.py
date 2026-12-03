@@ -56,8 +56,8 @@ def notes() -> str:
         "before installing and again before any database change.",
         "", "**Installing:** each app offers this update by itself (or use *Settings > About this version > Check for "
         "updates now*). To install by hand, run the right installer below - no need to uninstall first:",
-        "", "- `Stage9Tutor-Setup-" + cfg["APP_VERSION"] + ".exe` - **Stage 9 Tutor**, for learners' computers",
-        "- `Stage9Studio-Setup-" + cfg["APP_VERSION"] + ".exe` - **Stage 9 Studio**, for the Studio computer only"]
+        "", "- `Stage9Tutor-Setup-" + cfg["APP_VERSION"] + ".exe` - **Kagay Jr**, for learners' computers",
+        "- `Stage9Studio-Setup-" + cfg["APP_VERSION"] + ".exe` - **Kagay Jr Studio**, for the Studio computer only"]
     return "\n".join(lines)
 
 

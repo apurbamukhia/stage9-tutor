@@ -112,14 +112,14 @@ def test_version_numbers_match_everywhere():
 
 def test_installer_keeps_app_identity():
     iss = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
-    # v0.11.0: Stage 9 Tutor (the default edition) keeps the AppId and folder every installed computer has;
-    # Stage 9 Studio has its own.
+    # v0.11.0: Kagay Jr (the default edition) keeps the AppId and folder every installed computer has;
+    # Kagay Jr Studio has its own.
     start = iss.index('#if Edition == "studio"')
     other = iss.index("#else", start)
     studio, tutor = iss[start:other], iss[other:iss.index("#endif", other)]
     assert '#define AppGuid "{{6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21}"' in tutor
-    assert '#define AppName "Stage 9 Tutor"' in tutor and '#define AppKey "Stage9Tutor"' in tutor
-    assert "6B0E3B8C" not in studio and '#define AppName "Stage 9 Studio"' in studio
+    assert '#define AppName "Kagay Jr"' in tutor and '#define AppKey "Stage9Tutor"' in tutor
+    assert "6B0E3B8C" not in studio and '#define AppName "Kagay Jr Studio"' in studio
     assert "AppId={#AppGuid}" in iss
     assert r"DefaultDirName={localappdata}\Programs\{#AppName}" in iss
     assert '#define Edition "student"' in iss

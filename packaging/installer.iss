@@ -8,23 +8,25 @@
 ; %LOCALAPPDATA%\Stage9Tutor and are never touched by installing, upgrading or uninstalling.
 ; On first start after an upgrade the app backs up the databases and then migrates them.
 
-; v0.11.0: two products. ISCC /DEdition=studio builds Stage 9 Studio (its own AppId, folder and data);
-; without it, Stage 9 Tutor is built and keeps the AppId every installed computer already has.
+; v0.11.0: two products. ISCC /DEdition=studio builds Kagay Jr Studio (its own AppId, folder and data);
+; without it, Kagay Jr is built and keeps the AppId every installed computer already has.
 #ifndef Edition
   #define Edition "student"
 #endif
 #if Edition == "studio"
-  #define AppName "Stage 9 Studio"
+  #define AppName "Kagay Jr Studio"
+  #define OldName "Stage 9 Studio"
   #define AppKey "Stage9Studio"
   #define AppGuidPlain "EC358712-8909-40D8-9142-9FD0612F008B"
   #define AppGuid "{{EC358712-8909-40D8-9142-9FD0612F008B}"
 #else
-  #define AppName "Stage 9 Tutor"
+  #define AppName "Kagay Jr"
+  #define OldName "Stage 9 Tutor"
   #define AppKey "Stage9Tutor"
   #define AppGuidPlain "6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21"
   #define AppGuid "{{6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21}"
 #endif
-#define AppVersion "0.15.5"
+#define AppVersion "0.16.0"
 #define AppExe AppKey + ".exe"
 
 [Setup]
@@ -34,11 +36,12 @@ AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 VersionInfoVersion={#AppVersion}.0
 VersionInfoProductVersion={#AppVersion}
-AppPublisher=Stage 9 Tutor
+AppPublisher=Kagay Jr
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 UsePreviousAppDir=yes
-UsePreviousGroup=yes
+; v0.16.0: the Start menu entry follows the new name (Kagay Jr); the old one is removed below.
+UsePreviousGroup=no
 UsePreviousTasks=yes
 DisableDirPage=auto
 DisableProgramGroupPage=auto
@@ -65,6 +68,12 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 ; Remove the previous version's program libraries before copying the new ones, so no stale
 ; files are left behind. This is the program folder only - user data is elsewhere.
 Type: filesandordirs; Name: "{app}\_internal"
+; v0.16.0 rename (Stage 9 Tutor -> Kagay Jr): remove the old Start menu entry and desktop shortcut, so only the
+; new name shows. The program folder, AppId and data folder stay the same, so nothing else changes.
+Type: filesandordirs; Name: "{autoprograms}\{#OldName}"
+Type: filesandordirs; Name: "{userprograms}\{#OldName}"
+Type: files; Name: "{userdesktop}\{#OldName}.lnk"
+Type: files; Name: "{autodesktop}\{#OldName}.lnk"
 
 [Files]
 Source: "..\dist\{#AppKey}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

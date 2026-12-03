@@ -52,7 +52,7 @@ class ContentError(Exception):
 def config(settings: Settings) -> dict:
     c = {**DEFAULTS, **(settings.get("content") or {})}
     from app import edition
-    if edition.fixed_role():            # v0.11.0: Stage 9 Tutor is always Student, Stage 9 Studio always Studio
+    if edition.fixed_role():            # v0.11.0: Kagay Jr is always Student, Kagay Jr Studio always Studio
         c["role"] = edition.fixed_role()
     # v0.10.1: a Studio's library is at least the pack it installed. Packs installed as a Student were not
     # recorded as the starting point, which left a computer turned Studio looking "behind" for good.

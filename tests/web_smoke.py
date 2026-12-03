@@ -55,7 +55,7 @@ from app.ui.widgets import AppContext  # noqa: E402
 apply_theme(app, settings)
 ctx = AppContext(paths, settings, db)
 # v0.9.3: building the window must not put anything on screen (a parentless holder used to flash up as an
-# empty "Stage 9 Tutor" window during start-up). Watch every window that is shown while it is built.
+# empty "Kagay Jr" window during start-up). Watch every window that is shown while it is built.
 from PySide6.QtCore import QEvent, QObject  # noqa: E402
 from PySide6.QtWidgets import QWidget  # noqa: E402
 

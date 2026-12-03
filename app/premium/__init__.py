@@ -6,7 +6,7 @@ charges each message. The app never sees the key.
 
   device.py  the two computer IDs, hashed on this computer before they are sent
   client.py  the learner's side: connect, balance, send a message
-  admin.py   Stage 9 Studio only: settings, accounts, adding credit (left out of Stage 9 Tutor)
+  admin.py   Kagay Jr Studio only: settings, accounts, adding credit (left out of Kagay Jr)
 """
 from __future__ import annotations
 

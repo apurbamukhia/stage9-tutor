@@ -1,4 +1,4 @@
-/* Stage 9 Tutor - new screens (v0.8.0). Plain JavaScript; data comes from the app through window.bridge. */
+/* Kagay Jr - new screens (v0.8.0). Plain JavaScript; data comes from the app through window.bridge. */
 "use strict";
 
 const S = {
@@ -77,14 +77,14 @@ function renderSide() {
   const extra = [];
   if (sh.update) extra.push(`<button class="pill-btn" data-act="update">${ic("spark", 16)}Update ${esc(sh.update)}</button>`);
   if (sh.content) extra.push(`<button class="pill-btn" data-act="content">${ic("cloud", 16)}New content v${esc(sh.content)}</button>`);
-  // v0.11.1: Stage 9 Tutor (Student) has no Library - books and sources stay on the Studio.
+  // v0.11.1: Kagay Jr (Student) has no Library - books and sources stay on the Studio.
   const nav = NAV.filter(([k]) => !(k === "library" && sh.role === "student"));
   // v0.11.1: the two products have a fixed mode, so the mode/data button is gone (demo data: Settings > Data).
   const modeBtn = sh.role_fixed ? "" :
     `<button class="mode" data-menu="mode" title="Data and how this computer shares content">${ic(sh.role === "standalone" ? "home" : "cloud", 16, 1.8, `style="color: var(--${sh.demo ? "hlInk" : "good"})"`)}` +
     `<b>${sh.demo ? "Demo data" : role}</b><span>${sh.content_version ? "v" + sh.content_version : ""}</span>${ic("chev", 14, 2, 'style="transform: rotate(-90deg)"')}</button>`;
   if (sh.role_fixed && sh.demo) extra.push(`<button class="pill-btn" data-nav="settings" title="Demo data is on. Switch back in Settings > Data">${ic("spark", 16)}Demo data</button>`);
-  $("#side").innerHTML = `<div class="brand"><div class="mark">9</div>${esc(sh.app_name || "Stage 9 Tutor")}</div>` +
+  $("#side").innerHTML = `<div class="brand"><div class="mark">K</div>${esc(sh.app_name || "Kagay Jr")}</div>` +
     nav.map(([k, icon, text]) => `<button class="nav ${S.active === k ? "on" : ""}" data-nav="${k}" ${S.active === k ? 'aria-current="page"' : ""}>` +
       `${ic(icon, 18)}${text}${k === "review" && sh.review ? `<span class="count">${sh.review}</span>` : ""}</button>`).join("") +
     `<div class="side-gap"></div>${extra.join("")}${modeBtn}` +

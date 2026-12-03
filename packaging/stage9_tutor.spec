@@ -6,8 +6,8 @@ import os
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 
-# v0.11.0: two products from one code base. STAGE9_EDITION=student (default) builds Stage 9 Tutor,
-# STAGE9_EDITION=studio builds Stage 9 Studio. The edition is baked into app/_edition_build.py for the build.
+# v0.11.0: two products from one code base. STAGE9_EDITION=student (default) builds Kagay Jr,
+# STAGE9_EDITION=studio builds Kagay Jr Studio. The edition is baked into app/_edition_build.py for the build.
 EDITION = os.environ.get("STAGE9_EDITION", "student")
 assert EDITION in ("student", "studio"), EDITION
 NAME = "Stage9Studio" if EDITION == "studio" else "Stage9Tutor"
@@ -19,7 +19,7 @@ if EDITION == "studio":
     os.makedirs(os.path.join(ROOT, "build"), exist_ok=True)
     _studio_version = os.path.join(ROOT, "build", "version_info_studio.txt")
     with open(_version_file, encoding="utf-8") as f:
-        text = f.read().replace("Stage9Tutor", "Stage9Studio").replace("Stage 9 Tutor", "Stage 9 Studio")
+        text = f.read().replace("Stage9Tutor", "Stage9Studio").replace("Kagay Jr", "Kagay Jr Studio")
     with open(_studio_version, "w", encoding="utf-8") as f:
         f.write(text)
     _version_file = _studio_version
@@ -39,7 +39,7 @@ excludes = [
     "tkinter", "matplotlib", "numpy", "pandas", "pytest",
 ]
 if EDITION == "student":
-    # Stage 9 Tutor is built without the Studio's parts: the Google connection, importing and the AI queue.
+    # Kagay Jr is built without the Studio's parts: the Google connection, importing and the AI queue.
     excludes += ["app.cloud", "app.ui.google_ui", "app.ui.batch_dialogs", "app.ui.classify_ui",
                  "app.premium.admin", "app.ui.premium_ui"]   # v0.16.0: the Premium admin key stays in the Studio
 

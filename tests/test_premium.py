@@ -207,7 +207,7 @@ def test_studio_levels_dialog_round_trip():
 
 
 def test_studio_settings_card_connects_and_adds_credit(server, tmp_path, monkeypatch):
-    """Stage 9 Studio: Settings > Premium credits - save address and key, test, set levels, add credit."""
+    """Kagay Jr Studio: Settings > Premium credits - save address and key, test, set levels, add credit."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication, QDialog, QInputDialog

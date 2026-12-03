@@ -114,7 +114,7 @@ def connection_test(store: Storage) -> str:
     """Write, read back and remove a small file. Returns a short report; raises StorageError on failure."""
     from datetime import datetime
     stamp = datetime.now().isoformat(timespec="seconds")
-    data = f"Stage 9 Tutor connection test {stamp}\n".encode()
+    data = f"Kagay Jr connection test {stamp}\n".encode()
     name = ".stage9-connection-test.txt"
     store.put_bytes(data, name)
     back = store.get_bytes(name)
