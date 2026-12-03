@@ -59,3 +59,40 @@ def test_kinds():
     assert coverage.kind_of("past_paper", "question") == "paper"
     assert coverage.kind_of("official_mark_scheme", "mark_scheme") == "paper"
     assert coverage.kind_of("scheme_of_work", "teaching_material") == "other"
+
+
+def test_overview_screen_survives_going_back_and_forth(env):
+    """3 Dec: going back to the tiles deleted the filter drop-down; opening a subject again crashed with
+    'Internal C++ object (QComboBox) already deleted'."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QApplication, QComboBox
+    app = QApplication.instance() or QApplication([])
+    from app.ui.overview_ui import OverviewPage
+
+    def settle():                            # what the app's event loop does between clicks: delete what was removed
+        app.processEvents()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    from app.ui.widgets import AppContext
+    db, paths, settings = env
+    page = OverviewPage(AppContext(paths, settings, db))
+
+    def shown_filter():
+        settle()
+        combos = [c for c in page.findChildren(QComboBox) if c.parent() is not None]
+        assert len(combos) == 1, "exactly one filter is shown"
+        return combos[0]
+
+    page.refresh()
+    for _ in range(3):
+        page._open("MATH")
+        f = shown_filter()
+        f.setCurrentIndex(f.findData("gaps"))
+        assert shown_filter().currentData() == "gaps"
+        page.refresh()                       # e.g. new content arrives while a subject is open
+        assert page.subject == "MATH" and shown_filter().currentData() == "gaps"
+        page._back()
+        settle()
+        page.refresh()
+        settle()
+    page._open("SCI")
+    assert shown_filter().currentData() == "all"

@@ -18,12 +18,16 @@ from app import edition as _edition
 # v0.11.0: two products from one code base; v0.16.0 names: Kagay Jr (Student) and Kagay Jr Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.16.1"
+APP_VERSION = "0.16.2"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.16.2": [
+        "Fixed: Library > Overview showed \"Something went wrong\" after going back to the subjects and opening one "
+        "again.",
+    ],
     "0.16.1": [
         "Kagay Jr Studio opens on Library > Overview: one tile per subject with the state of its content (ready, "
         "thin, empty), then one card per syllabus point showing the textbook, workbook / worksheet and paper "

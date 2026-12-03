@@ -14,6 +14,8 @@ from app.ui.widgets import (ChoiceCard, Page, SegmentBar, Table, button, chip, c
                             show_error)
 
 STATE = {"ready": ("Ready", "confirmed"), "thin": ("Thin", "practising"), "empty": ("Empty", "needs_review")}
+FILTERS = (("All syllabus points", "all"), ("Gaps only", "gaps"), ("Ready", "ready"),
+           ("Waiting to be checked", "check"))
 BAR = {"ready": "#2e9e5b", "thin": "#f0b429", "empty": "#e5604d"}
 BAR_HC = {"ready": "#ffffff", "thin": "#ffff00", "empty": "#ff6666"}
 
@@ -28,11 +30,7 @@ class OverviewPage(Page):
         self.area = QVBoxLayout()
         self.body.addLayout(self.area)
         self.body.addStretch(1)
-        self.filter = QComboBox()
-        for text, key in (("All syllabus points", "all"), ("Gaps only", "gaps"), ("Ready", "ready"),
-                          ("Waiting to be checked", "check")):
-            self.filter.addItem(text, key)
-        self.filter.currentIndexChanged.connect(lambda *_: self._render())
+        self.filter_key = "all"       # the filter drop-down is rebuilt with each drawing; its choice is kept here
 
     def refresh(self):
         try:
@@ -97,9 +95,14 @@ class OverviewPage(Page):
         self.nav.addWidget(button("‹ All subjects", None, self._back))
         self.nav.addWidget(label(t.name, "H2", False))
         self.nav.addStretch(1)
-        self.nav.addWidget(self.filter)
+        filt = QComboBox()
+        for text, key in FILTERS:
+            filt.addItem(text, key)
+        filt.setCurrentIndex(max(0, filt.findData(self.filter_key)))
+        filt.currentIndexChanged.connect(lambda *_, f=filt: self._set_filter(f.currentData()))
+        self.nav.addWidget(filt)
         self.area.addWidget(self._bar(t))
-        want = self.filter.currentData()
+        want = self.filter_key
         strand = None
         shown = 0
         for p in t.points:
@@ -145,9 +148,13 @@ class OverviewPage(Page):
         return cc
 
     # ------------------------------------------------------------ actions
+    def _set_filter(self, key: str):
+        self.filter_key = key or "all"
+        self._render()
+
     def _open(self, code: str):
         self.subject = code
-        self.filter.setCurrentIndex(0)
+        self.filter_key = "all"
         self._render()
 
     def _back(self):
