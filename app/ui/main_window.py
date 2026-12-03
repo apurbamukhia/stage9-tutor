@@ -31,13 +31,16 @@ GROUPS = [
     ("learn", "Learn", [("session", "Session"), ("objectives", "Objectives")]),
     ("progress", "Progress", [("progress", "Progress report"), ("history", "Session history"),
                               ("parent", "Parent / teacher")]),
-    ("review", "Review", [("evidence", "Evidence"), ("issues", "Report issues"), ("verification", "Verification"),
-                          ("allitems", "All items")]),
-    ("library", "Library", [("repository", "Repository"), ("duplicates", "Duplicates"), ("knowledge", "Knowledge"),
+    ("review", "Review", [("evidence", "Evidence"), ("issues", "Report issues")]),
+    # v0.16.1: checking content (Verification, All items) lives with the content, in Library; Overview first
+    ("library", "Library", [("overview", "Overview"), ("repository", "Repository"), ("verification", "Verification"),
+                            ("allitems", "All items"), ("duplicates", "Duplicates"), ("knowledge", "Knowledge"),
                             ("curriculum", "Curriculum"), ("errorlog", "Improvement log")]),
     ("settings", "Settings", [("settings", "Settings")]),
 ]
 PAGE_GROUP = {page: g for g, _, pages in GROUPS for page, _ in pages}
+# v0.16.1: Kagay Jr Studio is for content only - no learning screens
+LEARNER_GROUPS = ("home", "learn", "progress", "review")
 
 
 class GroupPage(QWidget):
@@ -160,7 +163,7 @@ class MainWindow(QMainWindow):
         bl = QHBoxLayout(brand)
         bl.setContentsMargins(20, 20, 16, 18)
         bl.setSpacing(10)
-        mark = QLabel("9")
+        mark = QLabel("K")
         mark.setFixedSize(32, 32)
         mark.setAlignment(Qt.AlignCenter)
         pal = theme.palette(bool(ctx.settings.get("high_contrast")))
@@ -229,6 +232,7 @@ class MainWindow(QMainWindow):
         # v0.9.0: documents are prepared for search in the background (Library > Knowledge)
         from app.ui.duplicates_ui import DuplicatesPage
         from app.ui.items_ui import AllItemsPage
+        from app.ui.overview_ui import OverviewPage
         from app.ui.knowledge_ui import KnowledgePage, KnowledgeRunner
         ctx.knowledge = KnowledgeRunner(ctx, self)
         self.pages = {
@@ -239,6 +243,7 @@ class MainWindow(QMainWindow):
             "knowledge": KnowledgePage(ctx), "settings": SettingsPage(ctx),
             "duplicates": DuplicatesPage(ctx),          # v0.15.0
             "allitems": AllItemsPage(ctx),              # v0.15.5
+            "overview": OverviewPage(ctx),              # v0.16.1: Studio start screen
         }
         self.groups: dict[str, GroupPage] = {}
         self.group_last: dict[str, str] = {}
@@ -356,10 +361,12 @@ class MainWindow(QMainWindow):
         if gkey == "review":
             # Open the first review tab that has something waiting.
             counts = self._review_counts()
-            key = next((k for k in ("evidence", "issues", "verification") if counts.get(k)), key)
+            key = next((k for k in ("evidence", "issues") if counts.get(k)), key)
         self.show_page(key)
 
     def show_page(self, key: str, args=None):
+        if self.learning_hidden() and PAGE_GROUP.get(key) in LEARNER_GROUPS:
+            key, args = "overview", None             # v0.16.1: Kagay Jr Studio has no learning screens
         if PAGE_GROUP.get(key) == "library" and self.library_hidden():
             # v0.11.1: the curriculum comes with the content pack on a Student computer
             self._open_settings_card()
@@ -432,8 +439,8 @@ class MainWindow(QMainWindow):
 
     # Tabs that only make sense where the library is managed (Standalone and Studio). On a Student computer
     # books, questions and their checking come from the Studio, so these stay out of the way.
-    STUDIO_ONLY_TABS = (("review", "verification"), ("library", "errorlog"), ("library", "duplicates"),
-                        ("review", "allitems"))
+    STUDIO_ONLY_TABS = (("library", "verification"), ("library", "errorlog"), ("library", "duplicates"),
+                        ("library", "allitems"))
 
     def _apply_mode_tabs(self):
         from app.core import content
@@ -445,8 +452,14 @@ class MainWindow(QMainWindow):
         # v0.11.1: no Library at all on a Student computer (books and sources stay on the Studio)
         no_library = self.library_hidden()
         self.navs["library"].setVisible(not no_library)
+        for gkey in LEARNER_GROUPS:                  # v0.16.1: none in Kagay Jr Studio
+            self.navs[gkey].setVisible(not self.learning_hidden())
         if no_library and self.current in PAGE_GROUP and PAGE_GROUP[self.current] == "library":
             self.show_page("home")
+
+    def learning_hidden(self) -> bool:
+        from app import edition
+        return edition.is_studio()
 
     def library_hidden(self) -> bool:
         from app.core import content
@@ -457,9 +470,9 @@ class MainWindow(QMainWindow):
         self.demo_bar.setVisible(db.demo)
         counts = self._review_counts()
         for key, n in counts.items():
-            self.groups["review"].set_count(key, n)
-        total = sum(counts.values())
-        self.navs["review"].set_count(total)
+            self.groups[PAGE_GROUP[key]].set_count(key, n)
+        self.navs["review"].set_count(counts["evidence"] + counts["issues"])
+        self.navs["library"].set_count(counts["verification"])
         self._update_mode_button()
         self._apply_mode_tabs()
         b = self.ctx.settings.get("backup") or {}

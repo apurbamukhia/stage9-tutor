@@ -22,7 +22,7 @@ from app.db.connection import Database, now_iso
 SUPPORTED_EXTS = {".pdf", ".docx", ".pptx", ".xlsx", ".txt", ".md", ".csv"}
 ROLES = ["curriculum", "teaching_material", "question", "mark_scheme", "other"]
 SOURCE_TYPES = ["official_framework", "official_mark_scheme", "past_paper", "scheme_of_work",
-                "textbook", "worksheet", "other"]
+                "textbook", "workbook", "worksheet", "other"]
 BLOOM_LEVELS = ["remember", "understand", "apply", "analyse", "evaluate", "create"]
 # v0.12.0: who wrote a source or item (decision 29 Nov 2026, point 7)
 ORIGINS = {"official": "Official Cambridge", "school": "School-created", "ai_generated": "AI-generated practice",

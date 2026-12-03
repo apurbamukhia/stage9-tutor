@@ -14,7 +14,7 @@
 const DEFAULTS = {
   margin: 1.5,             // learners pay OpenRouter's cost x this
   inr_per_usd: 90,         // the owner keeps this near the real rate
-  starter_paise: 10000,    // ₹100 for each new computer
+  starter_paise: 0,        // credit for each new computer (owner, 3 Dec 2026: none for now; was ₹100)
   test_price_paise: 0,     // > 0: a free model's message is charged this (pretend money, for testing)
   rate_per_minute: 20,     // messages a minute per account
   levels: [

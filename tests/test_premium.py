@@ -74,6 +74,13 @@ def server():
         p.kill()
         pytest.fail("the local credits server did not start")
     info = json.loads(line)
+    # The server's default starter credit is now 0 (3 Dec 2026); these tests were written with ₹100.
+    import tempfile
+    a = AdminClient(info["url"], Path(tempfile.mkdtemp()) / "premium_admin.json", "test")
+    a.save_key(info["admin_key"])
+    st = a.settings()
+    assert st["starter_paise"] == 0
+    a.save_settings({**st, "starter_paise": 10000})
     yield info
     p.stdin.close()
     try:

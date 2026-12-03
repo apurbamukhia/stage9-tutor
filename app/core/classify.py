@@ -30,7 +30,7 @@ DOC_TYPES = {
     "mark_scheme": ("mark_scheme", "official_mark_scheme"),
     "examiner_report": ("teaching_material", "other"),
     "textbook": ("teaching_material", "textbook"),
-    "workbook": ("question", "worksheet"),
+    "workbook": ("question", "workbook"),        # v0.16.1: kept apart from worksheets (Studio overview)
     "worksheet": ("question", "worksheet"),
     "scheme_of_work": ("teaching_material", "scheme_of_work"),
     "framework": ("curriculum", "official_framework"),

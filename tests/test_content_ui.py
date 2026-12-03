@@ -292,12 +292,12 @@ def test_mode_switch_in_the_sidebar(tmp_path, quiet, monkeypatch):
     app.processEvents()
     assert content.role(win.ctx.settings) == "studio" and win.mode_role.text() == "Studio computer"
     assert win.pages["settings"].content_card.role.currentData() == "studio"
-    assert win.groups["review"].tab_visible("verification") and win.groups["library"].tab_visible("errorlog")
+    assert win.groups["library"].tab_visible("verification") and win.groups["library"].tab_visible("errorlog")
     win._switch_role("student")
     app.processEvents()
     assert content.role(win.ctx.settings) == "student" and win.mode_role.text() == "Student computer"
     # 0.9.3: tabs for managing the library are hidden on a Student computer
-    assert not win.groups["review"].tab_visible("verification")
+    assert not win.groups["library"].tab_visible("verification")
     assert not win.groups["library"].tab_visible("errorlog")
     assert win.groups["library"].tab_visible("knowledge")
     win._switch_data(True)

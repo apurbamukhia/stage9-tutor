@@ -79,14 +79,18 @@ function renderSide() {
   if (sh.content) extra.push(`<button class="pill-btn" data-act="content">${ic("cloud", 16)}New content v${esc(sh.content)}</button>`);
   // v0.11.1: Kagay Jr (Student) has no Library - books and sources stay on the Studio.
   const nav = NAV.filter(([k]) => !(k === "library" && sh.role === "student"));
+  // v0.16.1: Kagay Jr Studio is for content only - Library (with Overview first) and Settings.
+  const studioApp = sh.role === "studio" && sh.role_fixed;
+  const shownNav = studioApp ? nav.filter(([k]) => k === "library") : nav;
+  const countOn = studioApp ? "library" : "review";
   // v0.11.1: the two products have a fixed mode, so the mode/data button is gone (demo data: Settings > Data).
   const modeBtn = sh.role_fixed ? "" :
     `<button class="mode" data-menu="mode" title="Data and how this computer shares content">${ic(sh.role === "standalone" ? "home" : "cloud", 16, 1.8, `style="color: var(--${sh.demo ? "hlInk" : "good"})"`)}` +
     `<b>${sh.demo ? "Demo data" : role}</b><span>${sh.content_version ? "v" + sh.content_version : ""}</span>${ic("chev", 14, 2, 'style="transform: rotate(-90deg)"')}</button>`;
   if (sh.role_fixed && sh.demo) extra.push(`<button class="pill-btn" data-nav="settings" title="Demo data is on. Switch back in Settings > Data">${ic("spark", 16)}Demo data</button>`);
   $("#side").innerHTML = `<div class="brand"><div class="mark">K</div>${esc(sh.app_name || "Kagay Jr")}</div>` +
-    nav.map(([k, icon, text]) => `<button class="nav ${S.active === k ? "on" : ""}" data-nav="${k}" ${S.active === k ? 'aria-current="page"' : ""}>` +
-      `${ic(icon, 18)}${text}${k === "review" && sh.review ? `<span class="count">${sh.review}</span>` : ""}</button>`).join("") +
+    shownNav.map(([k, icon, text]) => `<button class="nav ${S.active === k ? "on" : ""}" data-nav="${k}" ${S.active === k ? 'aria-current="page"' : ""}>` +
+      `${ic(icon, 18)}${text}${k === countOn && sh.review ? `<span class="count">${sh.review}</span>` : ""}</button>`).join("") +
     `<div class="side-gap"></div>${extra.join("")}${modeBtn}` +
     `<div class="side-row"><button class="nav grow ${S.active === "settings" ? "on" : ""}" data-nav="settings">${ic("gear", 18)}Settings</button>` +
     `<button class="icon-btn" data-act="theme" aria-label="Switch light or dark" title="Switch light or dark">${ic(document.body.classList.contains("t-light") ? "moon" : "sun", 18)}</button></div>`;

@@ -56,6 +56,10 @@ before(async () => {
   const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
     .replace(/--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
   for (const stmt of schema) await db.prepare(stmt).run();
+  // The default starter credit is now 0; these tests were written with ₹100 for each new computer.
+  const s = (await call('/v1/admin/settings', { admin: ADMIN })).data;
+  assert.equal(s.starter_paise, 0);
+  await call('/v1/admin/settings', { method: 'PUT', admin: ADMIN, body: { ...s, starter_paise: 10000 } });
 });
 
 after(async () => { await mf.dispose(); fake.close(); });

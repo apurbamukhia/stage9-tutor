@@ -102,7 +102,7 @@ def test_student_app_screens(as_edition, qapp, tmp_path, monkeypatch):
         assert not card.form.isRowVisible(card.role), "no mode choice in Kagay Jr"
         labels = [a.text() for a in win.mode_menu.actions() if a.text()]
         assert "Studio - publishes content" not in labels and "Real data" in labels
-        assert not win.groups["review"].tab_visible("verification")
+        assert not win.groups["library"].tab_visible("verification")
         # v0.11.1: no mode/data button and no Library in Kagay Jr
         assert win.mode_btn.isHidden()
         assert not win.navs["library"].isVisibleTo(win)
@@ -127,6 +127,15 @@ def test_studio_app_screens(as_edition, qapp, tmp_path, monkeypatch):
         # v0.11.1: no mode/data button in Kagay Jr Studio either; the Library stays
         assert win.mode_btn.isHidden()
         assert not win.navs["library"].isHidden()
+        # v0.16.1: no learning screens in Kagay Jr Studio; it opens on Library > Overview
+        for g in ("home", "learn", "progress", "review"):
+            assert win.navs[g].isHidden(), g
+        win.show_page("home")
+        assert win.current == "overview"
+        win.show_page("session")
+        assert win.current == "overview"
+        win.show_page("verification")
+        assert win.current == "verification" and win.groups["library"].tab_visible("verification")
     finally:
         _close(win)
 
