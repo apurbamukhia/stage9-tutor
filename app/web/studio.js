@@ -397,7 +397,7 @@ async function openPoint(code) {
   const kinds = order.filter((k) => d.links.some((x) => x.kind === k)).concat([...new Set(d.links.map((x) => x.kind))].filter((k) => !order.includes(k)));
   const links = d.links.length ? kinds.map((k) => { const xs = d.links.filter((x) => x.kind === k);
     return `<div class="lgroup"><span class="cap" style="font-size:10px">${esc(k)} (${xs.length})</span>${xs.map((x) => `<button class="li link" data-link="${esc(x.key)}" title="See exactly what this is and the page it comes from">
-      <span>${esc(x.doc)}${x.page ? ` · p. ${esc(x.page)}` : ""}<br><b>${esc(x.what)}</b></span>
+      <span style="min-width:0"><b>${esc(x.what)}</b>${x.page ? ` <span class="faint">· p. ${esc(x.page)}</span>` : ""}<br><span class="faint trunc" style="display:block;max-width:250px;font-size:11px">${esc(x.doc)}</span></span>
       <span style="text-align:right;white-space:nowrap">${x.ms === true ? badge("emerald", "MS", false) : x.ms === false ? badge("coral", "no MS", false) : ""}<br><span class="faint" style="font-size:10px">${x.checked ? "checked" : "AI only"} · View ›</span></span></button>`).join("")}</div>`; }).join("")
     : `<span class="muted">Nothing linked yet.</span>`;
   dr.innerHTML = `<div class="dh"><span class="cap">Syllabus point</span><button class="iconbtn" data-act="close-pdrawer">✕</button></div>
@@ -424,7 +424,7 @@ async function openLink(key) {
       ${L ? `<div class="quote"><span class="cap">Why it is linked to ${esc(S.pcode || "")}</span><div class="vtext">${esc(L.rationale || "No reason recorded.")}</div>
         <div class="faint" style="font-size:11px;margin-top:6px">${L.source_evidence ? `Evidence: ${esc(L.source_evidence)} · ` : ""}Bloom: ${esc(L.bloom_level || "not set")} · link ${esc(L.status)}${L.confidence ? ` · ${esc(L.confidence)}` : ""}</div></div>` : ""}
     </div><div class="vpages">${d.why ? `<div class="more-note">${esc(d.why)}</div>`
-      : d.pages.map((p) => `<figure class="vpage" id="vp-${p}"><figcaption>Page ${p}</figcaption><div class="vload">Loading page ${p}…</div></figure>`).join("")}</div></div>`;
+      : d.pages.map((p) => `<figure class="vpage" id="vp-${p}"><figcaption>Page ${p} of this file${d.how ? ` · ${esc(d.how)}` : ""}${d.page_ref ? ` · the AI wrote p. ${esc(d.page_ref)}` : ""}</figcaption><div class="vload">Loading page ${p}…</div></figure>`).join("")}</div></div>`;
   v.classList.remove("hidden");
   for (const p of d.pages) {                 // one page at a time, so the text shows straight away
     const r = await api("studio_page", { key, page: p });

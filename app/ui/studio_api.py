@@ -343,16 +343,20 @@ def link_view(ctx, key: str, code: str | None = None) -> dict:
         if m:
             ms = {"key": m.get("item_key"), "text": m.get("body_text") or "", "answer": m.get("answer_text") or "",
                   "page": m.get("page_ref") or ""}
-    pages = parse_pages(it.get("page_ref"))[:VIEW_MAX_PAGES]
-    why = ""
+    printed = parse_pages(it.get("page_ref"))[:VIEW_MAX_PAGES]
+    why, pages, how = "", [], ""
     f = _item_file(ctx, it)
-    if not pages:
-        why = "The AI did not record a page for this item." if not it.get("page_ref") else \
-            f"The page reference \"{it.get('page_ref')}\" is not a page number."
-    elif f is None:
+    if f is None:
         why = "The original file is not on this computer (or in the shared folder)."
     elif f.suffix.lower() != ".pdf":
         why = f"The original is a {f.suffix.lstrip('.').upper()} file, so pages cannot be shown."
+    else:
+        pages, how = find_pages(db, it, printed, _pdf_page_count(f))
+        if not pages:
+            why = ("The AI did not record a page for this item, and its text was not found on any page."
+                   if not printed else
+                   f"The AI wrote page {it.get('page_ref')} (the number printed in the book). That page could not be "
+                   "found in this file - it may be a different part of the book.")
     return {"key": key, "type": (it.get("item_type") or "").replace("_", " "),
             "label": f"{it.get('question_label') or ''}{it.get('subpart_label') or ''}",
             "text": it.get("body_text") or "", "answer": it.get("answer_text") or "",
@@ -361,7 +365,99 @@ def link_view(ctx, key: str, code: str | None = None) -> dict:
             "doc": src.get("title") or "", "doc_key": src.get("source_key") or "",
             "kind": coverage.KIND_NAMES[coverage.kind_of(src.get("source_type"), src.get("resource_role"))]
             if src else "", "source_id": it["source_id"],
-            "link": link, "ms": ms, "pages": [] if why else pages, "why": why}
+            "link": link, "ms": ms, "pages": [] if why else pages, "how": how, "why": why}
+
+
+def _pdf_page_count(f) -> int:
+    from app.knowledge import pages as pdfpages
+    rd = pdfpages.PdfRenderer(f)
+    try:
+        return rd.page_count if rd.ok else 0
+    finally:
+        rd.close()
+
+
+def _page_texts(db, it: dict) -> list[tuple[int, str]]:
+    """(page in the file, text) for the item's document: text recognition / page text first, else the import's
+    passages (one per page, in order)."""
+    rev = it.get("revision_id")
+    if rev is None:
+        r = db.repo.execute("SELECT revision_id FROM source_revisions WHERE source_id=? AND is_current=1",
+                            (it.get("source_id"),)).fetchone()
+        rev = r[0] if r else None
+    out: list[tuple[int, str]] = []
+    if rev is not None:
+        try:
+            out = [(r[0], r[1] or "") for r in db.repo.execute(
+                "SELECT page_no, text FROM page_texts WHERE revision_id=? ORDER BY page_no", (rev,))]
+        except Exception:  # noqa: BLE001 - older database
+            out = []
+    if not any(t.strip() for _, t in out):
+        rows = db.repo.execute("SELECT body_text FROM content_items WHERE source_id=? AND item_type='passage' "
+                               "AND is_current=1 ORDER BY item_id", (it.get("source_id"),)).fetchall()
+        out = [(i, r[0] or "") for i, r in enumerate(rows, start=1)]
+    return out
+
+
+def _words(text: str) -> list[str]:
+    import re
+    return re.findall(r"[a-z0-9]+", (text or "").lower())
+
+
+def _printed_number(text: str) -> int | None:
+    """The page number printed on a page: a line that is only a number, near the top or bottom."""
+    import re
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    for ln in lines[:3] + lines[-3:]:
+        if re.fullmatch(r"(?:page\s*)?\d{1,4}", ln, re.IGNORECASE):
+            return int(re.findall(r"\d+", ln)[0])
+    return None
+
+
+def find_pages(db, it: dict, printed: list[int], page_count: int) -> tuple[list[int], str]:
+    """v0.16.4: which pages of THIS file show the item. The AI usually writes the number printed in the book
+    ("p. 21"), which is not the page's place in the file when the file is a chapter or starts with covers.
+    1) the page whose text holds the item's own words; 2) the page whose printed number matches; 3) the AI's
+    number as a position in the file, only if nothing on the pages says otherwise."""
+    texts = _page_texts(db, it)
+    # 1) the item's words
+    words = _words(it.get("body_text"))
+    if len(words) >= 4:
+        n = 5 if len(words) >= 8 else len(words)
+        grams = {" ".join(words[i:i + n]) for i in range(len(words) - n + 1)}
+        scores = []
+        for page, text in texts:
+            w = _words(text)
+            have = {" ".join(w[i:i + n]) for i in range(len(w) - n + 1)}
+            hit = len(grams & have)
+            if hit:
+                scores.append((hit, page))
+        if scores:
+            best = max(scores)[0]
+            if best >= max(1, len(grams) // 4):
+                found = sorted(p for h, p in scores if h * 2 >= best)[:VIEW_MAX_PAGES]
+                return [p for p in found if 1 <= p <= page_count] or found, "found by its text"
+    if not printed:
+        return [], ""
+    # 2) printed page numbers on the pages
+    nums = {}
+    for page, text in texts:
+        k = _printed_number(text)
+        if k is not None:
+            nums.setdefault(k, page)
+    hit = [nums[p] for p in printed if p in nums]
+    if hit:
+        return hit, "found by the page number printed on it"
+    if nums:
+        from collections import Counter
+        offset, votes = Counter(k - page for k, page in nums.items()).most_common(1)[0]
+        if votes >= 2:
+            got = [p - offset for p in printed if 1 <= p - offset <= page_count]
+            if got:
+                return got, "worked out from the page numbers printed in this file"
+    # 3) the AI's number as a position in the file
+    got = [p for p in printed if 1 <= p <= page_count]
+    return got, ("page number as written by the AI" if got else "")
 
 
 def _item_file(ctx, it: dict):

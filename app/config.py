@@ -18,12 +18,17 @@ from app import edition as _edition
 # v0.11.0: two products from one code base; v0.16.0 names: Kagay Jr (Student) and Kagay Jr Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.16.4"
+APP_VERSION = "0.16.5"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.16.5": [
+        "Curriculum viewer: the page now shows also when the AI wrote the number printed in the book (for example "
+        "p. 21 in a 20-page chapter file). The app finds the right page by the item's own words, or by the page "
+        "numbers printed on the pages, and says how it found it.",
+    ],
     "0.16.4": [
         "Scanned PDFs no longer stay at \"0/3 pages\": pages read by text recognition now count as pages with text.",
         "Documents whose AI answer was pasted (for the whole document or a page range) now show the AI step as done. "

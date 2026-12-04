@@ -120,3 +120,47 @@ def test_viewer_shows_only_the_item_pages(env):
     img = studio_api.page_image(ctx, key, 3)
     assert img["src"].startswith("data:image/jpeg;base64,") and img["of"] == 5
     assert "beyond the end" in studio_api.page_image(ctx, key, 9)["error"]
+
+
+def _ctx(env):
+    class Ctx:
+        pass
+    c = Ctx()
+    c.db, c.paths, c.settings = env[0], env[1], env[2]
+    return c
+
+
+def _chapter(env, body, page_ref):
+    """A 5-page chapter whose pages are printed 19-23 in the book; one item on printed page 21."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    db, paths, settings, tmp = env
+    src = _scan(env, "chapter.pdf", pages=5)
+    rev = db.repo.execute("SELECT revision_id FROM source_revisions WHERE source_id=?", (src["source_id"],)).fetchone()[0]
+    texts = {1: "Sentences\nIntroduction to the chapter\n19", 2: "Reading the extract carefully\n20",
+             3: "Activity\nFind one example of each of the four main types of sentences in the extract.\n21",
+             4: "More practice with commas\n22", 5: "Review questions\n23"}
+    db.repo.executemany("INSERT INTO page_texts(revision_id, page_no, text, method, chars, created_at) VALUES (?,?,?,?,?,?)",
+                        [(rev, n, t, "text", len(t), now_iso()) for n, t in texts.items()])
+    items = [{"item_type": "question", "body_text": body, "question_label": "2a", "page_ref": page_ref,
+              "confidence": "high"}]
+    repository.apply_proposals(db, settings, src["source_id"], json.dumps({"items": items}),
+                               {o["lo_code"] for o in curriculum.objectives(db)})
+    return db.repo.execute("SELECT item_key FROM content_items WHERE source_id=? AND item_type='question'",
+                           (src["source_id"],)).fetchone()[0]
+
+
+def test_book_page_number_is_found_by_the_item_text(env):
+    from app.ui import studio_api
+    key = _chapter(env, "Find one example of each of the four main types of sentences in the extract. simple sentence", "21")
+    v = studio_api.link_view(_ctx(env), key)
+    assert v["pages"] == [3] and "text" in v["how"]
+
+
+def test_book_page_number_is_found_by_the_printed_number(env):
+    from app.ui import studio_api
+    key = _chapter(env, "Underline the verbs.", "21")          # too short to match by text
+    v = studio_api.link_view(_ctx(env), key)
+    assert v["pages"] == [3] and "printed" in v["how"]
