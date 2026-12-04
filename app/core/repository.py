@@ -909,9 +909,18 @@ def source_usage(db: Database, source_id: int) -> dict:
         out["mappings"] = db.repo.execute(f"SELECT COUNT(*) FROM item_mappings WHERE item_key IN ({q})", keys).fetchone()[0]
         sess = set()
         for t in ("math_evidence", "science_evidence"):
-            for r in db.student.execute(f"SELECT session_id FROM {t} WHERE question_key IN ({q})", keys):
+            for r in db.student.execute(f"SELECT e.session_id, s.session_ref FROM {t} e LEFT JOIN learning_sessions s "
+                                        f"ON s.session_id=e.session_id WHERE e.question_key IN ({q})", keys):
                 out["evidence_uses"] += 1
-                sess.add(r[0])
+                sess.add(r[1] or r[0])
+        # v0.16.6: lessons use the repository as context (examples, book pages), recorded in the retrieval log
+        kset = set(keys)
+        for ref, sel in db.repo.execute("SELECT session_ref, selected_item_keys FROM retrieval_log"):
+            try:
+                if kset & set(json.loads(sel or "[]")):
+                    sess.add(ref)
+            except (TypeError, ValueError):
+                continue
         out["sessions"] = len(sess)
     return out
 
@@ -1224,6 +1233,33 @@ def bundle_mark_scheme(db: Database, item: dict) -> dict | None:
                         "AND review_status NOT IN ('rejected','retired') ORDER BY item_id LIMIT 1",
                         (item["bundle_key"],)).fetchone()
     return dict(r) if r else linked_mark_scheme(db, item)
+
+
+def bundle_mark_schemes(db: Database, item: dict) -> list[dict]:
+    """v0.16.6: EVERY mark-scheme row for a question (finding 5: only the first row was sent, so multi-part
+    questions lost marks). The question's own bundle first, else the separate mark-scheme document's linked rows."""
+    rows: list[dict] = []
+    if item.get("bundle_key"):
+        rows = [dict(r) for r in db.repo.execute(
+            "SELECT * FROM content_items WHERE bundle_key=? AND item_type='mark_scheme' AND is_current=1 "
+            "AND review_status NOT IN ('rejected','retired') ORDER BY item_id", (item["bundle_key"],))]
+    if not rows and item.get("item_key") and _has_v3(db):
+        rows = [dict(r) for r in db.repo.execute(
+            "SELECT i.* FROM item_links l JOIN content_items i ON i.item_key=l.to_item_key AND i.is_current=1 "
+            "WHERE l.from_item_key=? AND l.link_type='mark_scheme' AND l.status != 'rejected' "
+            "AND i.review_status NOT IN ('rejected','retired') "
+            "ORDER BY (l.status='verified') DESC, i.item_id", (item["item_key"],))]
+    return rows
+
+
+def item_assets_for(db: Database, item_key: str) -> list[dict]:
+    """v0.16.6: the diagrams, graphs, tables and equations extracted for an item (finding 1/4: never sent)."""
+    try:
+        return [dict(r) for r in db.repo.execute(
+            "SELECT kind, page_ref, content, content_format, description FROM item_assets WHERE item_key=? "
+            "ORDER BY asset_id", (item_key,))]
+    except Exception:  # noqa: BLE001 - older database without the table
+        return []
 
 
 def is_authoritative(db: Database, item_key: str, lo_code: str) -> tuple[bool, list[str]]:

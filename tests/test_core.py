@@ -115,22 +115,16 @@ def test_confirmation_needs_later_day_fresh_questions_and_unfamiliar(env):
     assert sessions.submit_report(db, settings, sid1, demo.sample_report(db, sid1)).accepted
     shift_session_days(db, sid1, 2)
     scoring.recompute_all(db, curriculum.get_student(db)["student_id"])
-    # Reassessment: used repository questions are excluded, so the AI writes fresh ones.
+    # v0.16.6: every question is new and written by the tutor; examples are context in every session type, and a
+    # new question with its own mark scheme counts once the automatic checks pass (no mandatory approval).
     sid2, build = make_session(db, settings, stype="reassessment")
-    assert not any(i["kind"] == "repository question" for i in build.included)
+    assert "NEW QUESTIONS ONLY" in build.text
     res = sessions.submit_report(db, settings, sid2, demo.sample_report(db, sid2))
     assert res.accepted
     p = lo(db, "DEMO-M1.1")
-    assert p["mastery_stage"] == "provisional"  # AI-generated items are not authoritative yet
-    queue = [e for e in sessions.pending_evidence(db) if e["session_id"] == sid2]
-    assert queue and all(e["queue"] == "authority" for e in queue)
-    for e in queue:
-        sessions.review_evidence(db, "MATH", e["evidence_id"], "accept", "parent", "checked", approve_item=True)
-    p = lo(db, "DEMO-M1.1")
+    assert not [e for e in sessions.pending_evidence(db) if e["session_id"] == sid2]
     assert p["mastery_stage"] == "confirmed"
     assert p["retention_status"] == "scheduled"
-    # history kept: the superseded versions remain
-    assert db.student.execute("SELECT COUNT(*) FROM math_evidence WHERE session_id=? AND is_current=0", (sid2,)).fetchone()[0] == len(queue)
 
 
 def test_wrong_session_ref_then_provisional_after_retries(env):
@@ -166,6 +160,7 @@ def test_unknown_ids_and_impossible_marks(env):
     raw = demo.sample_report(db, sid)
     body = json.loads(raw.split("```json")[1].split("```")[0])
     body["items"][0]["lo_code"] = "NOPE-1"
+    body["items"][1]["origin"] = "repository"
     body["items"][1]["question_key"] = "QST-DOESNOTEXIST"
     body["items"][2]["answer_marks_awarded"] = 5
     res = sessions.submit_report(db, settings, sid, json.dumps(body))

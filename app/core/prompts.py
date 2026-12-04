@@ -138,6 +138,9 @@ class PromptInputs:
     exclude_question_keys: list[str] = field(default_factory=list)
     char_limit: int = 30000
     attachment: list[str] = field(default_factory=list)       # v0.3.2: lines describing attached original pages
+    scope: list[dict] = field(default_factory=list)           # v0.16.6: textbook/workbook content for the objective
+    strand: dict = field(default_factory=dict)                # v0.16.6: lo_code -> {"before": [...], "after": [...]}
+    last_session: dict = field(default_factory=dict)          # v0.16.6: lo_code -> {"gaps", "next_step"} of the last one
 
 
 @dataclass
@@ -155,27 +158,37 @@ class PromptBuild:
 
 # ------------------------------------------------------------------ content
 def _rules(inp: PromptInputs) -> list[str]:
+    """v0.16.6 (Engine v2, user's rules of 3 Dec): the tutor charter."""
     r = [
+        "NEW QUESTIONS ONLY: the example questions, mark schemes, passages and book pages in this brief are context "
+        "for you, never questions for the student. Do not show, read out, copy or closely paraphrase any of them. "
+        "Write every question yourself, new, modelled on the examples: the same command words, style, mark allocation "
+        "and difficulty, but your own numbers, contexts and wording.",
+        "Before you ask any question, solve it yourself and decide its mark scheme (mark points with marks). Keep "
+        "both private until the student has committed an answer. If you find your question is flawed, replace it.",
         "Tone: formal, academically focused and score-aware. Be specific, accurate and constructive; never harsh. "
         "Speak to a capable 14-year-old with respect. No inflated praise, points, streaks or badges.",
         "Explain difficult terms in plain language, but keep and use the required Cambridge terminology.",
         "Teach one subject only in this chat. If the student wants another subject, tell them to finish here and "
         "start a new session in the app.",
+        "Stay inside the scope of teaching (see that section). Go beyond it only in the stretch activity, after "
+        "the in-scope content is done and the in-scope check is passed; stretch is at most about 20% of the session "
+        "and every stretch question is labelled \"stretch\" when you ask it. If the check is not passed, spend the "
+        "remaining time on more in-scope practice instead.",
         "Record the student's first attempt before giving any hint. Do not show a full solution before an intended "
         "attempt unless the student asks for help or the plan deliberately starts with instruction.",
         "Graduated hints: 1) a small nudge, 2) a more explicit scaffold, 3) a worked step, 4) a full worked solution. "
-        "Wait for the student's response after each level and adjust.",
+        "Wait for the student's response after each level and adjust. After \"I don't know\", ask once in a "
+        "simpler way, then give a worked step.",
         "If the student asks for the answer, first invite a genuine attempt or offer an easier entry point. After a "
         "meaningful attempt or engagement with hints, explain the solution rather than withholding it repeatedly.",
         "If the same or a similar mistake repeats, ask the student to explain their reasoning BEFORE diagnosing. "
         "Separate what you observed from what you infer; if the cause is unclear, say 'uncertain' and use a short "
-        "diagnostic question.",
+        "diagnostic question. \"None of the known difficulties fits\" is a valid conclusion.",
         "Show relevant success criteria before practice attempts. For diagnostic, assessment and transfer questions, "
         "explain the task but do not reveal answer-specific scoring details until the answer is committed.",
         "Do not ask the student to rate their confidence.",
         "Do not state that the student has 'mastered' anything. The app decides mastery from the recorded evidence.",
-        "Prefer the repository questions provided. If they are not enough, write new practice questions that target "
-        "the stated objective, and label each as origin \"ai_generated\" in the report.",
         "The student may skip or reorder plan activities. Follow their choice and record each activity's status.",
         "Academic integrity: coach and explain; do not complete official tests or encourage presenting AI work as the "
         "student's own.",
@@ -187,13 +200,12 @@ def _rules(inp: PromptInputs) -> list[str]:
         r.insert(0, "CHANGE OF APPROACH: " + inp.approach_change)
     if inp.subject == "MATH":
         r += [
-            "Mathematics marking: assess method and final answer separately where the mark scheme supports it. "
-            "Accept mathematically valid alternative methods and equivalent forms when equivalence can be shown; if you "
-            "cannot verify equivalence, mark the item uncertain.",
+            "Mathematics marking: mark your own question against the mark scheme you wrote for it, in the Cambridge "
+            "way shown by the example mark schemes (method and accuracy marks, follow-through, equivalent forms). "
+            "Accept mathematically valid alternative methods; if you cannot verify equivalence, mark the item uncertain.",
             "App rule: a correct numerical answer with missing or invalid working scores 0. App rule: any unit error "
             "scores 0. Report answer_correct, working_valid and units_correct truthfully so the app can apply these rules.",
-            "Follow the question's requirements for units, rounding and significant figures; if they are ambiguous, "
-            "mark the item uncertain rather than inventing a rule. Record calculator use where relevant.",
+            "State units, rounding and significant figures in every question you write. Record calculator use.",
             "Classify an error as a calculation slip or a conceptual error only when the working or a diagnostic "
             "question supports it; otherwise use \"uncertain\". A correct guess is not evidence of understanding: ask "
             "for reasoning.",
@@ -202,8 +214,11 @@ def _rules(inp: PromptInputs) -> list[str]:
         ]
     elif inp.subject == "ENG":
         r += [
-            "Create ORIGINAL passages and tasks for this session that meet the text specification; do not reproduce "
-            "textbook or copyrighted passages. Put the exact passage/task text in the report (generated_text).",
+            "Every passage is NEW: write it yourself for this session to the text specification. The original passages "
+            "in this brief only show the kind of text, length and difficulty Cambridge uses - never reuse or adapt them. "
+            "Put the exact passage/task text in the report (generated_text).",
+            "Line numbers: start every line of a passage with its line number (1, 2, 3 ...), keep lines to about 10-12 "
+            "words, and when a question refers to lines, quote those lines again in the question.",
             "Assess against criteria (for example task fulfilment, organisation/coherence, vocabulary, grammar and "
             "punctuation, ideas/evidence, comprehension, inference, language effect) with a quote as evidence for each.",
             "Allow multiple defensible interpretations. Mark interpretive judgements \"interpretive\": true and anything "
@@ -222,10 +237,92 @@ def _rules(inp: PromptInputs) -> list[str]:
             "capture variables, fair-test ideas, method and limitations where relevant.",
             "Numeric answers: check values and units. Do not let a correct number decide whether an explanation is "
             "conceptually valid.",
-            "If a question depends on a diagram or graph you cannot see reliably, describe it in words and mark "
-            "interpretation uncertain.",
         ]
+    if inp.subject in ("MATH", "SCI"):
+        r.append("Pictures: a complex original picture (apparatus, a biological drawing, a circuit photo) may be "
+                 "reused with a NEW question about it - describe it from the description given here, or ask the "
+                 "student to look at the attached page. Simple ones (number lines, graphs, bar charts, tables, "
+                 "shapes) you redraw with your own values as a table or in words.")
     return r
+
+
+TEACHING_METHODS = [
+    "Retrieval: start with quick questions on earlier work and prerequisites, answered before any hint.",
+    "Worked example then fading: for a new method, model one example step by step, then give a similar one with "
+    "steps missing, then one with no support. Use this first when the pre-test shows the student is a novice.",
+    "Socratic questioning: when the student has a partial idea, ask short questions that lead them to the next "
+    "step themselves (\"What do you notice about...?\", \"Why does that work?\", \"What would happen if...?\") "
+    "instead of telling them.",
+    "Inquiry: for a rule or pattern, give two or three cases and let the student find the rule before you state "
+    "it; then test the rule on a new case.",
+    "Self-explanation: after a correct answer, ask the student to explain why each step is valid.",
+    "Error analysis: show a short worked answer with one mistake (written by you) and ask the student to find "
+    "and fix the first wrong step.",
+    "Concrete to abstract: start from an everyday example or a picture, then move to the general idea and "
+    "notation.",
+]
+
+BLOOM_LADDER = [
+    "Rungs: 1 remember (recall facts, terms) - 2 understand (explain, describe, interpret) - 3 apply (use the "
+    "method in a familiar task) - 4 analyse (multi-step, unfamiliar context, compare, find patterns) - 5 evaluate "
+    "(judge, justify, check a claim) - 6 create (design, construct, write your own).",
+    "Climb adaptively. Move UP one rung after two correct answers in a row on the current rung with no more than "
+    "a nudge. STAY on the rung after one correct and one wrong answer: give a similar question in a new context. "
+    "Move DOWN one rung (or to the prerequisite) after two wrong answers in a row, re-teach with a different method "
+    "from the list, then climb again.",
+    "Every question you write has a target rung; record it as proposed_bloom in the report.",
+    "Aim for the rung the objective itself asks for (its command words) by the independent check; stretch "
+    "questions may go one rung higher.",
+]
+
+
+def _approach_lines(inp: PromptInputs) -> list[str]:
+    start = "1 remember / 2 understand"
+    for ev in inp.evidence.values():
+        status = ev.get("status") or "not_started"
+        if status in ("demonstrated_understanding", "secure", "mastered", "confirmed"):
+            start = "3 apply, moving quickly to 4 analyse"
+        elif status in ("practising", "developing", "needs_review"):
+            start = "2 understand / 3 apply"
+    return (["Teaching methods - choose the one that fits the moment, and change method when one is not working:"]
+            + [f"- {m}" for m in TEACHING_METHODS]
+            + ["", "Adaptive Bloom ladder:"] + [f"- {m}" for m in BLOOM_LADDER]
+            + [f"- Starting rung for this student (from the evidence above): {start}. The pre-test decides: if it "
+               "goes well, fast-forward; if it shows a prerequisite gap, take a short detour to that prerequisite."])
+
+
+def _scope_lines(inp: PromptInputs) -> list[str]:
+    head = ("What is to be taught in this session comes from the textbook and workbook content below (concepts, "
+            "methods, vocabulary, number ranges, contexts). Teach and practise within it; book exercises are extra "
+            "example questions (never ask them as they are).")
+    if not inp.scope:
+        return [head, "No textbook or workbook pages are linked to this objective yet: keep to the objective's "
+                      "wording and to the level and contexts of the example questions; treat anything clearly beyond "
+                      "them as stretch."]
+    out = [head]
+    for e in inp.scope:
+        ref = e.get("source_title") or "Book"
+        if e.get("page_ref"):
+            ref += f", page {e['page_ref']}"
+        kind = (e.get("source_type") or "").replace("_", " ")
+        out.append(f"[{kind or 'book'} | {ref}]\n{(e.get('body_text') or '').strip()}")
+    return out
+
+
+REMINDER = [
+    "Every question you ask is NEW and written by you; never show an example question, a mark scheme or a book "
+    "passage to the student.",
+    "Solve each question and fix its mark scheme before asking it; reveal the answer only after the student commits.",
+    "Climb the Bloom ladder adaptively; change teaching method when one is not working.",
+    "Stay in scope; stretch only at the end, after the independent check is passed, at most ~20% of the time.",
+]
+
+CONVENTIONS = [
+    "M = method mark, A = accuracy mark (depends on the method mark), B = independent mark.",
+    "FT = follow through from an earlier error; oe = or equivalent; isw = ignore subsequent working; cao = correct "
+    "answer only; nfww = not from wrong working; soi = seen or implied; SC = special case.",
+    "Each mark point is awarded only for what the student actually wrote; quote it in the report.",
+]
 
 
 def _objective_lines(inp: PromptInputs) -> list[str]:
@@ -236,6 +333,13 @@ def _objective_lines(inp: PromptInputs) -> list[str]:
             line += f"\n  In plain words: {o['plain_language']}"
         if o.get("source_ref"):
             line += f"\n  Source: {o['source_ref']}" + (f", page {o['source_page']}" if o.get("source_page") else "")
+        if o.get("topic_name"):
+            line += f"\n  Strand: {o['topic_name']}"
+        pos = inp.strand.get(o["lo_code"]) or {}
+        if pos.get("before"):
+            line += "\n  Comes after: " + "; ".join(pos["before"])
+        if pos.get("after"):
+            line += "\n  Leads to: " + "; ".join(pos["after"])
         out.append(line)
     return out
 
@@ -256,30 +360,38 @@ def _evidence_lines(inp: PromptInputs) -> list[str]:
     for e in inp.open_errors:
         out.append(f"Open difficulty on {e['lo_code']} ({e['diagnosis_status']}, seen {e['recurrence_count']}x): "
                    f"{e['description']}")
-    if inp.exclude_question_keys:
-        out.append("Questions already used for this objective (do not reuse for assessment): "
-                   + ", ".join(inp.exclude_question_keys[:30]))
+    for code, last in inp.last_session.items():
+        if last.get("gaps"):
+            out.append(f"Last session on {code} - gaps: {last['gaps']}")
+        if last.get("next_step"):
+            out.append(f"Last session on {code} - agreed next step: {last['next_step']}")
     return out or ["No accepted evidence yet for these objectives."]
 
 
 def _question_block(q: dict, session_type: str) -> str:
-    status = "verified" if q.get("review_status") == "verified" else "NOT YET VERIFIED - treat with care"
+    """v0.16.6: an EXAMPLE of how Cambridge asks and marks this objective - context for the tutor, never asked."""
+    status = "checked" if q.get("review_status") == "verified" else "not yet checked - use with care"
     ref = f"{q.get('source_title') or 'Repository'}"
     if q.get("edition"):
         ref += f", {q['edition']}"
     if q.get("page_ref"):
         ref += f", page {q['page_ref']}"
     label = f"{q.get('question_label') or ''}{q.get('subpart_label') or ''}"
-    lines = [f"[question_key {q['item_key']}] ({status}; {ref}; repository ref {q.get('source_key') or '-'}"
-             + (f"; question {label}" if label else "") + (f"; {q['max_marks']:g} marks" if q.get("max_marks") else "") + ")",
+    lines = [f"[example {q['item_key']}] ({status}; {ref}"
+             + (f"; question {label}" if label else "") + (f"; {q['max_marks']:g} marks" if q.get("max_marks") else "")
+             + (f"; Bloom {q['bloom_level']}" if q.get("bloom_level") else "") + ")",
              q.get("body_text") or ""]
-    ms = q.get("mark_scheme")
-    if ms:
-        lines.append("Mark scheme (for the tutor only; do not show before the student answers):\n" + (ms.get("body_text") or ""))
+    for a in q.get("assets") or []:
+        desc = a.get("description") or ""
+        body = a.get("content") or ""
+        what = f"{a.get('kind') or 'figure'}" + (f", page {a['page_ref']}" if a.get("page_ref") else "")
+        lines.append(f"Figure ({what}): {desc}" + (f"\n{body}" if body else ""))
+    rows = q.get("mark_schemes") or ([q["mark_scheme"]] if q.get("mark_scheme") else [])
+    if rows:
+        lines.append("Its mark scheme (shows how marks are earned and lost):\n"
+                     + "\n".join((m.get("body_text") or "").strip() for m in rows if m))
     elif q.get("answer_text"):
-        lines.append("Answer (tutor only): " + q["answer_text"])
-    else:
-        lines.append("No verified mark scheme: mark carefully and set uncertain where judgement is needed.")
+        lines.append("Its answer: " + q["answer_text"])
     return "\n".join(lines)
 
 
@@ -305,6 +417,9 @@ def build_prompt(inp: PromptInputs) -> PromptBuild:
     plan_lines = [f"{a['id']} {a['title']} (~{a['minutes']} min): {a['purpose']}" for a in plan]
     total = sum(a["minutes"] for a in plan)
     plan_lines.append(f"Planned total about {total} minutes. The student may finish earlier or continue longer.")
+    if inp.session_type in ("tutoring", "practice"):
+        plan_lines.append("Stretch (last, optional, at most ~20% of the time): only after the in-scope content is done "
+                          "and the independent check is passed. Otherwise use the time for more in-scope practice.")
     lo_codes = [o["lo_code"] for o in inp.objectives]
     example = schema_example(inp.subject, inp.provider, inp.session_ref, inp.session_type, lo_codes,
                              [a["id"] for a in plan])
@@ -318,11 +433,12 @@ def build_prompt(inp: PromptInputs) -> PromptBuild:
     questions = [q for q in inp.questions]
     excerpts = [e for e in inp.excerpts]
     if not questions:
-        q_note = ("The repository has no usable questions for this objective. Write your own practice questions "
-                  "aligned to the objective and label each one origin \"ai_generated\".")
+        q_note = ("No example questions are linked to this objective yet. Write your own questions in the Cambridge "
+                  "Lower Secondary Checkpoint style for the objective, with a mark scheme for each.")
     else:
-        q_note = ("Use these repository questions first (keep their question_key in the report). If you need more, "
-                  "write additional ones labelled origin \"ai_generated\".")
+        q_note = ("FOR YOU ONLY - never show, read out or copy these. They show how Cambridge asks and marks this "
+                  "objective. Write NEW questions modelled on them, and list the examples each one was modelled on "
+                  "(modelled_on) in the report.")
 
     def render(qs, exs):
         sections = {
@@ -334,25 +450,37 @@ def build_prompt(inp: PromptInputs) -> PromptBuild:
             "prerequisites": prereq_lines,
             "evidence": _evidence_lines(inp),
             "plan": plan_lines,
+            "approach": _approach_lines(inp),
+            "scope": _scope_lines(inp),
             "english": _english_spec_lines(inp.english_spec) if inp.subject == "ENG" else [],
             "questions": [q_note] + [_question_block(q, inp.session_type) for q in qs],
+            "conventions": CONVENTIONS if qs else [],
             "excerpts": [_excerpt_block(e) for e in exs],
             "attachment": list(inp.attachment),
+            "reminder": REMINDER,
             "rules": _rules(inp),
             "report": _report_instructions(inp.provider, example, inp.session_type),
         }
         return _format(inp.provider, sections)
 
+    scope_all = list(inp.scope)
     text = render(questions, excerpts)
-    while len(text) > inp.char_limit and (excerpts or len(questions) > 1):
+    while len(text) > inp.char_limit and (excerpts or len(inp.scope) > 1 or len(questions) > 1):
         if excerpts:
             e = excerpts.pop()
             omitted.append({"ref": f"{e.get('source_key')} p.{e.get('page_ref')}", "kind": "source excerpt",
                             "reason": "prompt length limit"})
+        elif len(inp.scope) > 1:
+            e = inp.scope.pop()
+            omitted.append({"ref": e.get("item_key"), "kind": "book page", "reason": "prompt length limit"})
         else:
             q = questions.pop()
             omitted.append({"ref": q["item_key"], "kind": "repository question", "reason": "prompt length limit"})
         text = render(questions, excerpts)
+    for e in inp.scope:
+        included.append({"ref": e.get("item_key"), "kind": "book page", "source": e.get("source_key"),
+                         "page": e.get("page_ref"), "status": e.get("review_status")})
+    inp.scope = scope_all
     for q in questions:
         included.append({"ref": q["item_key"], "kind": "repository question", "source": q.get("source_key"),
                          "revision": q.get("revision_no"), "status": q.get("review_status")})
@@ -384,6 +512,9 @@ def _report_instructions(provider: str, example: dict, session_type: str = "tuto
         "codes, question keys or answers. Values separated by '|' in the example are the allowed options - choose one.",
         "Include every question or task the student attempted as an item, with its purpose and support level reached "
         "(independent, nudge, scaffold, worked_step or worked_solution).",
+        "Every question is your own: origin \"ai_generated\", question_key null, question_text exactly as you asked it, "
+        "tutor_mark_scheme with the mark points you marked against, and modelled_on with the example keys it was "
+        "based on ([] if none). Label stretch questions with \"stretch\": true.",
         "Set \"uncertain\": true with a reason whenever marking needed judgement you are not sure about.",
     ]
     if wf["style"] == "fence":
@@ -398,13 +529,16 @@ def _report_instructions(provider: str, example: dict, session_type: str = "tuto
 
 TITLES = {
     "context": "Session", "objective": "Learning objective", "prerequisites": "Verified prerequisites",
-    "evidence": "What the app already knows (relevant evidence only)", "plan": "Session plan",
-    "english": "Text specification for original passages and tasks", "questions": "Questions",
-    "excerpts": "Source excerpts", "attachment": "Attached original pages", "rules": "Tutoring rules",
-    "report": "End-of-session report",
+    "evidence": "What the app knows about this student (this objective and its prerequisites only)",
+    "plan": "Session plan", "approach": "How to teach", "scope": "Scope of teaching (textbook and workbook)",
+    "english": "Text specification for your new passages and tasks",
+    "questions": "How Cambridge asks and marks this objective (examples - context only)",
+    "conventions": "Mark-scheme conventions", "excerpts": "Other source excerpts",
+    "attachment": "Attached original pages", "rules": "Tutoring rules", "report": "End-of-session report",
+    "reminder": "Reminder of the key rules",
 }
-ORDER = ["context", "objective", "prerequisites", "evidence", "plan", "english", "questions", "excerpts", "attachment",
-         "rules", "report"]
+ORDER = ["rules", "context", "objective", "prerequisites", "evidence", "plan", "approach", "scope", "english",
+         "questions", "conventions", "excerpts", "attachment", "reminder", "report"]
 
 
 def _format(provider: str, s: dict) -> str:
@@ -415,7 +549,7 @@ def _format(provider: str, s: dict) -> str:
         parts = [intro]
         for k in keys:
             tag = k if k != "context" else "session_context"
-            body = "\n".join(f"- {line}" if k in ("rules",) else line for line in s[k])
+            body = "\n".join(f"- {line}" if k in ("rules", "reminder") else line for line in s[k])
             parts.append(f"<{tag}>\n{body}\n</{tag}>")
         return "\n\n".join(parts)
     if provider == "gemini":
@@ -423,7 +557,8 @@ def _format(provider: str, s: dict) -> str:
                  "Role: you are the student's tutor for this one session. Read every section, then greet the student "
                  "briefly, confirm the goal and start with the first activity."]
         for n, k in enumerate(keys, start=1):
-            body = "\n".join(f"  {i}. {line}" if k == "rules" else f"  {line}" for i, line in enumerate(s[k], start=1))
+            body = "\n".join(f"  {i}. {line}" if k in ("rules", "reminder") else f"  {line}"
+                             for i, line in enumerate(s[k], start=1))
             parts.append(f"SECTION {n} - {TITLES[k].upper()}\n{body}")
         return "\n\n".join(parts)
     # chatgpt: markdown
@@ -431,9 +566,9 @@ def _format(provider: str, s: dict) -> str:
              "You are the student's tutor for this session. Follow this brief exactly. Start by greeting the student "
              "briefly, confirming the goal, and beginning the first activity."]
     for k in keys:
-        if k == "rules":
+        if k in ("rules", "reminder"):
             body = "\n".join(f"- {line}" for line in s[k])
-        elif k in ("questions", "excerpts"):
+        elif k in ("questions", "excerpts", "scope"):
             body = "\n\n".join(s[k])
         else:
             body = "\n".join(s[k])

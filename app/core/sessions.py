@@ -95,17 +95,67 @@ def used_question_keys(db: Database, lo_id: int) -> list[str]:
     return keys
 
 
+BOOK_TYPES = ("textbook", "workbook", "worksheet")
+MAX_EXAMPLES = 6          # example questions per objective (8 for reassessment): enough to show the style
+MAX_SCOPE = 6             # textbook/workbook entries per objective
+
+
+def _strand_position(db: Database, o: dict) -> dict:
+    """The objectives just before and after this one in its strand (layer 1: curriculum position)."""
+    try:
+        prog = curriculum.objective(db, lo_id=o["lo_id"]) or {}
+        tid = prog.get("topic_id")
+        if tid is None:
+            r = db.student.execute("SELECT topic_id FROM learning_objectives WHERE lo_id=?", (o["lo_id"],)).fetchone()
+            tid = r[0] if r else None
+        if tid is None:
+            return {}
+        objs = curriculum.objectives(db, topic_id=tid)
+        codes = [x["lo_code"] for x in objs]
+        i = codes.index(o["lo_code"])
+    except Exception:  # noqa: BLE001 - the position is a nice-to-have
+        return {}
+    def short(x):
+        t = x["lo_text"] or ""
+        if len(t) > 110:
+            t = t[:110].rsplit(" ", 1)[0] + " ..."
+        return f"{x['lo_code']} {t}"
+    return {"before": [short(x) for x in objs[max(0, i - 2):i]], "after": [short(x) for x in objs[i + 1:i + 3]]}
+
+
+def _last_session(db: Database, lo_id: int) -> dict:
+    """Gaps and next step from the last finished session on this objective (layer 6)."""
+    r = db.student.execute(
+        "SELECT s.summary_json FROM learning_sessions s JOIN session_objectives so ON so.session_id=s.session_id "
+        "WHERE so.lo_id=? AND s.status='completed' AND s.summary_json IS NOT NULL ORDER BY s.updated_at DESC LIMIT 1",
+        (lo_id,)).fetchone()
+    try:
+        rep = json.loads(r[0]) if r and r[0] else {}
+    except (TypeError, ValueError):
+        rep = {}
+    return {k: rep.get(k) for k in ("gaps", "next_step") if rep.get(k)}
+
+
 def gather_prompt_inputs(db: Database, settings: Settings, session_id: int,
                          excluded_refs: set[str] | None = None, char_limit: int | None = None) -> PromptInputs:
+    """v0.16.6 (Engine v2): the repository is CONTEXT for the tutor - example questions with their complete mark
+    schemes and pictures, textbook/workbook content as the scope - and the tutor writes every question new. Only
+    the student's records for the session's objective(s) and their direct prerequisites are included."""
     s = get_session(db, session_id)
     excluded_refs = excluded_refs or set()
-    objs, evidence, errors, prereqs, questions, excerpts, used = [], {}, [], [], [], [], []
+    objs, evidence, errors, prereqs, questions, excerpts, scope, used = [], {}, [], [], [], [], [], []
+    strand, last = {}, {}
     approach = None
     for o in s["objectives"]:
-        objs.append({"lo_code": o["lo_code"], "lo_text": o["lo_text"], "plain_language": o.get("plain_language"),
-                     "source_ref": o.get("source_ref"), "source_page": o.get("source_page")})
-        evidence[o["lo_code"]] = evidence_summary(db, o)
         prog = curriculum.objective(db, lo_id=o["lo_id"]) or {}
+        objs.append({"lo_code": o["lo_code"], "lo_text": o["lo_text"], "plain_language": o.get("plain_language"),
+                     "source_ref": o.get("source_ref"), "source_page": o.get("source_page"),
+                     "topic_name": prog.get("topic_name")})
+        evidence[o["lo_code"]] = evidence_summary(db, o)
+        strand[o["lo_code"]] = _strand_position(db, o)
+        ls = _last_session(db, o["lo_id"])
+        if ls:
+            last[o["lo_code"]] = ls
         if (prog.get("consecutive_low") or 0) >= 2:
             approach = ("Previous attempts on this objective were below 60% more than once. Use a different explanation "
                         "and simpler, more concrete examples, and check prerequisite skills first.")
@@ -120,23 +170,37 @@ def gather_prompt_inputs(db: Database, settings: Settings, session_id: int,
             errors.append(dict(e))
         if s["session_type"] in ("reassessment", "retrieval"):
             used += used_question_keys(db, o["lo_id"])
-        max_q = 8 if s["session_type"] == "reassessment" else 6
+        # example questions: how Cambridge asks and marks this objective (never asked as they are)
+        max_q = (8 if s["session_type"] == "reassessment" else MAX_EXAMPLES) * len(s["objectives"])
         for q in repository.items_for_lo(db, settings, o["lo_code"], ("question",)):
-            if q["item_key"] in excluded_refs or q["item_key"] in used or len(questions) >= max_q * len(s["objectives"]):
+            if q["item_key"] in excluded_refs or len(questions) >= max_q:
                 continue
-            q["mark_scheme"] = repository.bundle_mark_scheme(db, q)
+            q["mark_schemes"] = repository.bundle_mark_schemes(db, q)
+            q["mark_scheme"] = q["mark_schemes"][0] if q["mark_schemes"] else None
+            q["assets"] = repository.item_assets_for(db, q["item_key"])
             questions.append(q)
+        # scope: textbook and workbook content for the objective; other teaching text as excerpts
+        n_scope = 0
         for e in repository.items_for_lo(db, settings, o["lo_code"], ("explanation", "solution", "passage",
                                                                        "objective_text")):
-            if e["item_key"] not in excluded_refs and s["subject_code"] != "ENG":
+            if e["item_key"] in excluded_refs:
+                continue
+            if (e.get("source_type") or "") in BOOK_TYPES and e.get("item_type") != "passage":
+                if n_scope < MAX_SCOPE:
+                    scope.append(e)
+                    n_scope += 1
+            elif s["subject_code"] != "ENG" or e.get("item_type") == "passage":
                 excerpts.append(e)
+    if s["subject_code"] == "ENG":          # original passages show the kind of text only; the tutor writes new ones
+        excerpts = [e for e in excerpts if e.get("item_type") == "passage"][:2]
     return PromptInputs(
         provider=s["provider"], subject=s["subject_code"], session_ref=s["session_ref"],
         session_type=s["session_type"], objectives=objs, prerequisites=prereqs, evidence=evidence,
         open_errors=errors, plan=s["plan"], questions=questions, excerpts=excerpts,
         english_spec=json.loads(s["english_spec_json"]) if s.get("english_spec_json") else None,
         approach_change=approach, exclude_question_keys=sorted(set(used)),
-        char_limit=char_limit or int(settings.get("prompt_char_limit", 30000)))
+        char_limit=char_limit or int(settings.get("prompt_char_limit", 30000)),
+        scope=scope, strand=strand, last_session=last)
 
 
 def generate_prompt(db: Database, settings: Settings, session_id: int, excluded_refs: set[str] | None = None,
@@ -303,7 +367,14 @@ def session_context(db: Database, session_id: int) -> SessionContext:
         session_type=s["session_type"], session_lo_codes={o["lo_code"] for o in s["objectives"]},
         known_lo_codes=known, offered_item_keys=offered,
         repo_item_lookup=lambda k: repository.get_item(db, item_key=k),
-        activity_ids={a["id"] for a in s["plan"]})
+        activity_ids={a["id"] for a in s["plan"]}, new_questions_only=_template_no(p) >= 2)
+
+
+def _template_no(prompt: dict | None) -> int:
+    """'prompt-templates/2+pages' -> 2; 0 when unknown (older sessions keep the old report rules)."""
+    import re
+    m = re.search(r"prompt-templates/(\d+)", (prompt or {}).get("template_version") or "")
+    return int(m.group(1)) if m else 0
 
 
 @dataclass
@@ -440,6 +511,16 @@ def _product_rules_math(it: dict) -> tuple[float, list[str]]:
     return (0.0 if rules else awarded), rules
 
 
+def generated_counts(it: dict, flags: list[str]) -> bool:
+    """v0.16.6 (Engine v2; user's requirement 9: AI-made questions pass automated checks, no mandatory approval).
+    Every lesson question is now written by the tutor, so a generated question counts towards progress when the
+    automatic checks pass: the tutor recorded the mark scheme it marked against, the question is not a copy of an
+    example (that is a flag), the marking is not uncertain and nothing about the item was flagged."""
+    return (it.get("origin") == "ai_generated" and bool((it.get("tutor_mark_scheme") or "").strip())
+            and (it.get("question_text") or it.get("task_instructions") or it.get("generated_text"))
+            and not it.get("uncertain") and not flags)
+
+
 def accept(db: Database, session_id: int, res: ValidationResult, submission_id: int, route: str) -> dict:
     s = get_session(db, session_id)
     rep = res.canonical
@@ -451,6 +532,7 @@ def accept(db: Database, session_id: int, res: ValidationResult, submission_id: 
     provisional = route != "validated"
     stored, pending, skipped_err = 0, 0, []
     affected = set(session_los)
+    new_brief = _template_no(latest_prompt(db, session_id)) >= 2
     with db.tx(db.student):
         db.student.execute(
             "INSERT INTO accepted_reports(session_id, submission_id, canonical_json, provider, model, acceptance_route, accepted_at) "
@@ -474,6 +556,8 @@ def accept(db: Database, session_id: int, res: ValidationResult, submission_id: 
                 authoritative, why = repository.is_authoritative(db, it["question_key"], it["lo_code"])
                 bloom = repository.verified_bloom(db, it["question_key"], it["lo_code"])
                 basis = "verified_mapping" if bloom else "none"
+            elif new_brief and generated_counts(it, flags):
+                authoritative = True
             common = dict(session_id=session_id, lo_id=lo_id, lo_code_reported=it.get("lo_code"),
                           report_item_id=it.get("item_id"), purpose=it.get("purpose"), fresh=_b(it.get("fresh")),
                           unfamiliar_context=int(bool(it.get("unfamiliar_context"))), support_level=it.get("support_level"),

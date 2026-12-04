@@ -1,4 +1,4 @@
-# Kagay Jr - version 0.16.5
+# Kagay Jr - version 0.16.6
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -173,6 +173,7 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.16.6** - Engine v2 lesson brief (`prompt-templates/2`): repository = context, tutor writes every question new (`_rules`, `REMINDER`), teaching methods + adaptive Bloom ladder (`TEACHING_METHODS`, `BLOOM_LADDER`), textbook/workbook scope + stretch last (`_scope_lines`, `sessions.BOOK_TYPES`), strand position and last session in layer 6, `repository.bundle_mark_schemes` (all rows) + `item_assets_for`; reports gain `modelled_on` / `tutor_mark_scheme` / `stretch`, `reports.copied_from` + repository-origin flag for template-2 sessions, `sessions.generated_counts`. Tests `tests/test_engine_v2.py`.
 - **0.16.5** - Viewer finds the page in the file when `page_ref` is the book's printed number: `studio_api.find_pages` (item text match on page_texts/passages, then printed page numbers / offset, then the raw number).
 - **0.16.4** - `list_sources` counts pages read by text recognition (`_add_read_pages`); `workflow.all_steps` counts older paste runs (`paste`, `paste:pA-B`) as AI done; Repository cards built in batches (`_card_batch`); no refresh of the hidden Overview behind the Cockpit; slow bridge actions logged; `duplicates.similar_pairs` (shared-hash filter, same results) + Studio pair cache; pipeline counts in SQL; Curriculum viewer (`studio_api.link_view` / `page_image`, bridge `studio_link` / `studio_page`). Tests `tests/test_v0164.py`.
 - **0.16.3** - Studio command center: `app/web/studio.html/.css/.js` (Cockpit, Triage, Vault, Curriculum, pipeline strip, A/R/C/S keys), data from `app/ui/studio_api.py`, bridge actions `studio_*` in `webshell.py`; classic pages open below the header via `_WebCentral(top=STUDIO_HEADER)`. Smoke test `tests/studio_smoke.py`.

@@ -478,9 +478,9 @@ class ObjectiveDialog(QDialog):
         items = repository.items_for_lo(db, self.ctx.settings, o["lo_code"])
         qs = [i for i in items if i["item_type"] == "question"]
         if not qs:
-            v.addWidget(banner("<b>Resource gap:</b> no usable repository questions are mapped to this objective. Sessions "
-                               "will ask the AI tutor for clearly labelled AI-generated practice, which cannot confirm "
-                               "mastery until reviewed.", "warn",
+            v.addWidget(banner("<b>Resource gap:</b> no example questions are linked to this objective. The AI tutor "
+                               "writes new questions in every lesson; examples show it the Cambridge style and marking.",
+                               "warn",
                                button("Flag for repository review", None, self._flag_gap)))
         rt = Table(["Key", "Type", "Text", "Item status", "Mapping", "Source"], stretch=2)
         rt.fill([[i["item_key"], i["item_type"], (i["body_text"] or "")[:160], i["review_status"], i["mapping_status"],
@@ -548,7 +548,7 @@ class ObjectiveDialog(QDialog):
 
     def _flag_gap(self):
         repository.flag(self.ctx.db, "missing_source", "objective", self.o["lo_code"], None,
-                        f"No usable repository questions for {self.o['lo_code']}.", "medium")
+                        f"No example questions linked to {self.o['lo_code']}.", "medium")
         info(self, "Flagged", "Added to the repository error log for review.")
 
     def _flag_item(self, table):
@@ -969,8 +969,8 @@ class SessionPage(Page):
         qs = repository.items_for_lo(self.ctx.db, self.ctx.settings, o["lo_code"], ("question",))
         if not qs:
             self.gap_box.addWidget(banner(
-                f"No repository questions are mapped to {o['lo_code']} yet. The AI tutor will write practice questions "
-                "labelled 'AI-generated'; they count towards mastery only after you review them.", "info"))
+                f"No example questions are linked to {o['lo_code']} yet. The AI tutor still writes new questions, but "
+                "without examples it has less to go on for the Cambridge style.", "info"))
         prereqs = repository.prerequisites_for(self.ctx.db, o["lo_code"], verified_only=True)
         weak = []
         for p in prereqs:
@@ -1181,7 +1181,7 @@ class SessionPage(Page):
         self.open_btn.setText(f"Copy prompt && open {pname}")
         self.prompt_text.setPlainText(self.build.text)
         nq = sum(1 for i in self.build.included if i["kind"] == "repository question")
-        self.prompt_meta.setText(f"{self.build.chars:,} characters - {nq} repository question(s) - template "
+        self.prompt_meta.setText(f"{self.build.chars:,} characters - {nq} example question(s) as context - template "
                                  f"{self.build.template_version}. The exact prompt is saved with the session.")
         self._show_pack_status()
         self.included.clear()

@@ -89,6 +89,9 @@ MATH_ITEM = [
     f("proposed_bloom", "enum", required=False, enum=BLOOM),
     f("uncertain", "bool"),
     f("uncertainty_reason", "text", required=False),
+    f("modelled_on", "list_str", required=False, help="Keys of the example questions this one was modelled on"),
+    f("tutor_mark_scheme", "text", required=False, help="The mark points the tutor wrote and marked against"),
+    f("stretch", "bool", required=False, help="true for a stretch question beyond the scope of teaching"),
 ]
 
 ENGLISH_CRITERIA = ["task_fulfilment", "organisation_coherence", "vocabulary", "grammar_punctuation",
@@ -113,6 +116,9 @@ ENGLISH_ITEM = [
     f("proposed_bloom", "enum", required=False, enum=BLOOM),
     f("uncertain", "bool"),
     f("uncertainty_reason", "text", required=False),
+    f("modelled_on", "list_str", required=False, help="Keys of the example questions this one was modelled on"),
+    f("tutor_mark_scheme", "text", required=False, help="The mark points the tutor wrote and marked against"),
+    f("stretch", "bool", required=False, help="true for a stretch question beyond the scope of teaching"),
 ]
 VOCAB = [f("term", "str"), f("lo_code", "str", required=False), f("evidence", "text"),
          f("status", "enum", enum=["introduced", "demonstrated"])]
@@ -141,6 +147,9 @@ SCIENCE_ITEM = [
     f("proposed_bloom", "enum", required=False, enum=BLOOM),
     f("uncertain", "bool"),
     f("uncertainty_reason", "text", required=False),
+    f("modelled_on", "list_str", required=False, help="Keys of the example questions this one was modelled on"),
+    f("tutor_mark_scheme", "text", required=False, help="The mark points the tutor wrote and marked against"),
+    f("stretch", "bool", required=False, help="true for a stretch question beyond the scope of teaching"),
 ]
 
 ITEM_SCHEMAS = {"MATH": MATH_ITEM, "ENG": ENGLISH_ITEM, "SCI": SCIENCE_ITEM}
@@ -151,8 +160,10 @@ def schema_example(subject: str, provider: str, session_ref: str, session_type: 
     """Example report used inside prompts; shows every field with allowed values."""
     lo = lo_codes[0] if lo_codes else "<objective code>"
     if subject == "MATH":
-        item = {"item_id": "Q1", "lo_code": lo, "origin": "repository|ai_generated",
-                "question_key": "<repository key or null>", "question_text": "<exact question>",
+        item = {"item_id": "Q1", "lo_code": lo, "origin": "ai_generated",
+                "question_key": None, "question_text": "<exact question you asked>",
+                "modelled_on": ["<example key>"], "tutor_mark_scheme": "<your mark points, e.g. M1 ... A1 ...>",
+                "stretch": False,
                 "purpose": "|".join(PURPOSES), "fresh": True, "unfamiliar_context": False,
                 "student_answer": "<student's final answer verbatim>", "student_working": "<working verbatim or null>",
                 "answer_correct": True, "working_valid": True,
@@ -166,7 +177,8 @@ def schema_example(subject: str, provider: str, session_ref: str, session_type: 
         item = {"item_id": "T1", "lo_code": lo,
                 "task_type": "reading_comprehension|inference|writing|vocabulary|grammar|language_analysis|other",
                 "purpose": "|".join(PURPOSES), "fresh": True, "passage_reused": False, "unfamiliar_context": False,
-                "generated_text": "<the exact passage or task text you wrote>",
+                "generated_text": "<the exact passage (with its line numbers) or task text you wrote>",
+                "modelled_on": ["<example key>"], "tutor_mark_scheme": "<your marking points>", "stretch": False,
                 "task_instructions": "<instructions given to the student>",
                 "student_response": "<student's response verbatim>",
                 "criteria": [{"criterion": "|".join(ENGLISH_CRITERIA), "marks_awarded": 2, "marks_available": 3,
@@ -175,8 +187,9 @@ def schema_example(subject: str, provider: str, session_ref: str, session_type: 
                 "alignment_explanation": "<how this task addressed the objective and constraints>",
                 "proposed_bloom": "analyse", "uncertain": False, "uncertainty_reason": None}
     else:
-        item = {"item_id": "Q1", "lo_code": lo, "origin": "repository|ai_generated",
-                "question_key": "<repository key or null>", "question_text": "<exact question>",
+        item = {"item_id": "Q1", "lo_code": lo, "origin": "ai_generated",
+                "question_key": None, "question_text": "<exact question you asked>",
+                "modelled_on": ["<example key>"], "tutor_mark_scheme": "<your mark points>", "stretch": False,
                 "purpose": "|".join(PURPOSES), "fresh": True, "unfamiliar_context": False,
                 "student_response": "<verbatim>", "claim": "<student's claim>",
                 "reasoning_evidence": "<reasoning/evidence used>", "method_elements": "<variables, fair test, etc. or null>",
@@ -303,6 +316,7 @@ class SessionContext:
     offered_item_keys: set[str]
     repo_item_lookup: callable          # item_key -> dict | None
     activity_ids: set[str]
+    new_questions_only: bool = False    # v0.16.6: the prompt said "new questions only" (template 2 and later)
 
 
 def _coerce(value, spec, path, issues: list[Issue]):
@@ -406,6 +420,48 @@ def _marks_ok(awarded, available, path, issues: list[Issue]) -> bool:
     return True
 
 
+COPY_LIMIT = 0.6        # share of a question's 5-word runs found in one example: above this it is a copy
+
+
+def _runs(text: str, n: int = 5) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    return {" ".join(words[i:i + n]) for i in range(max(0, len(words) - n + 1))}
+
+
+def copied_from(question: str, examples: dict[str, str]) -> tuple[str, float] | None:
+    """v0.16.6: the example a question was copied from (most of its wording found there), or None."""
+    q = _runs(question)
+    if len(q) < 3:
+        return None
+    best = None
+    for key, text in examples.items():
+        share = len(q & _runs(text)) / len(q)
+        if share >= COPY_LIMIT and (best is None or share > best[1]):
+            best = (key, share)
+    return best
+
+
+def _check_new_question(it: dict, ctx: SessionContext, path: str, issues: list, flags: list) -> None:
+    """Students only ever get new questions (user's rule, 3 Dec). A real repository question, or one copied from
+    an example, is sent to Review instead of counting."""
+    if it.get("origin") == "repository":
+        flags.append("a real repository question was given to the student (lessons must use new questions)")
+        issues.append(Issue("flag", f"{path}.origin", "a real repository question was used; the brief asked for new "
+                                                      "questions only"))
+        return
+    text = it.get("question_text") or it.get("task_instructions") or ""
+    examples = {}
+    for key in ctx.offered_item_keys:
+        ex = ctx.repo_item_lookup(key)
+        if ex and ex.get("body_text") and ex.get("item_type") in ("question", "passage", None):
+            examples[key] = ex["body_text"]
+    hit = copied_from(text, examples)
+    if hit:
+        flags.append(f"question copied from example {hit[0]} ({hit[1]:.0%} the same wording)")
+        issues.append(Issue("flag", f"{path}.question_text", f"this question copies example {hit[0]} "
+                                                             f"({hit[1]:.0%} of its wording)"))
+
+
 def validate(data: dict, ctx: SessionContext, parse_notes: list[str] | None = None) -> ValidationResult:
     res = ValidationResult()
     issues = res.issues
@@ -465,6 +521,8 @@ def validate(data: dict, ctx: SessionContext, parse_notes: list[str] | None = No
         elif code and code not in ctx.session_lo_codes:
             flags.append("objective attribution outside this session's plan")
             issues.append(Issue("flag", f"{path}.lo_code", f"'{code}' was not planned for this session; attribution needs review"))
+        if ctx.new_questions_only:
+            _check_new_question(it, ctx, path, issues, flags)
         if it.get("origin") == "repository":
             key = it.get("question_key")
             if key:

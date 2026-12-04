@@ -96,13 +96,19 @@ def sample_report(db: Database, session_id: int, quality: str = "good") -> str:
     purpose = "assessment" if s["session_type"] in ("tutoring", "reassessment", "practice") else (
         "retrieval" if s["session_type"] == "retrieval" else "diagnostic")
     if s["subject_code"] == "MATH":
-        for n, key in enumerate(offered[:3] or [None, None], start=1):
+        # v0.16.6: like the new brief asks - the tutor's own questions, modelled on the examples offered
+        examples = [k for k in offered if (repository.get_item(db, item_key=k) or {}).get("item_type") == "question"]
+        for n in range(1, 4 if examples else 3):
+            key = examples[(n - 1) % len(examples)] if examples else None
             item = repository.get_item(db, item_key=key) if key else None
             mm = item["max_marks"] if item and item.get("max_marks") else 2
-            items.append({"item_id": f"Q{n}", "lo_code": lo, "origin": "repository" if key else "ai_generated",
-                          "question_key": key, "question_text": item["body_text"] if item else f"Demo generated question {n}",
+            items.append({"item_id": f"Q{n}", "lo_code": lo, "origin": "ai_generated", "question_key": None,
+                          "question_text": f"Demo question {n} written by the tutor for {s['session_ref']} "
+                                           "(new numbers and context)",
+                          "modelled_on": [key] if key else [], "tutor_mark_scheme": f"M{mm - 1} method, A1 answer",
+                          "stretch": False,
                           "purpose": purpose, "fresh": True, "unfamiliar_context": n == 2,
-                          "student_answer": item["answer_text"] if (item and good) else "wrong answer",
+                          "student_answer": "the correct answer" if good else "wrong answer",
                           "student_working": "Shown step by step", "answer_correct": good, "working_valid": good,
                           "method_marks_awarded": (mm - 1) if good else 0, "method_marks_available": mm - 1,
                           "answer_marks_awarded": 1 if good else 0, "answer_marks_available": 1,
@@ -123,10 +129,12 @@ def sample_report(db: Database, session_id: int, quality: str = "good") -> str:
                       "support_level": "independent", "alignment_explanation": "Inference of viewpoint from evidence.",
                       "proposed_bloom": "analyse", "uncertain": False, "uncertainty_reason": None})
     else:
-        key = offered[0] if offered else None
-        item = repository.get_item(db, item_key=key) if key else None
-        items.append({"item_id": "Q1", "lo_code": lo, "origin": "repository" if key else "ai_generated",
-                      "question_key": key, "question_text": item["body_text"] if item else "Demo generated question",
+        key = next((k for k in offered if (repository.get_item(db, item_key=k) or {}).get("item_type") == "question"),
+                   None)
+        items.append({"item_id": "Q1", "lo_code": lo, "origin": "ai_generated", "question_key": None,
+                      "question_text": "A cyclist travels 1200 m in 240 s. Work out the average speed. (new demo question)",
+                      "modelled_on": [key] if key else [], "tutor_mark_scheme": "B1 1200/240, B1 5 m/s",
+                      "stretch": False,
                       "purpose": purpose, "fresh": True, "unfamiliar_context": True,
                       "student_response": "Speed = 1200 / 240 = 5 m/s", "claim": None, "reasoning_evidence": None,
                       "method_elements": None, "units_correct": good,

@@ -77,7 +77,8 @@ def test_1b_delete_keeps_student_history(env):
     before = curriculum.objective(db, lo_code="DEMO-M1.1")
     src = repository.list_sources(db)[0]       # demo question set used in the session
     usage = repository.source_usage(db, src["source_id"])
-    assert usage["evidence_uses"] == 3 and usage["sessions"] == 1
+    # v0.16.6: the session used the source as context (examples), not as questions
+    assert usage["evidence_uses"] == 0 and usage["sessions"] >= 1
     repository.delete_source(db, paths, src["source_id"], reason="test")
     from app.core import scoring
     scoring.recompute_all(db, curriculum.get_student(db)["student_id"])

@@ -18,12 +18,28 @@ from app import edition as _edition
 # v0.11.0: two products from one code base; v0.16.0 names: Kagay Jr (Student) and Kagay Jr Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.16.5"
+APP_VERSION = "0.16.6"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.16.6": [
+        "New lesson brief. Past papers, worksheets and textbooks are now context for the AI tutor, never questions "
+        "for the student: the tutor writes every question new, modelled on the examples, and solves it before "
+        "asking it.",
+        "The brief now teaches how to teach: Socratic questioning, inquiry, worked examples with fading, "
+        "self-explanation, error analysis and retrieval, and an adaptive Bloom ladder (when to move up, stay or "
+        "go down a level).",
+        "Scope comes from the textbook and workbook content linked to the objective; stretch work comes only at the "
+        "end, after the in-scope check is passed, and takes at most about a fifth of the lesson.",
+        "Only the learner's records for the objective being taught and its direct prerequisites go into the brief.",
+        "Complete mark schemes (every row), extracted diagrams and tables, and the Cambridge mark-scheme "
+        "conventions are included. English passages are always newly written, with numbered lines.",
+        "Reports: a real past-paper question, or a question copied from an example, is sent to Review instead of "
+        "counting. A new question counts when the tutor recorded the mark scheme it marked against and nothing "
+        "was flagged.",
+    ],
     "0.16.5": [
         "Curriculum viewer: the page now shows also when the AI wrote the number printed in the book (for example "
         "p. 21 in a 20-page chapter file). The app finds the right page by the item's own words, or by the page "
@@ -372,7 +388,7 @@ WHATS_NEW = {
     "0.1.0": ["First release."],
 }
 
-PROMPT_TEMPLATE_VERSION = "prompt-templates/1"
+PROMPT_TEMPLATE_VERSION = "prompt-templates/2"
 REPORT_SCHEMA_VERSION = "s9-report/1"
 PARSER_VERSION = "report-parser/1"
 MASTERY_RULE_VERSION = "mastery-rule/1"
