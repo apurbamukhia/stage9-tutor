@@ -28,8 +28,13 @@ WHATS_NEW = {
         "Scanned PDFs no longer stay at \"0/3 pages\": pages read by text recognition now count as pages with text.",
         "Documents whose AI answer was pasted (for the whole document or a page range) now show the AI step as done. "
         "Before, they could stay \"pending\" however often the answer was pasted.",
+        "Much faster Cockpit and Triage: the duplicate check no longer compares every document with every other one "
+        "each time (about 9 s with 600 documents, now well under a second, and instant until something changes).",
         "Faster: Library > Repository builds its cards in small batches, and Studio no longer refreshes a hidden "
         "screen after every change. Slow screen actions are written to the log.",
+        "Curriculum: click any linked item of a syllabus point to see exactly what it is - the text the AI took, the "
+        "answer or linked mark scheme, why it is linked, and the page(s) of the original it comes from (only those "
+        "pages, not the whole PDF).",
     ],
     "0.16.3": [
         "Kagay Jr Studio has a new look: a dark command center with four tabs - Cockpit, Triage, Vault and "

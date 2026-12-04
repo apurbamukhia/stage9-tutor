@@ -37,6 +37,7 @@ function setTabs() {
 }
 async function show(view, opts = {}) {
   S.view = view;
+  if ($("#viewer")) $("#viewer").classList.add("hidden");
   if (S.legacy) { S.legacy = null; await api("studio_home"); }
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("hidden", v.id !== view));
   setTabs();
@@ -285,6 +286,7 @@ async function decide(action) {
   } finally { S.busy = false; }
 }
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("#viewer") && !$("#viewer").classList.contains("hidden")) { $("#viewer").classList.add("hidden"); return; }
   if (S.view !== "triage" || S.legacy || !S.detail) return;
   if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
   if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -390,15 +392,45 @@ async function loadCurriculum(code) {
 async function openPoint(code) {
   const d = await api("studio_point", { code }); if (!d || d.gone) return;
   const dr = $("#pdrawer"); if (!dr) return;
-  const links = d.links.length ? d.links.map((x) => `<div class="li"><span><span class="faint">${esc(x.kind)}</span><br>${esc(x.doc)}${x.page ? ` · p. ${esc(x.page)}` : ""} · <b>${esc(x.what)}</b></span>
-      <span style="text-align:right">${x.ms === true ? badge("emerald", "MS", false) : x.ms === false ? badge("coral", "no MS", false) : ""}<br><span class="faint" style="font-size:10px">${x.checked ? "checked" : "AI only"}</span></span></div>`).join("")
+  S.pcode = d.code;
+  const order = ["Textbook", "Workbook / worksheet", "Past / sample papers", "Other"];
+  const kinds = order.filter((k) => d.links.some((x) => x.kind === k)).concat([...new Set(d.links.map((x) => x.kind))].filter((k) => !order.includes(k)));
+  const links = d.links.length ? kinds.map((k) => { const xs = d.links.filter((x) => x.kind === k);
+    return `<div class="lgroup"><span class="cap" style="font-size:10px">${esc(k)} (${xs.length})</span>${xs.map((x) => `<button class="li link" data-link="${esc(x.key)}" title="See exactly what this is and the page it comes from">
+      <span>${esc(x.doc)}${x.page ? ` · p. ${esc(x.page)}` : ""}<br><b>${esc(x.what)}</b></span>
+      <span style="text-align:right;white-space:nowrap">${x.ms === true ? badge("emerald", "MS", false) : x.ms === false ? badge("coral", "no MS", false) : ""}<br><span class="faint" style="font-size:10px">${x.checked ? "checked" : "AI only"} · View ›</span></span></button>`).join("")}</div>`; }).join("")
     : `<span class="muted">Nothing linked yet.</span>`;
   dr.innerHTML = `<div class="dh"><span class="cap">Syllabus point</span><button class="iconbtn" data-act="close-pdrawer">✕</button></div>
     <div class="db scroll"><div><span class="mono" style="font-weight:600;color:var(--gold)">${esc(d.code)}</span> ${stateBadge(d.state)}
       <div style="font-size:13px;margin-top:6px;line-height:1.5;user-select:text">${esc(d.text)}</div><div class="faint" style="font-size:11px;margin-top:4px">${esc(d.strand)}</div></div>
       ${d.gaps.length ? `<div class="quote" style="color:#F87171">${esc(d.gaps.join(" · "))}</div>` : ""}
-      <div class="list"><span class="cap" style="font-size:10px">Linked content (${d.links.length})</span>${links}</div></div>`;
+      <div class="list"><span class="cap" style="font-size:10px">Linked content (${d.links.length}) - click one to see it</span>${links}</div></div>`;
   dr.classList.remove("hidden");
+}
+
+// ------------------------------------------------------------------ viewer (v0.16.4): exactly what is linked
+async function openLink(key) {
+  const d = await api("studio_link", { key, code: S.pcode || null }); if (!d || d.gone) return;
+  let v = $("#viewer");
+  if (!v) { v = document.createElement("div"); v.id = "viewer"; v.className = "viewer"; document.body.appendChild(v); }
+  const L = d.link;
+  const block = (cap, text) => text ? `<div class="quote"><span class="cap">${cap}</span><div class="vtext">${esc(text)}</div></div>` : "";
+  v.innerHTML = `<div class="vh"><div><span class="cap">${esc(d.kind)}</span><div style="font-weight:600;font-size:14px">${esc(d.doc)}</div>
+      <div class="faint" style="font-size:11px">${esc(d.type)}${d.label ? ` ${esc(d.label)}` : ""} · ${d.page_ref ? `page ${esc(d.page_ref)}` : "no page recorded"} · ${esc(d.status)}${d.confidence ? ` · AI confidence ${esc(d.confidence)}` : ""} · <span class="mono">${esc(d.key)}</span></div></div>
+      <div style="display:flex;gap:8px"><button class="btn" data-act="open-doc" data-sid="${d.source_id}">Open whole document</button><button class="iconbtn" data-act="close-viewer">✕</button></div></div>
+    <div class="vb scroll"><div class="vside">
+      ${block("Text the AI took from the page", d.text)}${block("Answer", d.answer)}
+      ${d.ms ? block(`Linked mark scheme${d.ms.page ? ` (p. ${d.ms.page})` : ""}`, [d.ms.text, d.ms.answer].filter(Boolean).join("\n")) : ""}
+      ${L ? `<div class="quote"><span class="cap">Why it is linked to ${esc(S.pcode || "")}</span><div class="vtext">${esc(L.rationale || "No reason recorded.")}</div>
+        <div class="faint" style="font-size:11px;margin-top:6px">${L.source_evidence ? `Evidence: ${esc(L.source_evidence)} · ` : ""}Bloom: ${esc(L.bloom_level || "not set")} · link ${esc(L.status)}${L.confidence ? ` · ${esc(L.confidence)}` : ""}</div></div>` : ""}
+    </div><div class="vpages">${d.why ? `<div class="more-note">${esc(d.why)}</div>`
+      : d.pages.map((p) => `<figure class="vpage" id="vp-${p}"><figcaption>Page ${p}</figcaption><div class="vload">Loading page ${p}…</div></figure>`).join("")}</div></div>`;
+  v.classList.remove("hidden");
+  for (const p of d.pages) {                 // one page at a time, so the text shows straight away
+    const r = await api("studio_page", { key, page: p });
+    const fig = document.getElementById(`vp-${p}`); if (!fig || !r) continue;
+    fig.querySelector(".vload").outerHTML = r.src ? `<img alt="Page ${p}" src="${r.src}">` : `<div class="more-note">${esc(r.error || "")}</div>`;
+  }
 }
 
 // ------------------------------------------------------------------ menus
@@ -425,6 +457,9 @@ document.addEventListener("click", async (e) => {
   if (ds.go) { show(ds.go, { filter: ds.filter, mode: ds.mode, subject: ds.subject, code: ds.code }); return; }
   if (ds.act === "run-ai") { api("studio_run_ai", {}); return; }
   if (ds.act === "close-drawer") { $("#drawer").classList.add("hidden"); return; }
+  if (ds.link) { openLink(ds.link); return; }
+  if (ds.act === "close-viewer") { $("#viewer").classList.add("hidden"); return; }
+  if (ds.act === "open-doc") { api("studio_open_original", { source_id: Number(ds.sid) }); return; }
   if (ds.act === "close-pdrawer") { $("#pdrawer").classList.add("hidden"); return; }
   if (ds.tfilter) { S.tfilter = ds.tfilter; S.sel = null; renderTriage(); return; }
   if (ds.sel) { S.sel = ds.sel; document.querySelectorAll(".qi").forEach((q) => q.classList.toggle("on", q.dataset.sel === ds.sel)); loadDetail(); return; }

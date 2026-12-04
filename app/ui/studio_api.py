@@ -22,10 +22,30 @@ def _active_sources(db) -> list[dict]:
     return repository.list_sources(db, None, None, None, "active", None)
 
 
+_PAIRS_CACHE: dict = {}
+
+
+def _pairs_key(db) -> tuple:
+    """Changes whenever anything find_pairs looks at changes (documents, files, fingerprints, work, decisions)."""
+    q = db.repo.execute
+    return (id(db.repo),
+            tuple(q("SELECT COUNT(*), MAX(updated_at) FROM sources").fetchone()),
+            tuple(q("SELECT COUNT(*), MAX(revision_id), SUM(is_current) FROM source_revisions").fetchone()),
+            tuple(q("SELECT COUNT(*), MAX(created_at) FROM doc_fingerprints").fetchone()),
+            tuple(q("SELECT COUNT(*), MAX(item_id) FROM content_items").fetchone()),
+            tuple(q("SELECT COUNT(*) FROM import_runs").fetchone()),
+            tuple(q("SELECT COUNT(*), MAX(decision_id) FROM decisions").fetchone()))
+
+
 def _pairs(db) -> list:
+    """v0.16.4: duplicate pairs are worked out once and reused until the library changes (opening the Cockpit
+    or Triage used to compare every document with every other one each time)."""
     from app.core import duplicates
     try:
-        return duplicates.find_pairs(db)
+        key = _pairs_key(db)
+        if _PAIRS_CACHE.get("key") != key:
+            _PAIRS_CACHE.update(key=key, pairs=duplicates.find_pairs(db))
+        return _PAIRS_CACHE["pairs"]
     except Exception:  # noqa: BLE001 - a broken pair must not hide the whole screen
         return []
 
@@ -43,15 +63,21 @@ def pipeline(ctx) -> dict:
     srcs = _active_sources(db)
     steps = _steps(db)
     ai = [steps.get(s["source_id"], {}).get("ai", {}).get("state") for s in srcs]
-    queue = repository.verification_queue(db)
+    q = db.repo.execute                     # v0.16.4: counted in SQL; the full queue is only built for Triage
+    items = q("SELECT COUNT(*), COALESCE(SUM(extraction_uncertain != 0), 0) FROM content_items WHERE is_current=1 "
+              "AND review_status IN ('unverified','usable') AND item_type != 'passage'").fetchone()
+    maps = q("SELECT COUNT(*), COALESCE(SUM(m.confidence IS NOT 'high'), 0) FROM item_mappings m LEFT JOIN content_items i "
+             "ON i.item_key=m.item_key AND i.is_current=1 WHERE m.status='proposed'").fetchone()
+    pre = q("SELECT COUNT(*), COALESCE(SUM(source_evidence IS NULL OR source_evidence=''), 0) FROM lo_prerequisites "
+            "WHERE status='proposed'").fetchone()
     return {
         "docs": len(srcs),
         "ai_pending": sum(1 for a in ai if a in ("pending", "partly")),
         "ai_done": sum(1 for a in ai if a == "done"),
         "ai_total": sum(1 for a in ai if a != "no_text"),
         "no_text": sum(1 for a in ai if a == "no_text"),
-        "verify": len(queue),
-        "low_confidence": sum(1 for q in queue if q.get("uncertain")),
+        "verify": items[0] + maps[0] + pre[0],
+        "low_confidence": items[1] + maps[1] + pre[1],
         "duplicates": len(_pairs(db)),
         "knowledge": _knowledge(db),
     }
@@ -283,3 +309,103 @@ def point(ctx, code: str) -> dict:
                        "what": x.label, "checked": x.checked, "key": x.item_key,
                        "ms": (x.has_mark_scheme if (x.kind == "paper" and x.item_type == "question") else None)}
                       for x in card.links], "subject": subj}
+
+
+# ------------------------------------------------------------------------------------------ viewer
+VIEW_MAX_PAGES = 4                 # pages shown for one item; the AI's page reference rarely spans more
+
+
+def link_view(ctx, key: str, code: str | None = None) -> dict:
+    """v0.16.4: exactly what is linked - the item's own text, its answer / linked mark scheme, how it is linked
+    to the syllabus point, and which pages of the original it comes from (the page pictures are fetched one by
+    one with page_image, so the drawer opens at once)."""
+    from app.core.attachments import parse_pages
+    db = ctx.db
+    it = repository.get_item(db, item_key=key)
+    if not it:
+        return {"gone": True}
+    src = db.repo.execute(
+        "SELECT s.title, s.source_key, s.subject_code, s.source_type, s.resource_role, v.stored_path, v.file_hash, "
+        "v.original_filename, v.page_count FROM sources s LEFT JOIN source_revisions v ON v.source_id=s.source_id "
+        "AND v.is_current=1 WHERE s.source_id=?", (it["source_id"],)).fetchone()
+    src = dict(src) if src else {}
+    link = None
+    if code:
+        r = db.repo.execute("SELECT status, bloom_level, rationale, source_evidence, confidence FROM item_mappings "
+                            "WHERE item_key=? AND lo_code=? ORDER BY mapping_id DESC LIMIT 1", (key, code)).fetchone()
+        link = dict(r) if r else None
+    ms = None
+    if it.get("item_type") == "question":
+        try:
+            m = repository.linked_mark_scheme(db, it)
+        except Exception:  # noqa: BLE001
+            m = None
+        if m:
+            ms = {"key": m.get("item_key"), "text": m.get("body_text") or "", "answer": m.get("answer_text") or "",
+                  "page": m.get("page_ref") or ""}
+    pages = parse_pages(it.get("page_ref"))[:VIEW_MAX_PAGES]
+    why = ""
+    f = _item_file(ctx, it)
+    if not pages:
+        why = "The AI did not record a page for this item." if not it.get("page_ref") else \
+            f"The page reference \"{it.get('page_ref')}\" is not a page number."
+    elif f is None:
+        why = "The original file is not on this computer (or in the shared folder)."
+    elif f.suffix.lower() != ".pdf":
+        why = f"The original is a {f.suffix.lstrip('.').upper()} file, so pages cannot be shown."
+    return {"key": key, "type": (it.get("item_type") or "").replace("_", " "),
+            "label": f"{it.get('question_label') or ''}{it.get('subpart_label') or ''}",
+            "text": it.get("body_text") or "", "answer": it.get("answer_text") or "",
+            "marks": it.get("marks_available"), "status": it.get("review_status") or "",
+            "confidence": it.get("extraction_confidence") or "", "page_ref": it.get("page_ref") or "",
+            "doc": src.get("title") or "", "doc_key": src.get("source_key") or "",
+            "kind": coverage.KIND_NAMES[coverage.kind_of(src.get("source_type"), src.get("resource_role"))]
+            if src else "", "source_id": it["source_id"],
+            "link": link, "ms": ms, "pages": [] if why else pages, "why": why}
+
+
+def _item_file(ctx, it: dict):
+    """The original file an item was taken from: its own revision's file, else the document's current one."""
+    from app.core.attachments import locate_original
+    for sql, arg in (("SELECT stored_path, file_hash FROM source_revisions WHERE revision_id=?", it.get("revision_id")),
+                     ("SELECT stored_path, file_hash FROM source_revisions WHERE source_id=? AND is_current=1",
+                      it.get("source_id"))):
+        if arg is None:
+            continue
+        r = ctx.db.repo.execute(sql, (arg,)).fetchone()
+        if r:
+            f = locate_original(ctx.paths, r["stored_path"], r["file_hash"], ctx.db, getattr(ctx, "settings", None))
+            if f is not None:
+                return f
+    return None
+
+
+def page_image(ctx, key: str, page: int, max_side: int = 1500) -> dict:
+    """One page of an item's original PDF as a JPEG data URL (only that page, never the whole file)."""
+    import base64
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+    from app.knowledge import pages as pdfpages
+    it = repository.get_item(ctx.db, item_key=key)
+    if not it:
+        return {"error": "Item not found."}
+    f = _item_file(ctx, it)
+    if f is None or f.suffix.lower() != ".pdf":
+        return {"error": "The original PDF is not on this computer."}
+    rd = pdfpages.PdfRenderer(f)
+    try:
+        if not rd.ok:
+            return {"error": "The original PDF could not be opened."}
+        if not 1 <= int(page) <= rd.page_count:
+            return {"error": f"Page {page} is beyond the end of the file ({rd.page_count} pages)."}
+        img = rd.render(int(page) - 1, max_side=max_side)
+        if img is None:
+            return {"error": f"Page {page} could not be drawn."}
+        buf = QByteArray()
+        dev = QBuffer(buf)
+        dev.open(QIODevice.WriteOnly)
+        img.convertToFormat(img.Format.Format_RGB888).save(dev, "JPG", 82)
+        dev.close()
+        return {"page": int(page), "of": rd.page_count,
+                "src": "data:image/jpeg;base64," + base64.b64encode(bytes(buf.data())).decode("ascii")}
+    finally:
+        rd.close()

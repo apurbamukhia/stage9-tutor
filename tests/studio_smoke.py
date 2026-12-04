@@ -129,6 +129,20 @@ js("document.querySelector('[data-point]').click()")
 check(until(lambda: js("!document.querySelector('#pdrawer').classList.contains('hidden')")), "a syllabus point opens its links")
 shot("04-curriculum")
 
+from app.ui import studio_api  # noqa: E402
+linked = next((p.lo_code for t in __import__("app.core.coverage", fromlist=["x"]).overview(db) for p in t.points if p.links), None)
+check(linked is not None, "demo has a syllabus point with linked content")
+js(f"openPoint({linked!r})")
+check(until(lambda: js("document.querySelectorAll('#pdrawer [data-link]').length") > 0), "linked content can be clicked")
+js("document.querySelector('#pdrawer [data-link]').click()")
+check(until(lambda: js("!!document.querySelector('#viewer') && !document.querySelector('#viewer').classList.contains('hidden')")),
+      "the viewer opens")
+check(until(lambda: js("document.querySelector('#viewer .vtext') && document.querySelector('#viewer .vtext').textContent.length") > 0),
+      "the viewer shows the item's own text")
+shot("04b-viewer")
+js("document.querySelector('[data-act=close-viewer]').click()")
+check(until(lambda: js("document.querySelector('#viewer').classList.contains('hidden')")), "the viewer closes")
+
 js("document.querySelector('#settings-btn').click()")
 check(until(lambda: win._right.isVisible() and win.current == "settings"), "Settings opens under the header")
 check(win._right.geometry().top() >= webshell.STUDIO_HEADER - 1, "classic pages sit below the header")

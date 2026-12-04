@@ -94,3 +94,29 @@ def test_pasted_page_range_counts_as_that_part(env):
     ai = workflow.all_steps(db)[sid]["ai"]
     assert ai["parts_done"] == 1
     assert ai["state"] == ("done" if len(parts) == 1 else "partly")
+
+
+def test_viewer_shows_only_the_item_pages(env):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from app.ui import studio_api
+    db, paths, settings, tmp = env
+    src = _scan(env, "book.pdf", pages=5)
+    codes = sorted(o["lo_code"] for o in curriculum.objectives(db))
+    items = [{"item_type": "explanation", "body_text": "Adding fractions with the same denominator.", "page_ref": "3-4",
+              "confidence": "high", "objective_mappings": [{"lo_code": codes[0], "rationale": "teaches it"}]}]
+    repository.apply_proposals(db, settings, src["source_id"], json.dumps({"items": items}), set(codes))
+    key = db.repo.execute("SELECT item_key FROM content_items WHERE source_id=? AND item_type='explanation'",
+                          (src["source_id"],)).fetchone()[0]
+
+    class Ctx:
+        pass
+    ctx = Ctx()
+    ctx.db, ctx.paths, ctx.settings = db, paths, settings
+    v = studio_api.link_view(ctx, key, codes[0])
+    assert v["pages"] == [3, 4] and not v["why"] and "fractions" in v["text"]
+    img = studio_api.page_image(ctx, key, 3)
+    assert img["src"].startswith("data:image/jpeg;base64,") and img["of"] == 5
+    assert "beyond the end" in studio_api.page_image(ctx, key, 9)["error"]

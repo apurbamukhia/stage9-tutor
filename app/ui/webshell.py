@@ -155,6 +155,14 @@ class Bridge(QObject):
         return True
 
     # ------------------------------------------------- v0.16.3: Kagay Jr Studio command center (studio.html)
+    def api_studio_link(self, key, code=None):
+        from app.ui import studio_api
+        return studio_api.link_view(self.ctx, key, code)
+
+    def api_studio_page(self, key, page):
+        from app.ui import studio_api
+        return studio_api.page_image(self.ctx, key, page)
+
     def api_studio_home(self):
         self.window.studio_home()
         return True

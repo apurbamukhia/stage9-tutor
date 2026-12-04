@@ -101,6 +101,38 @@ def _dismissed(db: Database) -> set[str]:
     return {r[0] for r in db.repo.execute("SELECT entity_ref FROM decisions WHERE kind=? AND status='decided'", (KIND,))}
 
 
+def similar_pairs(sigs: list[tuple[int, list[int]]], threshold: float = SIMILAR) -> list[tuple[int, int, float]]:
+    """v0.16.4: documents whose fingerprints say "same text". Comparing every document with every other took
+    seconds with a few hundred documents (and ran each time Studio's Cockpit opened), so only pairs that share
+    enough fingerprint hashes are compared. The filter cannot drop a real match: similarity >= threshold needs
+    at least threshold x min(K, larger sketch) shared hashes."""
+    from app.knowledge import fingerprint as fp
+    sets = [(sid, set(sig)) for sid, sig in sigs if sig]
+    postings: dict[int, list[int]] = {}
+    for i, (_sid, hs) in enumerate(sets):
+        for h in hs:
+            postings.setdefault(h, []).append(i)
+    out = []
+    for i, (x, sx) in enumerate(sets):
+        shared: dict[int, int] = {}
+        for h in sx:
+            for j in postings[h]:
+                if j > i:
+                    shared[j] = shared.get(j, 0) + 1
+        for j, n in shared.items():
+            y, sy = sets[j]
+            if n < threshold * min(fp.K, max(len(sx), len(sy))):
+                continue
+            sim = fp.similarity(sigs_by_set(sx), sigs_by_set(sy))
+            if sim >= threshold:
+                out.append((x, y, sim))
+    return out
+
+
+def sigs_by_set(s: set[int]) -> list[int]:
+    return sorted(s)
+
+
 def find_pairs(db: Database) -> list[Pair]:
     docs = documents(db)
     by_id = {d.source_id: d for d in docs}
@@ -142,12 +174,9 @@ def find_pairs(db: Database) -> list[Pair]:
             "ON v.revision_id=f.revision_id WHERE v.is_current=1 AND f.text_chars > 200")]
     except Exception:  # noqa: BLE001 - no fingerprints yet
         sigs = []
-    for i, (x, sx) in enumerate(sigs):
-        for y, sy in sigs[i + 1:]:
-            if x in by_id and y in by_id:
-                s = fp.similarity(sx, sy)
-                if s >= SIMILAR:
-                    add(by_id[x], by_id[y], "same text", s)
+    for x, y, s in similar_pairs(sigs):
+        if x in by_id and y in by_id:
+            add(by_id[x], by_id[y], "same text", s)
     gone = _dismissed(db)
     pairs = [p for p in found.values() if p.key not in gone]
     order = {"identical file": 0, "same text": 1, "same name": 2}
