@@ -139,19 +139,24 @@ jobs:
           }
           "version=$ver" >> $env:GITHUB_OUTPUT
 
+      # Builds on main are published as a GitHub Release (below), so a second copy here would only use storage.
+      # Other branches keep the installers for one day so they can be tried.
       - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main'
         with:
           name: Stage9Tutor-Windows
           path: |
             dist/installer/*.exe
             dist/installer/*.sha256
           if-no-files-found: error
+          retention-days: 1
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ui-screenshots
           path: build/ui_shots
+          retention-days: 3
 
       - name: Publish release (only for a new version on main)
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

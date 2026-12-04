@@ -54,8 +54,9 @@ It creates a virtual environment, runs all tests, builds the app with PyInstalle
 `dist\installer\Stage9Tutor-Setup-<version>.exe`. The end user does not need Python.
 
 **Option B - GitHub Actions:** push this folder to a GitHub repository. The workflow in
-`.github/workflows/build-windows.yml` runs the tests on Windows and uploads the installer as a
-build artifact (Actions tab -> latest run -> *Stage9Tutor-Windows*).
+`.github/workflows/build-windows.yml` runs the tests on Windows. On `main` a new version is published
+as a GitHub Release (the installers are attached there); other branches upload the installers as a
+build artifact kept for one day (Actions tab -> run -> *Stage9Tutor-Windows*). Screenshots are kept 3 days.
 
 The installer is per-user (no administrator rights). Student data lives in
 `%LOCALAPPDATA%\Stage9Tutor` and survives uninstalling or updating.
