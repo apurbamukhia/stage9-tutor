@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kagay Jr Studio</title>
+<link rel="stylesheet" href="studio.css">
+<script src="qrc:///qtwebchannel/qwebchannel.js"></script>
+</head>
+<body>
+<header id="head">
+  <div class="brand" data-view="cockpit" title="Cockpit">
+    <div class="mark">K</div><span class="name">Kagay Jr Studio</span><span class="stage">Stage 9</span>
+  </div>
+  <nav id="tabs" aria-label="Views">
+    <button class="tab on" data-view="cockpit">Cockpit</button>
+    <button class="tab" data-view="triage">Triage <span id="tab-badge" class="badge coral hidden">0</span></button>
+    <button class="tab" data-view="vault">Vault</button>
+    <button class="tab" data-view="curriculum">Curriculum</button>
+  </nav>
+  <div class="tools">
+    <button class="iconbtn" id="more-btn" title="More tools">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+    </button>
+    <button class="iconbtn" id="settings-btn" title="Settings">
+      <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+    </button>
+  </div>
+</header>
+<div id="pipe"></div>
+<main id="main">
+  <section id="cockpit" class="view"></section>
+  <section id="triage" class="view hidden"></section>
+  <section id="vault" class="view hidden"></section>
+  <section id="curriculum" class="view hidden"></section>
+</main>
+<div id="tip" class="hidden"></div>
+<script src="studio.js"></script>
+</body>
+</html>

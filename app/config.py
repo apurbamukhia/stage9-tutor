@@ -18,12 +18,26 @@ from app import edition as _edition
 # v0.11.0: two products from one code base; v0.16.0 names: Kagay Jr (Student) and Kagay Jr Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.16.2"
+APP_VERSION = "0.16.3"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.16.3": [
+        "Kagay Jr Studio has a new look: a dark command center with four tabs - Cockpit, Triage, Vault and "
+        "Curriculum - and a pipeline strip that shows at a glance how many documents wait for the AI step, "
+        "checking, duplicates or readable text.",
+        "Cockpit: one card per subject with a square for every syllabus point (green ready, amber thin, red "
+        "empty) and the biggest syllabus gaps to fix first.",
+        "Triage: everything waiting for a decision in one queue - items, links and prerequisites to check, "
+        "possible duplicates and documents with no readable text. Keys: A approve, R reject, C correct, S skip.",
+        "Vault: every document with its pages, extracted items and pipeline state; switch to Items or full-text "
+        "search with the words found highlighted.",
+        "Curriculum: every syllabus point grouped by strand, with what textbook, workbook and paper content is "
+        "linked to it.",
+        "Settings, Import and the older screens are under the gear and the ... menu.",
+    ],
     "0.16.2": [
         "Fixed: Library > Overview showed \"Something went wrong\" after going back to the subjects and opening one "
         "again.",

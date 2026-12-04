@@ -35,7 +35,12 @@ def usable() -> bool:
 
 
 SIDEBAR_WIDTH = 224                     # must match #side in app/web/styles.css
+STUDIO_HEADER = 88                      # v0.16.3: --head + --pipe in app/web/studio.css
 BG = {"dark": "#0B1020", "light": "#F5F6FA", "hc": "#000000"}
+
+
+class Notice(Exception):
+    """Raised by a bridge action to tell the person something (shown as a toast), not logged as an error."""
 
 
 class Bridge(QObject):
@@ -54,7 +59,12 @@ class Bridge(QObject):
         try:
             data = fn(**(json.loads(args or "{}") or {}))
             return json.dumps({"ok": True, "data": data}, default=str)
+        except Notice as exc:                    # a message for the person, not a fault
+            return json.dumps({"ok": False, "error": str(exc)})
         except Exception as exc:  # noqa: BLE001 - a screen must never take the app down
+            from app.core.repository import RepositoryError
+            if isinstance(exc, RepositoryError):
+                return json.dumps({"ok": False, "error": str(exc)})
             ref = log_error(f"Screen action {method} failed", exc)
             return json.dumps({"ok": False, "error": f"Something went wrong ({ref}). Details are in the log."})
 
@@ -138,6 +148,126 @@ class Bridge(QObject):
         self.window._open_content()
         return True
 
+    # ------------------------------------------------- v0.16.3: Kagay Jr Studio command center (studio.html)
+    def api_studio_home(self):
+        self.window.studio_home()
+        return True
+
+    def api_studio_cockpit(self):
+        from app.ui import studio_api
+        return studio_api.cockpit(self.ctx)
+
+    def api_studio_triage(self):
+        from app.ui import studio_api
+        return studio_api.triage(self.ctx)
+
+    def api_studio_detail(self, id):  # noqa: A002 - name used by the page
+        from app.ui import studio_api
+        return studio_api.triage_detail(self.ctx, id)
+
+    def api_studio_decide(self, id, action, note=""):  # noqa: A002
+        from app.ui import studio_api
+        out = studio_api.triage_decide(self.ctx, id, action, note)
+        self.ctx.notify("repository")
+        return out
+
+    def api_studio_correct(self, id, note=""):  # noqa: A002
+        """Correct opens the same dialogs as the classic Verification page; a reason is required."""
+        from PySide6.QtWidgets import QInputDialog
+        from app.core import repository
+        from app.ui.pages_review import ItemEditDialog, MappingEditDialog
+        typ, _, rest = id.partition(":")
+        kind, _, sid = rest.partition(":")
+        if typ != "v" or kind not in ("item", "mapping"):
+            return {"done": False}
+        reason = (note or "").strip()
+        if not reason:
+            reason, ok = QInputDialog.getText(self.window, "Reason for the correction", "Why is this being corrected?")
+            reason = (reason or "").strip()
+            if not ok or not reason:
+                return {"done": False}
+        who = self.ctx.settings.get("display_name") or "Studio"
+        if kind == "item":
+            d = ItemEditDialog(self.window, repository.get_item(self.ctx.db, item_id=int(sid)))
+            if not d.exec():
+                return {"done": False}
+            repository.review_item(self.ctx.db, int(sid), "correct", who, reason, d.value())
+        else:
+            d = MappingEditDialog(self.window, self.ctx)
+            if not d.exec():
+                return {"done": False}
+            code, bloom = d.value()
+            repository.review_mapping(self.ctx.db, int(sid), "correct", who, reason, code, bloom)
+        self.ctx.notify("repository")
+        return {"done": True}
+
+    def api_studio_same(self, id):  # noqa: A002
+        """Same document: the Duplicates page's own flow (confirmation, backup, keeps the processed copy)."""
+        from app.ui import studio_api
+        pair = studio_api._find_pair(self.ctx.db, id.partition(":")[2])
+        if pair is None:
+            return {"done": True}
+        if pair.to_delete() is None:                 # both processed: decide on the Duplicates page
+            self.window.open_legacy("duplicates")
+            return {"done": False}
+        self.window.pages["duplicates"].same(pair)
+        return {"done": studio_api._find_pair(self.ctx.db, pair.key) is None}
+
+    def api_studio_files(self, subject="", query=""):
+        from app.ui import studio_api
+        return studio_api.vault_files(self.ctx, subject or None, query)
+
+    def api_studio_items(self, subject="", query=""):
+        from app.ui import studio_api
+        return studio_api.vault_items(self.ctx, subject or None, query)
+
+    def api_studio_search(self, subject="", query=""):
+        from app.ui import studio_api
+        return studio_api.vault_search(self.ctx, subject or None, query)
+
+    def api_studio_inspector(self, source_id):
+        from app.ui import studio_api
+        return studio_api.inspector(self.ctx, int(source_id))
+
+    def api_studio_curriculum(self, subject=""):
+        from app.ui import studio_api
+        return studio_api.curriculum_matrix(self.ctx, subject or None)
+
+    def api_studio_point(self, code):
+        from app.ui import studio_api
+        return studio_api.point(self.ctx, code)
+
+    def api_studio_open_original(self, source_id=None, source_key=None):
+        from app.core import duplicates
+        from app.ui.duplicates_ui import open_original
+        doc = next((d for d in duplicates.documents(self.ctx.db)
+                    if (source_id is not None and d.source_id == int(source_id)) or (source_key and d.source_key == source_key)),
+                   None)
+        if doc is None or not open_original(self.ctx.paths, doc, self.ctx.db, self.ctx.settings):
+            raise Notice("The original file isn't on this computer. Use Documents > Find missing files.")
+        return {"done": True}
+
+    def api_studio_run_ai(self, source_id=None):
+        """The AI step goes through the copy-paste window, as before (Jane has no AI key)."""
+        from app.core import repository
+        page = self.window.pages["repository"]
+        if source_id is None:
+            page._next_ai()
+            return {"done": True}
+        row = next((r for r in repository.list_sources(self.ctx.db, None, None, None, None, None)
+                    if r["source_id"] == int(source_id)), None)
+        if row:
+            page.open_ai(row)
+        return {"done": True}
+
+    def api_studio_read_text(self, source_id=None):
+        k = getattr(self.ctx, "knowledge", None)
+        ok, why = k.allowed() if k else (False, "Text reading isn't available here.")
+        if not ok:
+            raise Notice(why)
+        k.start(manual=True)
+        return {"done": True}
+
 
 class _Page(QWebEnginePage):  # type: ignore[misc]
     """Links to websites open in the browser; the app's own pages stay inside. Script errors go to the log."""
@@ -159,7 +289,7 @@ class _Page(QWebEnginePage):  # type: ignore[misc]
 
 
 class WebShell(QWebEngineView):  # type: ignore[misc]
-    def __init__(self, window, theme: str = "dark"):
+    def __init__(self, window, theme: str = "dark", page_file: str = "index.html"):
         super().__init__()
         self.bridge = Bridge(window)
         page = _Page(self)
@@ -169,7 +299,7 @@ class WebShell(QWebEngineView):  # type: ignore[misc]
         self.channel.registerObject("bridge", self.bridge)
         page.setWebChannel(self.channel)
         self.setContextMenuPolicy(Qt.NoContextMenu)
-        self.load(QUrl.fromLocalFile(str(resource_path("web/index.html"))))
+        self.load(QUrl.fromLocalFile(str(resource_path(f"web/{page_file}"))))
 
     def set_background(self, theme: str) -> None:
         self.page().setBackgroundColor(QColor(BG.get(theme, BG["dark"])))

@@ -1,4 +1,4 @@
-# Kagay Jr - version 0.16.2
+# Kagay Jr - version 0.16.3
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -172,6 +172,7 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.16.3** - Studio command center: `app/web/studio.html/.css/.js` (Cockpit, Triage, Vault, Curriculum, pipeline strip, A/R/C/S keys), data from `app/ui/studio_api.py`, bridge actions `studio_*` in `webshell.py`; classic pages open below the header via `_WebCentral(top=STUDIO_HEADER)`. Smoke test `tests/studio_smoke.py`.
 - **0.16.2** - Fix: Overview rebuilt its filter combo inside a layout that `clear_layout` empties, then reused the deleted combo ("Internal C++ object already deleted"); the filter is now created with each drawing and its choice kept in `filter_key`. Test forces deferred deletes.
 - **0.16.1** - Studio start screen: `app/core/coverage.py` (SubjectTile / PointCard from item_mappings + sources: kinds textbook / workbook (+worksheet) / paper / other, mark scheme via `bundle_mark_scheme`, states ready / thin / empty, links to check) and `app/ui/overview_ui.py` (Library > Overview: subject tiles → syllabus-point cards by strand with filter → PointDialog). GROUPS: Verification + All items moved from Review to Library; `LEARNER_GROUPS` hidden and redirected to Overview in the studio edition (Qt navs + web NAV `studioApp`). classify DOC_TYPES workbook → source_type `workbook`. Server DEFAULTS `starter_paise` 0.
 - **0.16.0** - New product names: Kagay Jr (learner's app, edition student) and Kagay Jr Studio (edition studio) in `edition.NAMES`, window titles, splash/sidebar mark (K), new KJ icon, installer AppName/publisher and version info, credits-server tutor prompt and X-Title. Hidden IDs unchanged: AppIds, data folders (Stage9Tutor/Stage9Studio), exe and installer file names (the updater matches `<AppId>-Setup-x.exe`), repo name, Drive folder. Installer: `UsePreviousGroup=no` + [InstallDelete] removes the old "Stage 9 Tutor"/"Stage 9 Studio" Start menu folder and desktop shortcut.

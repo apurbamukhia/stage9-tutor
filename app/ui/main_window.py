@@ -106,11 +106,12 @@ class GroupPage(QWidget):
 class _WebCentral(QWidget):
     """The web view fills the window; a classic page, when shown, covers the area right of the web sidebar."""
 
-    def __init__(self, web, legacy, sidebar: int, parent=None):
+    def __init__(self, web, legacy, sidebar: int, parent=None, top: int = 0):
         # v0.9.3: created inside the main window. Without a parent, showing the web view here made this holder
         # appear for a moment as a separate, empty "Kagay Jr" window during start-up.
+        # v0.16.3: top = height of the Studio command center's header; classic pages open below it.
         super().__init__(parent)
-        self.web, self.legacy, self.sidebar, self.zoom = web, legacy, sidebar, 1.0
+        self.web, self.legacy, self.sidebar, self.zoom, self.top = web, legacy, sidebar, 1.0, top
         web.setParent(self)
         legacy.setParent(self)
 
@@ -118,7 +119,8 @@ class _WebCentral(QWidget):
         r = self.rect()
         self.web.setGeometry(r)
         x = int(round(self.sidebar * self.zoom))
-        self.legacy.setGeometry(x, 0, max(0, r.width() - x), r.height())
+        y = int(round(self.top * self.zoom))
+        self.legacy.setGeometry(x, y, max(0, r.width() - x), max(0, r.height() - y))
 
     def resizeEvent(self, ev):  # noqa: N802 - Qt name
         super().resizeEvent(ev)
@@ -303,12 +305,17 @@ class MainWindow(QMainWindow):
                  "settings": "settings"}
 
     def _setup_web(self):
-        from app.ui.webshell import SIDEBAR_WIDTH, WebShell
+        from app.ui.webshell import SIDEBAR_WIDTH, STUDIO_HEADER, WebShell
         theme = self.ui_theme()
-        self.web = WebShell(self, theme)
+        if self.studio_web:              # v0.16.3: Kagay Jr Studio's command center fills the window
+            self.web = WebShell(self, "dark", "studio.html")
+            theme = "dark"
+        else:
+            self.web = WebShell(self, theme)
         self._right.setObjectName("LegacyArea")
         self._right.setAttribute(Qt.WA_StyledBackground, True)
-        holder = _WebCentral(self.web, self._right, SIDEBAR_WIDTH, parent=self)
+        holder = (_WebCentral(self.web, self._right, 0, parent=self, top=STUDIO_HEADER) if self.studio_web
+                  else _WebCentral(self.web, self._right, SIDEBAR_WIDTH, parent=self))
         self._side.setParent(holder)
         self._side.hide()
         self.setCentralWidget(holder)
@@ -316,6 +323,17 @@ class MainWindow(QMainWindow):
         self.statusBar().hide()
         self._web_zoom()
         apply_theme(QApplication.instance(), self.ctx.settings, dark=(theme == "dark"))
+
+    @property
+    def studio_web(self) -> bool:
+        """v0.16.3: Kagay Jr Studio shows the command center (app/web/studio.html) instead of the learner screens."""
+        from app import edition
+        return edition.is_studio()
+
+    def studio_home(self):
+        """Back to the command center from a classic page (the page asked for it)."""
+        self._right.hide()
+        self.current = "overview"
 
     def ui_theme(self) -> str:
         return "light" if self.ctx.settings.get("ui_theme") == "light" else "dark"
@@ -371,7 +389,16 @@ class MainWindow(QMainWindow):
             # v0.11.1: the curriculum comes with the content pack on a Student computer
             self._open_settings_card()
             return
-        if self.web is not None:
+        if self.web is not None and self.studio_web:
+            if key == "overview":                # the command center's Cockpit replaces Overview
+                self._right.hide()
+                self.current = key
+                self.web.bridge.send("go", {"view": "cockpit"})
+                return
+            self._right.show()
+            self._right.raise_()
+            self.web.bridge.send("legacy", {"page": key})
+        elif self.web is not None:
             page = self.pages["session"]
             if key == "home":
                 self.show_web("today")

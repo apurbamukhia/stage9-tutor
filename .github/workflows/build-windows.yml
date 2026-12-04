@@ -105,6 +105,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python tests/web_smoke.py build/ui_shots/web
 
+      - name: Studio command center smoke test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/studio_smoke.py build/ui_shots/studio
+
       - name: Build installer
         shell: pwsh
         run: |
