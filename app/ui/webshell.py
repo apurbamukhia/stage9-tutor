@@ -56,8 +56,14 @@ class Bridge(QObject):
         fn = getattr(self, "api_" + method, None)
         if fn is None:
             return json.dumps({"ok": False, "error": f"Unknown action {method}"})
+        import time
+        started = time.perf_counter()
         try:
             data = fn(**(json.loads(args or "{}") or {}))
+            took = time.perf_counter() - started
+            if took > 1.0:   # v0.16.4: slow screen actions go to the log, so a slow computer can be traced
+                from app.logging_setup import get_logger
+                get_logger().warning("Slow screen action: %s took %.1f s", method, took)
             return json.dumps({"ok": True, "data": data}, default=str)
         except Notice as exc:                    # a message for the person, not a fault
             return json.dumps({"ok": False, "error": str(exc)})

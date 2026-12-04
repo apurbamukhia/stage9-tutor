@@ -754,27 +754,48 @@ class RepositoryPage(Page):
         if 0 <= row < self.cards.count() and self.cards.currentRow() != row:
             self.cards.setCurrentRow(row)
 
+    CARD_BATCH = 36      # v0.16.4: cards are built in small batches so the window stays responsive
+
     def _fill_cards(self, rows):
         from app.core import workflow
         self.cards.clear()
-        size = QSize(330, 196)
+        self._card_gen = getattr(self, "_card_gen", 0) + 1
         try:
             steps = workflow.all_steps(self.ctx.db)
         except Exception:  # noqa: BLE001
             steps = {}
         locked = self._locked()
-        for r in rows:
-            it = QListWidgetItem()
-            it.setSizeHint(size)
-            self.cards.addItem(it)
-            w = SourceCard(r, self.ctx.hc, None if locked else steps.get(r["source_id"]),
-                           lambda rr=dict(r): self.open_ai(rr), lambda rr=dict(r): self.open_verify(rr))
-            w.setFixedSize(size - QSize(8, 8))
-            self.cards.setItemWidget(it, w)
+        self._card_batch(self._card_gen, list(rows), 0, steps, locked)
         if not rows:
             it = QListWidgetItem("No sources match. Use 'Import file...' to add a book, test or worksheet.")
             it.setFlags(Qt.NoItemFlags)
             self.cards.addItem(it)
+
+    def _card_batch(self, gen: int, rows: list, start: int, steps: dict, locked: bool):
+        if gen != self._card_gen:          # a newer refresh started; drop the rest of this one
+            return
+        size = QSize(330, 196)
+        try:
+            self.cards.setUpdatesEnabled(False)
+            for r in rows[start:start + self.CARD_BATCH]:
+                it = QListWidgetItem()
+                it.setSizeHint(size)
+                self.cards.addItem(it)
+                w = SourceCard(r, self.ctx.hc, None if locked else steps.get(r["source_id"]),
+                               lambda rr=dict(r): self.open_ai(rr), lambda rr=dict(r): self.open_verify(rr))
+                w.setFixedSize(size - QSize(8, 8))
+                self.cards.setItemWidget(it, w)
+        except RuntimeError:               # the page was closed meanwhile
+            return
+        finally:
+            try:
+                self.cards.setUpdatesEnabled(True)
+            except RuntimeError:
+                pass
+        nxt = start + self.CARD_BATCH
+        if nxt < len(rows):
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(0, lambda: self._card_batch(gen, rows, nxt, steps, locked))
 
     def _set_ver_to(self, status: str):
         self.vset.setCurrentText(status)

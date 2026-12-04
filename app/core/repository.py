@@ -758,7 +758,24 @@ def list_sources(db: Database, subject: str | None = None, role: str | None = No
         sql += " AND (s.title LIKE ? OR r.original_filename LIKE ? OR s.edition LIKE ? OR s.source_key LIKE ?)"
         args += [f"%{search}%"] * 4
     sql += " ORDER BY s.updated_at DESC"
-    return [dict(r) for r in db.repo.execute(sql, args)]
+    rows = [dict(r) for r in db.repo.execute(sql, args)]
+    _add_read_pages(db, rows)
+    return rows
+
+
+def _add_read_pages(db: Database, rows: list[dict]) -> None:
+    """v0.16.4: pages_with_text was only the import's count, so a scanned PDF stayed at "0/3 pages" even after
+    text recognition (Library > Knowledge) had read every page. Count those pages too."""
+    try:
+        read = dict(db.repo.execute(
+            "SELECT v.source_id, COUNT(*) FROM page_texts t JOIN source_revisions v ON v.revision_id=t.revision_id "
+            "AND v.is_current=1 WHERE t.chars > 0 AND t.method IN ('text','ocr') GROUP BY v.source_id").fetchall())
+    except Exception:  # noqa: BLE001 - older database without page_texts
+        return
+    for r in rows:
+        n = read.get(r.get("source_id"))
+        if n and n > (r.get("pages_with_text") or 0):
+            r["pages_with_text"] = min(n, r.get("page_count") or n)
 
 
 def set_source_status(db: Database, source_id: int, *, verification: str | None = None, lifecycle: str | None = None,

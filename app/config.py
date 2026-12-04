@@ -18,12 +18,19 @@ from app import edition as _edition
 # v0.11.0: two products from one code base; v0.16.0 names: Kagay Jr (Student) and Kagay Jr Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.16.3"
+APP_VERSION = "0.16.4"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.16.4": [
+        "Scanned PDFs no longer stay at \"0/3 pages\": pages read by text recognition now count as pages with text.",
+        "Documents whose AI answer was pasted (for the whole document or a page range) now show the AI step as done. "
+        "Before, they could stay \"pending\" however often the answer was pasted.",
+        "Faster: Library > Repository builds its cards in small batches, and Studio no longer refreshes a hidden "
+        "screen after every change. Slow screen actions are written to the log.",
+    ],
     "0.16.3": [
         "Kagay Jr Studio has a new look: a dark command center with four tabs - Cockpit, Triage, Vault and "
         "Curriculum - and a pipeline strip that shows at a glance how many documents wait for the AI step, "

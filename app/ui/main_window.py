@@ -457,7 +457,8 @@ class MainWindow(QMainWindow):
             self.web.bridge.send("data")
             if what == "theme":
                 self._web_zoom()
-        if self.current != "session" and self.current in self.pages:
+        hidden = self.web is not None and self.studio_web and self.current == "overview"   # v0.16.4: Cockpit shows
+        if self.current != "session" and self.current in self.pages and not hidden:
             try:
                 self.pages[self.current].refresh()
             except Exception as exc:  # noqa: BLE001

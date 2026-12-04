@@ -37,6 +37,18 @@ def all_steps(db: Database) -> dict[int, dict]:
         m = re.fullmatch(r"classify:v1:p(\d+)-(\d+)", ver or "")
         if m:
             done.setdefault(sid, set()).add((int(m.group(1)), int(m.group(2))))
+    # v0.16.4: AI answers pasted with the older paste tools (whole document "paste", or "paste:pA-B") count too;
+    # before, such documents showed "AI: pending" / "no text" for ever, however often the JSON was pasted.
+    pasted_all: set[int] = set()
+    for sid, ver in db.repo.execute(
+            "SELECT sr.source_id, ir.extractor_version FROM import_runs ir JOIN source_revisions sr "
+            "ON sr.revision_id=ir.revision_id WHERE sr.is_current=1 AND ir.kind='ai_proposals' "
+            "AND ir.status IN ('complete','partial')"):
+        m = re.fullmatch(r"paste:p(\d+)-(\d+)", ver or "")
+        if m:
+            done.setdefault(sid, set()).add((int(m.group(1)), int(m.group(2))))
+        else:
+            pasted_all.add(sid)
     items = dict(db.repo.execute("SELECT source_id, COUNT(*) FROM content_items WHERE is_current=1 "
                                  "AND item_type != 'passage' AND review_status NOT IN ('rejected','retired') "
                                  "GROUP BY source_id").fetchall())
@@ -51,7 +63,10 @@ def all_steps(db: Database) -> dict[int, dict]:
     for (sid,) in db.repo.execute("SELECT source_id FROM sources"):
         parts = _parts(lengths.get(sid, []))
         got = len([p for p in parts if p in done.get(sid, set())])
-        if not parts:
+        if sid in pasted_all or (not parts and (done.get(sid) or items.get(sid))):
+            got = len(parts)
+            ai = {"state": "done", "label": "AI: done (answer pasted)", "done": True}
+        elif not parts:
             ai = {"state": "no_text", "label": "AI: no text", "done": False}
         elif got == len(parts):
             ai = {"state": "done", "label": "AI: done", "done": True}
