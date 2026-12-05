@@ -118,6 +118,11 @@ class SettingsPage(Page):
             from app.ui.premium_ui import PremiumCard
             self.premium_card = PremiumCard(self)
             self.body.addWidget(self.premium_card.frame)
+        self.learner_premium_card = None
+        if not edition.is_studio():           # 5 Dec 2026: a learner's computer connects to the Premium tutor
+            from app.ui.premium_learner_ui import LearnerPremiumCard
+            self.learner_premium_card = LearnerPremiumCard(self)
+            self.body.addWidget(self.learner_premium_card.frame)
 
         # Backups
         f, lay = card("Backups")
@@ -249,6 +254,8 @@ class SettingsPage(Page):
                 self.google_card.refresh()
             if self.premium_card is not None:
                 self.premium_card.refresh()
+            if self.learner_premium_card is not None:
+                self.learner_premium_card.refresh()
         except Exception as exc:  # noqa: BLE001 - the rest of Settings must still show
             from app.logging_setup import log_error
             log_error("Shared content status could not be shown", exc)

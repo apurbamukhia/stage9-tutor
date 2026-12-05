@@ -18,12 +18,23 @@ from app import edition as _edition
 # v0.11.0: two products from one code base; v0.16.0 names: Kagay Jr (Student) and Kagay Jr Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.16.6"
+APP_VERSION = "0.16.7"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.16.7": [
+        "Premium tutor: the three levels are now called Lite, Standard and Premium, and each subject has its own "
+        "AI model in each level - chosen for what that subject needs, with a clear step up from Lite to Premium.",
+        "Settings > Premium tutor connects this computer and shows its balance and which subjects each level is "
+        "ready for.",
+        "Kagay Jr Studio: Levels and prices sets one model per subject per level (Fill in suggested models puts in "
+        "the owner's table), how much each level thinks, and what learners pay - OpenRouter's cost x 2.5 by "
+        "default, changed whenever you like.",
+        "A message is charged its real cost even when it costs more than was set aside, never more than the "
+        "balance.",
+    ],
     "0.16.6": [
         "New lesson brief. Past papers, worksheets and textbooks are now context for the AI tutor, never questions "
         "for the student: the tutor writes every question new, modelled on the examples, and solves it before "

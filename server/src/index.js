@@ -6,23 +6,33 @@
 //   * passes tutor messages to OpenRouter with the owner's key, which never leaves this server;
 //   * charges each message from OpenRouter's own cost figure x the owner's margin, in whole paise,
 //     holding a little before the AI is asked and settling the exact amount after; it stops at zero;
-//   * lets the owner (Kagay Jr Studio, with the admin key) add credits, see accounts and set the levels.
+//   * lets the owner (Kagay Jr Studio, with the admin key) add credits, see accounts and set the levels
+//     (Lite / Standard / Premium, each with its own OpenRouter model for Mathematics, English and Science).
 //
 // Only the default export is allowed: Workers treat every named export as a handler.
 // Secrets (set with `wrangler secret put`, never in files): OPENROUTER_KEY, ADMIN_KEY, TOKEN_SECRET.
 
 const DEFAULTS = {
-  margin: 1.5,             // learners pay OpenRouter's cost x this
+  margin: 2.5,             // learners pay OpenRouter's cost x this (owner, 5 Dec 2026: 2.5; changed in the Studio any time)
   inr_per_usd: 90,         // the owner keeps this near the real rate
   starter_paise: 0,        // credit for each new computer (owner, 3 Dec 2026: none for now; was ₹100)
   test_price_paise: 0,     // > 0: a free model's message is charged this (pretend money, for testing)
   rate_per_minute: 20,     // messages a minute per account
+  // Owner, 5 Dec 2026: three levels named Lite / Standard / Premium, and one model per subject in each level.
+  // max_tokens counts the model's thinking too; thinking is sent to OpenRouter as reasoning.effort.
   levels: [
-    { id: 'quick', name: 'Quick', model: '', images: false, max_tokens: 500, reserve_paise: 100, estimate_paise: 10 },
-    { id: 'standard', name: 'Standard', model: '', images: true, max_tokens: 900, reserve_paise: 300, estimate_paise: 30 },
-    { id: 'best', name: 'Best', model: '', images: true, max_tokens: 1500, reserve_paise: 1000, estimate_paise: 100 },
+    { id: 'lite', name: 'Lite', models: { MATH: '', ENG: '', SCI: '' }, images: false, thinking: 'low',
+      max_tokens: 2000, reserve_paise: 300, estimate_paise: 50 },
+    { id: 'standard', name: 'Standard', models: { MATH: '', ENG: '', SCI: '' }, images: true, thinking: 'medium',
+      max_tokens: 4000, reserve_paise: 1500, estimate_paise: 500 },
+    { id: 'premium', name: 'Premium', models: { MATH: '', ENG: '', SCI: '' }, images: true, thinking: 'high',
+      max_tokens: 8000, reserve_paise: 5000, estimate_paise: 2000 },
   ],
 };
+
+// The app's subject codes (app/config.py SUBJECTS).
+const SUBJECTS = ['MATH', 'ENG', 'SCI'];
+const THINKING = ['off', 'low', 'medium', 'high'];
 
 // Always sent first, so the app (or anyone calling this server) cannot remove it.
 const SAFETY_PROMPT = [
@@ -90,13 +100,41 @@ async function readJson(request) {
 async function loadSettings(db) {
   const row = await db.prepare('SELECT json FROM settings WHERE id = 1').first();
   const saved = row ? JSON.parse(row.json) : {};
-  return { ...DEFAULTS, ...saved, levels: saved.levels || DEFAULTS.levels };
+  return { ...DEFAULTS, ...saved, levels: normalizeLevels(saved.levels || DEFAULTS.levels) };
+}
+
+// Settings saved before 5 Dec 2026 had quick/standard/best and one model per level: carry them over.
+const OLD_IDS = { quick: ['lite', 'Lite'], best: ['premium', 'Premium'] };
+function normalizeLevels(levels) {
+  if (!Array.isArray(levels)) return levels;
+  return levels.map((l) => {
+    if (!l || typeof l !== 'object') return l;
+    const out = { ...l };
+    if (OLD_IDS[out.id]) {
+      if (out.name === 'Quick' || out.name === 'Best') out.name = OLD_IDS[out.id][1];
+      out.id = OLD_IDS[out.id][0];
+    }
+    if (!out.models || typeof out.models !== 'object' || Array.isArray(out.models)) {
+      const one = typeof out.model === 'string' ? out.model : '';
+      out.models = Object.fromEntries(SUBJECTS.map((s) => [s, one]));
+    } else {
+      out.models = Object.fromEntries(SUBJECTS.map((s) => [s, typeof out.models[s] === 'string' ? out.models[s].trim() : out.models[s]]));
+    }
+    delete out.model;
+    if (out.thinking === undefined) out.thinking = 'off';
+    return out;
+  });
+}
+
+function modelFor(level, subject) {
+  return (level.models && level.models[subject]) || '';
 }
 
 function publicLevels(settings) {
-  return settings.levels.map((l) => ({
-    id: l.id, name: l.name, images: !!l.images, estimate_paise: l.estimate_paise, ready: !!l.model,
-  }));
+  return settings.levels.map((l) => {
+    const subjects = SUBJECTS.filter((s) => modelFor(l, s));
+    return { id: l.id, name: l.name, images: !!l.images, estimate_paise: l.estimate_paise, ready: subjects.length > 0, subjects };
+  });
 }
 
 function checkSettings(s) {
@@ -112,7 +150,12 @@ function checkSettings(s) {
     if (!l || typeof l.id !== 'string' || !/^[a-z]{2,20}$/.test(l.id) || ids.has(l.id)) return 'each level needs a new lower-case id';
     ids.add(l.id);
     if (typeof l.name !== 'string' || !l.name || l.name.length > 30) return `level ${l.id}: name`;
-    if (typeof l.model !== 'string' || l.model.length > 120) return `level ${l.id}: model`;
+    if (!l.models || typeof l.models !== 'object') return `level ${l.id}: models`;
+    for (const sub of SUBJECTS) {
+      const m = l.models[sub];
+      if (typeof m !== 'string' || m.length > 120 || (m && !/^[~a-z0-9][\w.:/~-]*$/i.test(m))) return `level ${l.id}: model for ${sub}`;
+    }
+    if (!THINKING.includes(l.thinking)) return `level ${l.id}: thinking must be off, low, medium or high`;
     for (const k of ['max_tokens', 'reserve_paise', 'estimate_paise']) {
       if (!Number.isInteger(l[k]) || l[k] < 1 || l[k] > 100000) return `level ${l.id}: ${k}`;
     }
@@ -238,7 +281,9 @@ async function chat(request, env) {
   const settings = await loadSettings(env.DB);
   const level = settings.levels.find((l) => l.id === body.level);
   if (!level) throw new HttpError(400, 'bad_level', 'Unknown level.');
-  if (!level.model) throw new HttpError(503, 'level_not_ready', `${level.name} is not set up yet.`);
+  if (!SUBJECTS.includes(body.subject)) throw new HttpError(400, 'bad_subject', 'Say which subject this is (MATH, ENG or SCI).');
+  const model = modelFor(level, body.subject);
+  if (!model) throw new HttpError(503, 'level_not_ready', `${level.name} is not set up for this subject yet.`);
   checkMessages(body.messages, level);
 
   const t = now();
@@ -254,7 +299,7 @@ async function chat(request, env) {
   if (!held.meta.changes) throw new HttpError(409, 'busy', 'Your balance changed. Please send again.');
   const row = await env.DB.prepare(
     "INSERT INTO ledger (account_id, at, kind, amount, status, level, model) VALUES (?, ?, 'chat', ?, 'held', ?, ?)")
-    .bind(acc.id, t, -hold, level.id, level.model).run();
+    .bind(acc.id, t, -hold, `${level.id}/${body.subject}`, model).run();
   const ledgerId = row.meta.last_row_id;
 
   const release = async (why) => {
@@ -276,9 +321,10 @@ async function chat(request, env) {
         'X-Title': 'Kagay Jr',
       },
       body: JSON.stringify({
-        model: level.model,
+        model,
         messages: [{ role: 'system', content: SAFETY_PROMPT }, ...body.messages],
         max_tokens: maxTokens,
+        reasoning: level.thinking === 'off' ? { enabled: false } : { effort: level.thinking, exclude: true },
         user: acc.id,
       }),
       signal: AbortSignal.timeout(120000),
@@ -296,12 +342,18 @@ async function chat(request, env) {
 
   const usage = data.usage || {};
   const costUsd = typeof usage.cost === 'number' && usage.cost > 0 ? usage.cost : 0;
-  const charge = Math.min(chargeFor(costUsd, settings), hold);
+  // The real cost is charged even when it is more than the hold, as long as the balance covers it; the balance
+  // never goes below zero (one batch is one transaction, so the two statements see the same balance).
+  const wanted = chargeFor(costUsd, settings);
   await env.DB.batch([
-    env.DB.prepare('UPDATE accounts SET balance = balance + ? WHERE id = ?').bind(hold - charge, acc.id),
-    env.DB.prepare("UPDATE ledger SET amount = ?, status = 'done', model = ?, cost_usd = ?, tokens_in = ?, tokens_out = ? WHERE id = ?")
-      .bind(-charge, String(data.model || level.model).slice(0, 120), costUsd, usage.prompt_tokens || 0, usage.completion_tokens || 0, ledgerId),
+    env.DB.prepare(`UPDATE ledger SET amount = -MIN(?1, ?2 + (SELECT balance FROM accounts WHERE id = ?3)), status = 'done',
+        model = ?4, cost_usd = ?5, tokens_in = ?6, tokens_out = ?7 WHERE id = ?8`)
+      .bind(wanted, hold, acc.id, String(data.model || model).slice(0, 120), costUsd, usage.prompt_tokens || 0,
+        usage.completion_tokens || 0, ledgerId),
+    env.DB.prepare('UPDATE accounts SET balance = balance + ?1 + (SELECT amount FROM ledger WHERE id = ?2) WHERE id = ?3')
+      .bind(hold, ledgerId, acc.id),
   ]);
+  const charge = -(await env.DB.prepare('SELECT amount FROM ledger WHERE id = ?').bind(ledgerId).first()).amount;
   const after = await env.DB.prepare('SELECT balance FROM accounts WHERE id = ?').bind(acc.id).first();
   const choice = data.choices[0];
   return reply({
@@ -324,6 +376,7 @@ async function admin(request, env, path) {
   if (path === '/v1/admin/settings' && request.method === 'GET') return reply(await loadSettings(db));
   if (path === '/v1/admin/settings' && request.method === 'PUT') {
     const s = { ...DEFAULTS, ...(await readJson(request)) };
+    s.levels = normalizeLevels(s.levels);
     const problem = checkSettings(s);
     if (problem) throw new HttpError(400, 'bad_settings', problem);
     const keep = {};
@@ -382,7 +435,7 @@ export default {
     const path = new URL(request.url).pathname;
     try {
       if (!env.TOKEN_SECRET || env.TOKEN_SECRET.length < 32) return fail(503, 'not_set_up', 'TOKEN_SECRET is not set on the server.');
-      if (path === '/' || path === '/v1/health') return reply({ ok: true, service: 'stage9-credits', version: 1 });
+      if (path === '/' || path === '/v1/health') return reply({ ok: true, service: 'stage9-credits', version: 2, subjects: SUBJECTS });
       if (path === '/v1/hello' && request.method === 'POST') return await hello(request, env);
       if (path === '/v1/me' && request.method === 'GET') return await me(request, env);
       if (path === '/v1/chat' && request.method === 'POST') return await chat(request, env);

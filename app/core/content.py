@@ -340,6 +340,9 @@ def prepare_publish(db: Database, paths: Paths, settings: Settings, notes: str =
         "sources": [{k: s[k] for k in ("stored_path", "file_hash", "size")} for s in srcs],
         "missing_originals": missing,
     }
+    server = str((settings.data.get("premium") or {}).get("server") or "").strip().rstrip("/")
+    if server.startswith("https://"):
+        manifest["premium_server"] = server      # 5 Dec 2026: learners' computers use the Studio's credits server
     return PublishJob(Path(c["folder"]), version, snap, cur, srcs, manifest, tmpdir)
 
 
@@ -481,6 +484,20 @@ def _carry_over(old: sqlite3.Connection, new_path: Path, leftovers: dict | None 
     return moved
 
 
+def adopt_premium_server(settings: Settings, manifest: dict) -> bool:
+    """A learner's computer takes the credits server address the Studio published with the content."""
+    server = str(manifest.get("premium_server") or "").strip().rstrip("/")
+    if role(settings) == "studio" or not server.startswith("https://"):
+        return False
+    prem = dict(settings.data.get("premium") or {})
+    if prem.get("server") == server:
+        return False
+    prem["server"] = server
+    settings.data["premium"] = prem
+    settings.save()
+    return True
+
+
 def apply_install(db: Database, paths: Paths, settings: Settings, job: InstallJob, earlier: bool = False,
                   reason: str = "", confirmed_by: str = "") -> dict:
     """Main-thread part: back up, keep this computer's own log rows, swap the repository, update the curriculum.
@@ -532,6 +549,7 @@ def apply_install(db: Database, paths: Paths, settings: Settings, job: InstallJo
     elif role(settings) == "studio":
         changes["based_on"] = v
     save(settings, **changes)
+    adopt_premium_server(settings, job.manifest)
     db.log_app_event("content_installed", f"v{v}{' (earlier version)' if earlier else ''}: {job.copied} original(s) "
                                           f"copied, {carried} local log row(s) kept")
     return {"version": v, "backup": bk.name, "copied": job.copied, "unavailable": job.unavailable,

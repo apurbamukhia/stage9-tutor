@@ -1,7 +1,8 @@
 """Settings > Premium credits (Kagay Jr Studio only; Premium step 1, 30 Nov 2026).
 
 The owner connects the Studio to the credits server once (address + admin key), then can:
-  * set the three levels (which OpenRouter model sits behind Quick / Standard / Best), the margin,
+  * set the three levels Lite / Standard / Premium - one OpenRouter model per subject in each (owner,
+    5 Dec 2026) - how much each may think, what learners pay (OpenRouter's cost × the multiplier),
     rupees per dollar, the starter credit and a test price for free models;
   * see every learner computer's account, balance and spending, add credit and write a note;
   * see the totals: what OpenRouter cost and what learners were charged.
@@ -11,7 +12,7 @@ Kagay Jr is built without this file.
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QInputDialog,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QInputDialog,
                                QLineEdit, QSpinBox, QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout)
 
 from app.config import APP_VERSION
@@ -28,8 +29,9 @@ keeps every learner computer's balance and charges each tutor message. Learners 
 <li>Follow <b>server/README.md</b> in the Stage 9 repository (about 20 minutes, once). At the end you have
 an address like <code>https://stage9-credits.yourname.workers.dev</code> and an <b>admin key</b> you made.</li>
 <li>Type the address and the admin key here and click <b>Save</b>, then <b>Test connection</b>.</li>
-<li><b>Levels and prices...</b>: choose the OpenRouter model behind Quick, Standard and Best. While you test
-with free models, set a <b>test price</b> so the balance still goes down.</li>
+<li><b>Levels and prices...</b>: choose the OpenRouter model for each subject in Lite, Standard and Premium
+(<b>Fill in suggested models</b> puts in the owner's table), and what learners pay. While you test with free
+models, set a <b>test price</b> so the balance still goes down.</li>
 <li><b>Accounts...</b>: every learner computer appears here the first time its app connects, with the
 starter credit. Add credit to an account by hand until in-app recharge is built.</li>
 </ol>
@@ -122,10 +124,15 @@ class PremiumCard:
         except PremiumError as exc:
             warn(self.page, "Premium credits", f"The test failed: {exc}")
             return
-        ready = [lv["name"] for lv in s.get("levels", []) if lv.get("model")]
+        from app.config import SUBJECT_NAMES
+        lines = []
+        for lv in s.get("levels", []):
+            have = [SUBJECT_NAMES.get(k, k) for k, m in (lv.get("models") or {}).items() if m]
+            lines.append(f"{lv.get('name')}: {', '.join(have) or 'no models yet'}")
         info(self.page, "Premium credits",
              "The credits server answered and the admin key works.\n\n"
-             f"Levels with a model: {', '.join(ready) or 'none yet - open Levels and prices'}.")
+             f"Learners pay OpenRouter's cost × {s.get('margin')}.\n" + "\n".join(lines) +
+             "\n\nSet the models in Levels and prices.")
 
     def _levels(self):
         c = _client(self.ctx)
@@ -148,44 +155,91 @@ class PremiumCard:
         AccountsDialog(self.page, _client(self.ctx)).exec()
 
 
+# Owner's table, 5 Dec 2026 (model IDs checked on OpenRouter that day). Capability first, with a clear step up
+# from Lite to Standard to Premium in every subject. All nine can see pictures.
+SUGGESTED_MODELS = {
+    "lite": {"MATH": "deepseek/deepseek-v4.1-flash", "SCI": "google/gemini-3.8-flash", "ENG": "anthropic/claude-haiku-5.5"},
+    "standard": {"MATH": "openai/gpt-6.2-sol", "SCI": "google/gemini-4-neon", "ENG": "google/gemini-4-neon"},
+    "premium": {"MATH": "openai/gpt-6.2-astra", "SCI": "openai/gpt-6.2-astra", "ENG": "anthropic/claude-opus-5.5"},
+}
+THINKING = ["off", "low", "medium", "high"]
+
+
 class LevelsDialog(QDialog):
-    COLS = ["Level", "OpenRouter model", "Sees pictures", "Longest reply (tokens)", "Hold per message (₹)", "Shown estimate (₹)"]
+    LEVEL_COLS = ["Level", "Sees pictures", "Thinking", "Longest reply incl. thinking (tokens)",
+                  "Hold per message (₹)", "Shown estimate (₹)"]
 
     def __init__(self, parent, settings: dict):
         super().__init__(parent)
-        self.setWindowTitle("Premium - levels and prices")
-        self.resize(900, 460)
+        from app.config import SUBJECTS
+        self.setWindowTitle("Premium - levels, models and prices")
+        self.resize(980, 700)
         self.src = settings
+        self.subjects = [(code, name) for code, name, _ in SUBJECTS]
+        self.levels = settings.get("levels") or []
         v = QVBoxLayout(self)
-        v.addWidget(label("Model names are OpenRouter's, e.g. <code>openai/gpt-4o-mini</code>. A level with no model "
-                          "is shown to learners as not available. The hold is the most one message can cost.", "Small"))
-        levels = settings.get("levels") or []
-        self.table = QTableWidget(len(levels), len(self.COLS))
-        self.table.setHorizontalHeaderLabels(self.COLS)
+
+        # What learners pay - first, because the owner changes it most.
+        top = QFormLayout()
+        self.margin = QDoubleSpinBox(); self.margin.setRange(1, 10); self.margin.setSingleStep(0.1)
+        self.margin.setValue(float(settings.get("margin", 2.5)))
+        self.margin_note = label("", "Small")
+        self.margin.valueChanged.connect(self._margin_note)
+        top.addRow("<b>Learners pay OpenRouter's cost ×</b>", self.margin)
+        top.addRow("", self.margin_note)
+        v.addLayout(top)
+        self._margin_note()
+
+        # One model per subject in each level.
+        v.addWidget(label("<b>Models</b> - one OpenRouter model for each subject in each level, e.g. "
+                          "<code>openai/gpt-6.2-sol</code>. An empty box means that level is not offered for that "
+                          "subject.", "Small"))
+        self.models = QTableWidget(len(self.subjects), len(self.levels))
+        self.models.setHorizontalHeaderLabels([lv.get("name", lv.get("id", "")) for lv in self.levels])
+        self.models.setVerticalHeaderLabels([name for _, name in self.subjects])
+        for c, lv in enumerate(self.levels):
+            m = lv.get("models") or {}
+            for r, (code, _) in enumerate(self.subjects):
+                self.models.setItem(r, c, QTableWidgetItem(str(m.get(code) or "")))
+        for c in range(len(self.levels)):
+            self.models.setColumnWidth(c, 280)
+        self.models.setMinimumHeight(140)
+        v.addWidget(self.models)
+        v.addLayout(hrow(None, button("Fill in suggested models", None, self._suggest)))
+
+        # How each level behaves.
+        v.addWidget(label("<b>Levels</b> - thinking makes answers better and dearer; the longest reply counts the "
+                          "thinking too. The hold is set aside while the tutor answers; the real cost is charged "
+                          "afterwards (never more than the balance).", "Small"))
+        self.table = QTableWidget(len(self.levels), len(self.LEVEL_COLS))
+        self.table.setHorizontalHeaderLabels(self.LEVEL_COLS)
         self.table.horizontalHeader().setStretchLastSection(True)
-        self.checks = []
-        for r, lv in enumerate(levels):
+        self.checks, self.thinking = [], []
+        for r, lv in enumerate(self.levels):
             item = QTableWidgetItem(lv.get("name", ""))
             item.setData(Qt.UserRole, lv.get("id"))
             self.table.setItem(r, 0, item)
-            self.table.setItem(r, 1, QTableWidgetItem(lv.get("model", "")))
             cb = QCheckBox()
             cb.setChecked(bool(lv.get("images")))
-            self.table.setCellWidget(r, 2, cb)
+            self.table.setCellWidget(r, 1, cb)
             self.checks.append(cb)
-            self.table.setItem(r, 3, QTableWidgetItem(str(lv.get("max_tokens", 600))))
-            self.table.setItem(r, 4, QTableWidgetItem(f"{lv.get('reserve_paise', 100) / 100:.2f}"))
-            self.table.setItem(r, 5, QTableWidgetItem(f"{lv.get('estimate_paise', 10) / 100:.2f}"))
+            th = QComboBox()
+            th.addItems(THINKING)
+            th.setCurrentText(lv.get("thinking") if lv.get("thinking") in THINKING else "off")
+            self.table.setCellWidget(r, 2, th)
+            self.thinking.append(th)
+            self.table.setItem(r, 3, QTableWidgetItem(str(lv.get("max_tokens", 2000))))
+            self.table.setItem(r, 4, QTableWidgetItem(f"{lv.get('reserve_paise', 300) / 100:.2f}"))
+            self.table.setItem(r, 5, QTableWidgetItem(f"{lv.get('estimate_paise', 50) / 100:.2f}"))
         self.table.resizeColumnsToContents()
+        self.table.setMinimumHeight(130)
         v.addWidget(self.table)
+
         form = QFormLayout()
-        self.margin = QDoubleSpinBox(); self.margin.setRange(1, 10); self.margin.setSingleStep(0.1)
-        self.margin.setValue(float(settings.get("margin", 1.5)))
         self.fx = QDoubleSpinBox(); self.fx.setRange(10, 1000); self.fx.setValue(float(settings.get("inr_per_usd", 90)))
-        self.starter = QDoubleSpinBox(); self.starter.setRange(0, 1000); self.starter.setValue(settings.get("starter_paise", 10000) / 100)
+        self.starter = QDoubleSpinBox(); self.starter.setRange(0, 1000); self.starter.setValue(settings.get("starter_paise", 0) / 100)
         self.test = QDoubleSpinBox(); self.test.setRange(0, 100); self.test.setValue(settings.get("test_price_paise", 0) / 100)
         self.rate = QSpinBox(); self.rate.setRange(1, 120); self.rate.setValue(int(settings.get("rate_per_minute", 20)))
-        form.addRow("Learners pay OpenRouter's cost ×", self.margin)
         form.addRow("Rupees per US dollar", self.fx)
         form.addRow("Starter credit for a new computer (₹)", self.starter)
         form.addRow("Test price for a free model's message (₹, 0 = off)", self.test)
@@ -196,25 +250,45 @@ class LevelsDialog(QDialog):
         bb.rejected.connect(self.reject)
         v.addWidget(bb)
 
+    def _margin_note(self):
+        m = self.margin.value()
+        self.margin_note.setText(f"A message that costs you ₹1.00 at OpenRouter costs the learner ₹{m:.2f} "
+                                 f"(you keep ₹{m - 1:.2f}). Change it whenever you like; it applies from the next message.")
+
+    def _suggest(self):
+        for c, lv in enumerate(self.levels):
+            sug = SUGGESTED_MODELS.get(lv.get("id")) or {}
+            for r, (code, _) in enumerate(self.subjects):
+                if sug.get(code):
+                    self.models.item(r, c).setText(sug[code])
+            if sug:
+                self.checks[c].setChecked(True)       # all suggested models can see pictures
+
     def _num(self, r, c, cast):
         try:
             return cast((self.table.item(r, c).text() or "").replace("₹", "").strip())
         except (ValueError, AttributeError):
-            raise ValueError(f"Row {r + 1}, '{self.COLS[c]}' is not a number.") from None
+            raise ValueError(f"Row {r + 1}, '{self.LEVEL_COLS[c]}' is not a number.") from None
 
     def result_settings(self) -> dict:
         levels = []
-        for r in range(self.table.rowCount()):
+        for r, lv in enumerate(self.levels):
+            models = {}
+            for sr, (code, _) in enumerate(self.subjects):
+                it = self.models.item(sr, r)
+                models[code] = (it.text() if it else "").strip()
             levels.append({
                 "id": self.table.item(r, 0).data(Qt.UserRole),
                 "name": self.table.item(r, 0).text().strip(),
-                "model": (self.table.item(r, 1).text() if self.table.item(r, 1) else "").strip(),
+                "models": models,
                 "images": self.checks[r].isChecked(),
+                "thinking": self.thinking[r].currentText(),
                 "max_tokens": self._num(r, 3, int),
                 "reserve_paise": round(self._num(r, 4, float) * 100),
                 "estimate_paise": round(self._num(r, 5, float) * 100),
             })
-        return {**self.src, "levels": levels, "margin": round(self.margin.value(), 2), "inr_per_usd": round(self.fx.value(), 2),
+        out = {k: val for k, val in self.src.items() if k != "levels"}
+        return {**out, "levels": levels, "margin": round(self.margin.value(), 2), "inr_per_usd": round(self.fx.value(), 2),
                 "starter_paise": round(self.starter.value() * 100), "test_price_paise": round(self.test.value() * 100),
                 "rate_per_minute": self.rate.value()}
 

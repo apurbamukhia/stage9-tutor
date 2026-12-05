@@ -6,7 +6,7 @@ another computer), the client connects again by itself - the server recognises t
 balance is the same.
 
 Errors come back as PremiumError with a short code the screens can act on:
-  offline, no_server, no_credits, level_not_ready, no_pictures, slow_down, ai_unavailable, ...
+  offline, no_server, no_credits, level_not_ready, bad_subject, no_pictures, slow_down, ai_unavailable, ...
 """
 from __future__ import annotations
 
@@ -38,6 +38,10 @@ class Level:
     images: bool
     estimate_paise: int
     ready: bool
+    subjects: tuple[str, ...] = ()      # subject codes (MATH, ENG, SCI) this level has a model for
+
+    def serves(self, subject: str) -> bool:
+        return subject in self.subjects
 
 
 @dataclass
@@ -66,14 +70,17 @@ def _levels(raw) -> list[Level]:
     out = []
     for lv in raw or []:
         out.append(Level(str(lv.get("id", "")), str(lv.get("name", "")), bool(lv.get("images")),
-                         int(lv.get("estimate_paise") or 0), bool(lv.get("ready"))))
+                         int(lv.get("estimate_paise") or 0), bool(lv.get("ready")),
+                         tuple(str(s) for s in (lv.get("subjects") or []))))
     return out
 
 
 def server_url(settings) -> str:
-    """The credits server address from Settings (empty = Premium not set up on this computer)."""
+    """The credits server address: the one in Settings (set in the Studio, or brought by a content pack),
+    otherwise the owner's own server."""
+    from app.premium import DEFAULT_SERVER
     data = getattr(settings, "data", settings) or {}
-    return str(((data.get("premium") or {}).get("server")) or "").strip().rstrip("/")
+    return str(((data.get("premium") or {}).get("server")) or DEFAULT_SERVER).strip().rstrip("/")
 
 
 class PremiumClient:
@@ -161,8 +168,9 @@ class PremiumClient:
         return Account(d["account"], int(d.get("balance_paise") or 0), _levels(d.get("levels")), False,
                        list(d.get("recent") or []))
 
-    def send(self, level: str, messages: list[dict], max_tokens: int | None = None) -> Reply:
-        body = {"level": level, "messages": messages}
+    def send(self, level: str, subject: str, messages: list[dict], max_tokens: int | None = None) -> Reply:
+        """level: lite / standard / premium. subject: MATH / ENG / SCI - each has its own model."""
+        body = {"level": level, "subject": subject, "messages": messages}
         if max_tokens:
             body["max_tokens"] = int(max_tokens)
         d = self._authed("POST", "/v1/chat", body)

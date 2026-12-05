@@ -10,6 +10,13 @@ charges each message. The app never sees the key.
 """
 from __future__ import annotations
 
+# The owner's credits server (deployed 5 Dec 2026). Not a secret. A Studio can point elsewhere in
+# Settings > Premium credits, and its content packs then carry that address to the learners' computers.
+DEFAULT_SERVER = "https://stage9-credits.kagay.workers.dev"
+
+# The three levels learners choose from (owner, 5 Dec 2026), cheapest first.
+LEVELS = (("lite", "Lite"), ("standard", "Standard"), ("premium", "Premium"))
+
 
 def rupees(paise: int | None) -> str:
     """84.6 rupees as '₹84.60'."""

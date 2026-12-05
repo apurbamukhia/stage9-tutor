@@ -48,6 +48,36 @@ def test_hashes_are_stable_and_never_the_raw_id(monkeypatch):
     assert device.hashed("win", "ABC") != device.hashed("board", "ABC")
 
 
+def test_the_owners_server_is_used_unless_settings_say_otherwise():
+    from app.premium import DEFAULT_SERVER
+    from app.premium.client import server_url
+    assert DEFAULT_SERVER.startswith("https://")
+    assert server_url({}) == DEFAULT_SERVER
+    assert server_url({"premium": {"server": ""}}) == DEFAULT_SERVER
+    assert server_url({"premium": {"server": "https://other.example.dev/"}}) == "https://other.example.dev"
+
+
+def test_a_content_pack_brings_the_studios_server_to_a_learner(tmp_path):
+    from app.config import Settings
+    from app.core import content
+    st = Settings(tmp_path / "settings.json")
+    content.set_role(st, "student")
+    assert content.adopt_premium_server(st, {"premium_server": "https://credits.example.dev/"})
+    assert st.data["premium"]["server"] == "https://credits.example.dev"
+    assert not content.adopt_premium_server(st, {"premium_server": "http://not-safe.example"})
+    assert not content.adopt_premium_server(st, {})
+    assert Settings(tmp_path / "settings.json").data["premium"]["server"] == "https://credits.example.dev"
+    studio = Settings(tmp_path / "studio.json")
+    content.set_role(studio, "studio")
+    assert not content.adopt_premium_server(studio, {"premium_server": "https://credits.example.dev"})
+
+
+def _models(s, prefix="test"):
+    for lv in s["levels"]:
+        lv["models"] = {code: f"{prefix}/{lv['id']}-{code.lower()}" for code in ("MATH", "ENG", "SCI")}
+    return s
+
+
 def test_no_server_means_premium_is_off(tmp_path):
     c = PremiumClient("", tmp_path / "premium.json", hashes={"win": "a" * 64})
     with pytest.raises(PremiumError) as e:
@@ -115,28 +145,30 @@ def test_learner_gets_starter_once_and_keeps_the_account_after_a_reinstall(serve
 def test_admin_sets_levels_then_messages_are_charged_and_stop_at_zero(server, tmp_path):
     adm = _admin(server, tmp_path)
     assert adm.health()["ok"]
-    s = adm.settings()
-    for lv in s["levels"]:
-        lv["model"] = f"test/{lv['id']}"
+    s = _models(adm.settings())
+    assert s["margin"] == 2.5                       # owner, 5 Dec 2026
     s["test_price_paise"] = 2500
     adm.save_settings(s)
 
     c = PremiumClient(server["url"], tmp_path / "premium.json", hashes=_hashes("pc-3"))
     acc = c.account()                               # connects by itself the first time
     assert all(lv.ready for lv in acc.levels)
-    assert [lv.name for lv in acc.levels] == ["Quick", "Standard", "Best"]
-    r = c.send("standard", [{"role": "user", "content": "What is 2 + 2?"}])
-    assert "test/standard" in r.text and "2 + 2" in r.text
-    # fake AI cost 0.001 USD x 90 x 100 x 1.5 = 13.5 -> 14 paise
-    assert r.charge_paise == 14 and r.balance_paise == 10000 - 14
-    # A free model's message is charged the test price, capped at the hold (Best holds ₹10).
-    total = r.balance_paise
+    assert [lv.name for lv in acc.levels] == ["Lite", "Standard", "Premium"]
+    assert all(lv.serves("MATH") and lv.serves("ENG") and lv.serves("SCI") for lv in acc.levels)
+    r = c.send("standard", "MATH", [{"role": "user", "content": "What is 2 + 2?"}])
+    assert "test/standard-math" in r.text and "2 + 2" in r.text
+    r2 = c.send("standard", "ENG", [{"role": "user", "content": "What is a noun?"}])
+    assert "test/standard-eng" in r2.text
+    # fake AI cost 0.001 USD x 90 x 100 x 2.5 = 22.5 -> 23 paise
+    assert r.charge_paise == 23 and r2.balance_paise == 10000 - 46
+    # A free model's message is charged the test price, never more than what is left.
+    total = r2.balance_paise
     while total > 0:
-        r = c.send("best", [{"role": "user", "content": "free please"}])
-        assert r.charge_paise == min(1000, total)
+        r = c.send("premium", "SCI", [{"role": "user", "content": "free please"}])
+        assert r.charge_paise == min(2500, total)
         total = r.balance_paise
     with pytest.raises(PremiumError) as e:
-        c.send("quick", [{"role": "user", "content": "one more"}])
+        c.send("lite", "MATH", [{"role": "user", "content": "one more"}])
     assert e.value.code == "no_credits"
     assert not c.account().premium
 
@@ -166,17 +198,28 @@ def test_a_broken_token_reconnects_to_the_same_account(server, tmp_path):
 
 def test_pictures_only_on_levels_that_see_them(server, tmp_path):
     adm = _admin(server, tmp_path)
-    s = adm.settings()
-    for lv in s["levels"]:
-        lv["model"] = f"test/{lv['id']}"
-    adm.save_settings(s)
+    adm.save_settings(_models(adm.settings()))
     c = PremiumClient(server["url"], tmp_path / "premium.json", hashes=_hashes("pc-5"))
     pic = [{"role": "user", "content": [{"type": "text", "text": "Look"},
                                         {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]}]
     with pytest.raises(PremiumError) as e:
-        c.send("quick", pic)
+        c.send("lite", "SCI", pic)
     assert e.value.code == "no_pictures"
-    assert c.send("standard", pic).charge_paise > 0
+    assert c.send("standard", "SCI", pic).charge_paise > 0
+
+
+def test_a_subject_without_a_model_is_not_offered(server, tmp_path):
+    adm = _admin(server, tmp_path)
+    s = _models(adm.settings())
+    s["levels"][2]["models"]["SCI"] = ""
+    adm.save_settings(s)
+    c = PremiumClient(server["url"], tmp_path / "premium.json", hashes=_hashes("pc-6"))
+    prem = next(lv for lv in c.account().levels if lv.id == "premium")
+    assert prem.subjects == ("MATH", "ENG") and not prem.serves("SCI")
+    with pytest.raises(PremiumError) as e:
+        c.send("premium", "SCI", [{"role": "user", "content": "What is a cell?"}])
+    assert e.value.code == "level_not_ready"
+    adm.save_settings(_models(s))
 
 
 def test_wrong_admin_key_is_refused(server, tmp_path):
@@ -191,21 +234,42 @@ def test_wrong_admin_key_is_refused(server, tmp_path):
 
 def test_studio_levels_dialog_round_trip():
     pytest.importorskip("PySide6")
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
-    from app.ui.premium_ui import LevelsDialog
-    src = {"margin": 1.5, "inr_per_usd": 90, "starter_paise": 10000, "test_price_paise": 0, "rate_per_minute": 20,
-           "levels": [{"id": "quick", "name": "Quick", "model": "", "images": False, "max_tokens": 500,
-                       "reserve_paise": 100, "estimate_paise": 10},
-                      {"id": "best", "name": "Best", "model": "x/y", "images": True, "max_tokens": 1500,
-                       "reserve_paise": 1000, "estimate_paise": 100}]}
+    from app.ui.premium_ui import SUGGESTED_MODELS, LevelsDialog
+    blank = {"MATH": "", "ENG": "", "SCI": ""}
+    src = {"margin": 2.5, "inr_per_usd": 90, "starter_paise": 0, "test_price_paise": 0, "rate_per_minute": 20,
+           "levels": [{"id": "lite", "name": "Lite", "models": dict(blank), "images": False, "thinking": "low",
+                       "max_tokens": 2000, "reserve_paise": 300, "estimate_paise": 50},
+                      {"id": "standard", "name": "Standard", "models": dict(blank), "images": True, "thinking": "medium",
+                       "max_tokens": 4000, "reserve_paise": 1500, "estimate_paise": 500},
+                      {"id": "premium", "name": "Premium", "models": {**blank, "ENG": "x/y"}, "images": True,
+                       "thinking": "high", "max_tokens": 8000, "reserve_paise": 5000, "estimate_paise": 2000}]}
     d = LevelsDialog(None, src)
-    d.table.item(0, 1).setText("openai/gpt-4o-mini")
+    # Rows are subjects (Mathematics, English, Science), columns are levels.
+    assert d.models.rowCount() == 3 and d.models.columnCount() == 3
+    assert d.models.item(1, 2).text() == "x/y"
+    assert "₹2.50" in d.margin_note.text()
+    d.models.item(0, 0).setText("openai/gpt-4o-mini")
+    d.margin.setValue(3.0)
+    d.thinking[0].setCurrentText("off")
     d.test.setValue(0.5)
     out = d.result_settings()
-    assert out["levels"][0]["model"] == "openai/gpt-4o-mini"
-    assert out["levels"][1]["images"] is True and out["levels"][1]["reserve_paise"] == 1000
-    assert out["test_price_paise"] == 50 and out["starter_paise"] == 10000
+    assert out["margin"] == 3.0 and "₹3.00" in d.margin_note.text()
+    assert out["levels"][0]["models"] == {"MATH": "openai/gpt-4o-mini", "ENG": "", "SCI": ""}
+    assert out["levels"][0]["thinking"] == "off" and out["levels"][2]["thinking"] == "high"
+    assert out["levels"][1]["images"] is True and out["levels"][2]["reserve_paise"] == 5000
+    assert out["test_price_paise"] == 50 and out["starter_paise"] == 0
+    d._suggest()
+    out = d.result_settings()
+    for lv in out["levels"]:
+        assert lv["models"] == SUGGESTED_MODELS[lv["id"]] and lv["images"] is True
+    # Every level steps up: no subject uses the same model in Lite as in Premium.
+    for code in ("MATH", "ENG", "SCI"):
+        assert len({SUGGESTED_MODELS[lv][code] for lv in ("lite", "standard", "premium")}) >= 2
+        assert SUGGESTED_MODELS["lite"][code] != SUGGESTED_MODELS["premium"][code]
     d.table.item(0, 3).setText("lots")
     with pytest.raises(ValueError):
         d.result_settings()
@@ -259,13 +323,18 @@ def test_studio_settings_card_connects_and_adds_credit(server, tmp_path, monkeyp
 
         # Levels and prices: give every level a model.
         def fake_exec(dlg):
-            for r in range(dlg.table.rowCount()):
-                dlg.table.item(r, 1).setText(f"test/{dlg.table.item(r, 0).data(0x0100)}")
+            dlg._suggest()
+            if os.environ.get("S9_SHOTS"):
+                dlg.grab().save(os.path.join(os.environ["S9_SHOTS"], "premium_levels.png"))
             return QDialog.Accepted
         monkeypatch.setattr(premium_ui.LevelsDialog, "exec", fake_exec)
         cardw._levels()
         assert "Saved" in said[-1][1]
-        assert all(lv["model"] for lv in premium_ui._client(win.ctx).settings()["levels"])
+        saved = premium_ui._client(win.ctx).settings()["levels"]
+        assert [lv["id"] for lv in saved] == ["lite", "standard", "premium"]
+        assert saved[2]["models"]["ENG"] == "anthropic/claude-opus-5.5"
+        cardw._test()
+        assert "Premium: Mathematics, English, Science" in said[-1][1]
 
         # A learner computer connects; the owner adds ₹25 to it.
         learner = PremiumClient(server["url"], tmp_path / "mary" / "premium.json", hashes=_hashes("mary-pc"))
@@ -287,3 +356,60 @@ def test_studio_settings_card_connects_and_adds_credit(server, tmp_path, monkeyp
         win.shutdown()
         faulthandler.cancel_dump_traceback_later()
         db.close()
+
+
+def test_learner_settings_card_connects_and_shows_the_levels(server, tmp_path, monkeypatch):
+    """Kagay Jr (Mary): Settings > Premium tutor connects the computer and shows the balance and levels."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    import faulthandler
+    from app import edition
+    from app.config import Paths, Settings
+    from app.core import content
+    from app.db.connection import Database
+    from app.premium import client as client_mod
+    from app.ui.main_window import MainWindow
+    from app.ui.widgets import AppContext
+    monkeypatch.setattr(edition, "EDITION", "student")
+    adm = _admin(server, tmp_path)
+    s = _models(adm.settings())
+    s["levels"][0]["models"]["ENG"] = ""
+    adm.save_settings(s)
+    real = client_mod.PremiumClient
+    monkeypatch.setattr(client_mod, "PremiumClient",
+                        lambda srv, f, v="", **k: real(srv, f, v, hashes=_hashes("mary-card")))
+    paths = Paths(tmp_path / "mary")
+    paths.ensure()
+    settings = Settings(paths.settings)
+    settings.set("wellbeing", {"enabled": False})
+    settings.set("updates", {"auto_check": False})
+    content.set_role(settings, "student")
+    settings.data["premium"] = {"server": server["url"]}
+    db = Database(paths)
+    db.open()
+    win = MainWindow(AppContext(paths, settings, db))
+    try:
+        page = win.pages["settings"]
+        page.refresh()
+        assert page.premium_card is None                    # no admin card on a learner's app
+        cardw = page.learner_premium_card
+        assert cardw is not None and not cardw.frame.isHidden()
+        assert "Not connected" in cardw.state.text()
+        a = cardw.check()
+        assert a is not None and a.balance_paise == 10000
+        assert "₹100.00" in cardw.state.text() and "Premium tutor is on" in cardw.state.text()
+        text = cardw.levels.text()
+        assert "<b>Lite</b>: Mathematics, Science" in text
+        assert "<b>Premium</b>: Mathematics, English, Science" in text
+        page.refresh()
+        assert a.account in cardw.state.text()
+        if os.environ.get("S9_SHOTS"):
+            cardw.check()
+            cardw.frame.grab().save(os.path.join(os.environ["S9_SHOTS"], "premium_learner_card.png"))
+    finally:
+        win.shutdown()
+        faulthandler.cancel_dump_traceback_later()
+        db.close()
+        adm.save_settings(_models(s))

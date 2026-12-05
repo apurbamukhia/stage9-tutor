@@ -24,11 +24,11 @@ async function call(path, { method = 'GET', body, token, admin } = {}) {
 const hello = (win, board) => call('/v1/hello', { method: 'POST', body: { win, board, app_version: '0.16.0' } });
 const setModels = async (extra = {}) => {
   const s = (await call('/v1/admin/settings', { admin: ADMIN })).data;
-  s.levels = s.levels.map((l) => ({ ...l, model: `test/${l.id}` }));
+  s.levels = s.levels.map((l) => ({ ...l, models: { MATH: `test/${l.id}-math`, ENG: `test/${l.id}-eng`, SCI: `test/${l.id}-sci` } }));
   return call('/v1/admin/settings', { method: 'PUT', admin: ADMIN, body: { ...s, ...extra } });
 };
-const say = (token, level = 'standard', text = 'What is 3 + 4?') =>
-  call('/v1/chat', { method: 'POST', token, body: { level, messages: [{ role: 'user', content: text }] } });
+const say = (token, level = 'standard', text = 'What is 3 + 4?', subject = 'MATH') =>
+  call('/v1/chat', { method: 'POST', token, body: { level, subject, messages: [{ role: 'user', content: text }] } });
 
 before(async () => {
   fake = http.createServer((req, res) => {
@@ -125,20 +125,82 @@ test('a message is charged OpenRouter cost x margin in paise, and the key and sa
   assert.equal(r.data.balance_paise, 10000 - 6);
   const sent = ai.calls[0];
   assert.equal(sent.auth, 'Bearer sk-or-test');
-  assert.equal(sent.body.model, 'test/standard');
+  assert.equal(sent.body.model, 'test/standard-math');
+  assert.deepEqual(sent.body.reasoning, { effort: 'medium', exclude: true });
   assert.equal(sent.body.messages[0].role, 'system');
   assert.match(sent.body.messages[0].content, /about 14 years old/);
   assert.equal(sent.body.messages[1].content, 'What is 3 + 4?');
   assert.equal(sent.body.user, a.data.account);
 });
 
-test('a message never costs more than the hold, and the hold never exceeds the balance', async () => {
+test('a message costing more than the hold is charged in full from the balance, never below zero', async () => {
   await setModels({ margin: 1.5, inr_per_usd: 90 });
   const a = await hello(hex('win-F'), hex('board-F'));
-  ai.cost = 5; // a huge reply: 67,500 paise, but standard holds at most 300
-  const r = await say(a.data.token);
-  assert.equal(r.data.charge_paise, 300);
-  assert.equal(r.data.balance_paise, 10000 - 300);
+  ai.cost = 0.1; // 0.1 x 90 x 100 x 1.5 = 1350 paise; standard holds 1500
+  let r = await say(a.data.token);
+  assert.equal(r.data.charge_paise, 1350);
+  ai.cost = 0.5; // 6750 paise, more than the 1500 hold: still charged in full
+  r = await say(a.data.token);
+  assert.equal(r.data.charge_paise, 6750);
+  assert.equal(r.data.balance_paise, 10000 - 1350 - 6750);
+  ai.cost = 5; // 67,500 paise: only the 1900 left can be taken
+  r = await say(a.data.token);
+  assert.equal(r.data.charge_paise, 1900);
+  assert.equal(r.data.balance_paise, 0);
+  ai.cost = 0.0004;
+});
+
+test('each subject has its own model in each level; the subject must be given', async () => {
+  const s = (await call('/v1/admin/settings', { admin: ADMIN })).data;
+  assert.deepEqual(s.levels.map((l) => [l.id, l.name]), [['lite', 'Lite'], ['standard', 'Standard'], ['premium', 'Premium']]);
+  s.levels[2].models = { MATH: 'openai/gpt-6.2-astra', ENG: 'anthropic/claude-opus-5.5', SCI: '' };
+  assert.equal((await call('/v1/admin/settings', { method: 'PUT', admin: ADMIN, body: s })).status, 200);
+  const a = await hello(hex('win-S'), hex('board-S'));
+  ai.cost = 0.0001; ai.calls.length = 0;
+  assert.equal((await say(a.data.token, 'premium', 'Explain a metaphor', 'ENG')).status, 200);
+  assert.equal(ai.calls[0].body.model, 'anthropic/claude-opus-5.5');
+  assert.deepEqual(ai.calls[0].body.reasoning, { effort: 'high', exclude: true });
+  assert.equal((await say(a.data.token, 'premium', 'Solve 2x = 6', 'MATH')).status, 200);
+  assert.equal(ai.calls[1].body.model, 'openai/gpt-6.2-astra');
+  const sci = await say(a.data.token, 'premium', 'What is a cell?', 'SCI');
+  assert.equal(sci.status, 503);
+  assert.equal(sci.data.error, 'level_not_ready');
+  assert.equal((await say(a.data.token, 'premium', 'Hi', 'ART')).status, 400);
+  const me = await call('/v1/me', { token: a.data.token });
+  const prem = me.data.levels.find((l) => l.id === 'premium');
+  assert.deepEqual(prem.subjects, ['MATH', 'ENG']);
+  assert.equal(prem.ready, true);
+  // A bad model name and a bad thinking setting are refused.
+  s.levels[0].models.MATH = 'not a model';
+  assert.equal((await call('/v1/admin/settings', { method: 'PUT', admin: ADMIN, body: s })).status, 400);
+  s.levels[0].models.MATH = '';
+  s.levels[0].thinking = 'lots';
+  assert.equal((await call('/v1/admin/settings', { method: 'PUT', admin: ADMIN, body: s })).status, 400);
+  await setModels();
+});
+
+test('settings saved with the old names and one model per level are carried over', async () => {
+  const db = await mf.getD1Database('DB');
+  const old = (await call('/v1/admin/settings', { admin: ADMIN })).data;
+  old.levels = [
+    { id: 'quick', name: 'Quick', model: 'x/quick', images: false, max_tokens: 500, reserve_paise: 100, estimate_paise: 10 },
+    { id: 'standard', name: 'Standard', model: 'x/std', images: true, max_tokens: 900, reserve_paise: 300, estimate_paise: 30 },
+    { id: 'best', name: 'Best', model: '', images: true, max_tokens: 1500, reserve_paise: 1000, estimate_paise: 100 },
+  ];
+  await db.prepare('UPDATE settings SET json = ? WHERE id = 1').bind(JSON.stringify(old)).run();
+  const s = (await call('/v1/admin/settings', { admin: ADMIN })).data;
+  assert.deepEqual(s.levels.map((l) => [l.id, l.name]), [['lite', 'Lite'], ['standard', 'Standard'], ['premium', 'Premium']]);
+  assert.deepEqual(s.levels[0].models, { MATH: 'x/quick', ENG: 'x/quick', SCI: 'x/quick' });
+  assert.equal(s.levels[0].thinking, 'off');
+  assert.equal(s.levels[0].model, undefined);
+  // An older Studio that still sends one model per level is understood too.
+  assert.equal((await call('/v1/admin/settings', { method: 'PUT', admin: ADMIN, body: old })).status, 200);
+  const a = await hello(hex('win-O'), hex('board-O'));
+  ai.calls.length = 0;
+  assert.equal((await say(a.data.token, 'lite', 'Hi', 'SCI')).status, 200);
+  assert.equal(ai.calls[0].body.model, 'x/quick');
+  assert.deepEqual(ai.calls[0].body.reasoning, { enabled: false });
+  await setModels();
 });
 
 test('when the AI fails nothing is charged', async () => {
@@ -156,20 +218,23 @@ test('free models can be charged a test price; at zero the tutor stops', async (
   await setModels({ test_price_paise: 4000, starter_paise: 10000 });
   const a = await hello(hex('win-H'), hex('board-H'));
   ai.cost = 0;
-  // Best holds 1000 paise; test price 4000 is capped at the hold.
-  let r = await say(a.data.token, 'best');
-  assert.equal(r.data.charge_paise, 1000);
-  for (let i = 0; i < 9; i++) r = await say(a.data.token, 'best');
+  // ₹100: 4000 + 4000, then only the 2000 left.
+  let r = await say(a.data.token, 'premium');
+  assert.equal(r.data.charge_paise, 4000);
+  r = await say(a.data.token, 'premium');
+  r = await say(a.data.token, 'premium');
+  assert.equal(r.data.charge_paise, 2000);
   assert.equal(r.data.balance_paise, 0);
-  r = await say(a.data.token, 'best');
+  r = await say(a.data.token, 'premium');
   assert.equal(r.status, 402);
   assert.equal(r.data.error, 'no_credits');
   // The owner adds ₹50: the tutor works again.
   const c = await call('/v1/admin/credit', { method: 'POST', admin: ADMIN, body: { account: a.data.account, paise: 5000, reason: 'test' } });
   assert.equal(c.data.balance_paise, 5000);
-  r = await say(a.data.token, 'quick');
+  r = await say(a.data.token, 'lite');
   assert.equal(r.status, 200);
-  assert.equal(r.data.charge_paise, 100); // quick holds 100
+  assert.equal(r.data.charge_paise, 4000);
+  assert.equal(r.data.balance_paise, 1000);
   await setModels({ test_price_paise: 0 });
 });
 
@@ -178,10 +243,10 @@ test('pictures only go to levels that can see them', async () => {
   const a = await hello(hex('win-I'), hex('board-I'));
   ai.cost = 0.0001;
   const pic = [{ role: 'user', content: [{ type: 'text', text: 'Look' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,iVBORw0KGgo=' } }] }];
-  const quick = await call('/v1/chat', { method: 'POST', token: a.data.token, body: { level: 'quick', messages: pic } });
+  const quick = await call('/v1/chat', { method: 'POST', token: a.data.token, body: { level: 'lite', subject: 'SCI', messages: pic } });
   assert.equal(quick.status, 400);
   assert.equal(quick.data.error, 'no_pictures');
-  const std = await call('/v1/chat', { method: 'POST', token: a.data.token, body: { level: 'standard', messages: pic } });
+  const std = await call('/v1/chat', { method: 'POST', token: a.data.token, body: { level: 'standard', subject: 'SCI', messages: pic } });
   assert.equal(std.status, 200);
 });
 
@@ -189,8 +254,8 @@ test('too many messages in a minute are slowed down', async () => {
   await setModels({ rate_per_minute: 3, test_price_paise: 0 });
   const a = await hello(hex('win-J'), hex('board-J'));
   ai.cost = 0.0001;
-  for (let i = 0; i < 3; i++) assert.equal((await say(a.data.token, 'quick')).status, 200);
-  assert.equal((await say(a.data.token, 'quick')).status, 429);
+  for (let i = 0; i < 3; i++) assert.equal((await say(a.data.token, 'lite')).status, 200);
+  assert.equal((await say(a.data.token, 'lite')).status, 429);
   await setModels({ rate_per_minute: 20 });
 });
 

@@ -45,8 +45,14 @@ says `"ok": true`.
 
 ### 6. Connect Kagay Jr Studio
 *Settings > Premium credits*: paste the address and the admin key, **Save**, **Test connection**.
-Then **Levels and prices...**: choose a model for Quick, Standard and Best (free models while testing),
-and set a **test price** so balances still go down with free models.
+Then **Levels and prices...**: choose one model for each subject (Mathematics, English, Science) in each
+level - Lite, Standard and Premium (**Fill in suggested models** puts in the owner's table) - set what
+learners pay (OpenRouter's cost × the multiplier, 2.5 by default) and, while testing with free models, a
+**test price** so balances still go down.
+
+Learners' computers (Kagay Jr) use the owner's server address built into the app, or the address the Studio
+publishes with its content. *Settings > Premium tutor > Connect / check credits* connects one and shows its
+balance.
 
 Run the workflow again whenever the server code changes; accounts and balances are kept.
 
