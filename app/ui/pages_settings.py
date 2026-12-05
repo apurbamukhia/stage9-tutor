@@ -32,7 +32,13 @@ class SettingsPage(Page):
     def __init__(self, ctx: AppContext):
         super().__init__(ctx, "Settings", f"{APP_NAME} {APP_VERSION}")
         s = ctx.settings
-        self.body.addWidget(banner(PRIVACY, "info"))
+        from app import edition
+        # 5 Dec 2026 (owner): Kagay Jr Studio is for content only, so its Settings leave out the privacy notice and
+        # everything about a learner (copy-paste tutor per subject, demo/real student data, exporting or deleting
+        # student data, wellbeing, revision planner). Kagay Jr keeps them all.
+        self.lean = edition.is_studio()
+        if not self.lean:
+            self.body.addWidget(banner(PRIVACY, "info"))
 
         # About / version identification
         f, lay = card("About this version")
@@ -73,12 +79,17 @@ class SettingsPage(Page):
         self.body.addWidget(f)
 
         # Providers
+        self.prov = {}
+        if not self.lean:
+            self._providers_card(s)
+        self._rest_of_page(ctx, s)
+
+    def _providers_card(self, s):
         f, lay = card("AI tutor for each subject")
         lay.addWidget(label("Starting assignments follow your design (Claude for English, ChatGPT for Mathematics, Gemini for "
                             "Science). They are hypotheses to test, not proven rankings. Each provider has its own prompt and "
                             "report format, so a report must go back into a session made for the same provider.", "Muted"))
         form = QFormLayout()
-        self.prov = {}
         for code, name, _ in SUBJECTS:
             c = QComboBox()
             for k, p in PROVIDERS.items():
@@ -90,17 +101,22 @@ class SettingsPage(Page):
         lay.addLayout(hrow(None, button("Save", "Primary", self._save_providers)))
         self.body.addWidget(f)
 
+    def _rest_of_page(self, ctx, s):
+        lean = self.lean
         # Data
         f, lay = card("Data")
         self.data_label = label("", "Muted")
         lay.addWidget(self.data_label)
-        self.mode_label = label("")
-        lay.addWidget(self.mode_label)
+        self.mode_label = None
+        if not lean:
+            self.mode_label = label("")
+            lay.addWidget(self.mode_label)
         lay.addLayout(hrow(button("Open data folder", None, lambda: self._open(ctx.paths.root)),
                            button("Change data folder...", None, self._change_dir),
                            button("Check data integrity", None, self._check), None))
-        lay.addLayout(hrow(button("Switch real / demo data", "Primary", self._toggle_demo),
-                           button("Reset demo data", None, self._reset_demo), None))
+        if not lean:
+            lay.addLayout(hrow(button("Switch real / demo data", "Primary", self._toggle_demo),
+                               button("Reset demo data", None, self._reset_demo), None))
         self.body.addWidget(f)
 
         # Shared content (v0.6.0)
@@ -117,7 +133,10 @@ class SettingsPage(Page):
         if not edition.is_student():          # v0.16.0: Premium credits are looked after from the Studio
             from app.ui.premium_ui import PremiumCard
             self.premium_card = PremiumCard(self)
-            self.body.addWidget(self.premium_card.frame)
+            if self.lean:
+                self.body.insertWidget(1, self.premium_card.frame)     # 0.16.8: on Jane, straight after About
+            else:
+                self.body.addWidget(self.premium_card.frame)
         self.learner_premium_card = None
         if not edition.is_studio():           # 5 Dec 2026: a learner's computer connects to the Premium tutor
             from app.ui.premium_learner_ui import LearnerPremiumCard
@@ -145,8 +164,25 @@ class SettingsPage(Page):
         self.body.addWidget(f)
 
         # Export
+        self.levels, self.counts = {}, None
+        if not lean:
+            self._export_card()
+        self._rules_card(s)
+        if not lean:
+            self._learner_cards(s)
+
+        # Diagnostics and deletion
+        f, lay = card("Logs" if lean else "Diagnostics and deletion")
+        row = [button("Open log folder", None, lambda: self._open(ctx.paths.logs)),
+               button("Export logs...", None, self._export_logs), None]
+        if not lean:
+            row.append(button("Delete all student data...", "Danger", self._delete_all))
+        lay.addLayout(hrow(*row))
+        self.body.addWidget(f)
+        self.body.addStretch(1)
+
+    def _export_card(self):
         f, lay = card("Export student data")
-        self.levels = {}
         for k, (t, d) in export.LEVELS.items():
             rb = QRadioButton(t)
             self.levels[k] = rb
@@ -160,7 +196,7 @@ class SettingsPage(Page):
         lay.addLayout(hrow(None, button("Export...", "Primary", self._export)))
         self.body.addWidget(f)
 
-        # Rules
+    def _rules_card(self, s):
         f, lay = card("Repository and assessment rules")
         form = QFormLayout()
         self.retention = QComboBox()
@@ -198,6 +234,7 @@ class SettingsPage(Page):
         lay.addLayout(hrow(None, button("Save rules", "Primary", self._save_rules)))
         self.body.addWidget(f)
 
+    def _learner_cards(self, s):
         # Wellbeing
         f, lay = card("Wellbeing")
         wb = s.get("wellbeing") or {}
@@ -237,14 +274,6 @@ class SettingsPage(Page):
         lay.addLayout(hrow(None, button("Save", "Primary", self._save_planner)))
         self.body.addWidget(f)
 
-        # Diagnostics and deletion
-        f, lay = card("Diagnostics and deletion")
-        lay.addLayout(hrow(button("Open log folder", None, lambda: self._open(ctx.paths.logs)),
-                           button("Export logs...", None, self._export_logs), None,
-                           button("Delete all student data...", "Danger", self._delete_all)))
-        self.body.addWidget(f)
-        self.body.addStretch(1)
-
     # ---------------------------------------------------------------- refresh
     def refresh(self):
         db = self.ctx.db
@@ -279,14 +308,17 @@ class SettingsPage(Page):
             self.update_status.setText("Last checked for updates: " + (self.ctx.fmt_date(u["last_check"], True)
                                                                        if u.get("last_check") else "not yet"))
         self.data_label.setText(f"Data folder: {self.ctx.paths.root}")
-        self.mode_label.setText("<b>Using DEMO data</b> (separate files; invented content)." if db.demo else
-                                "<b>Using real student data.</b>")
+        if self.mode_label is not None:
+            self.mode_label.setText("<b>Using DEMO data</b> (separate files; invented content)." if db.demo else
+                                    "<b>Using real student data.</b>")
         b = self.ctx.settings.get("backup") or {}
         txt = f"Last successful automatic backup: {self.ctx.fmt_date(b.get('last_success'), True)}"
         if b.get("last_failure"):
             txt += (f"<br><span style='color:#b42318'>Last failure: {self.ctx.fmt_date(b['last_failure'], True)} - "
                     f"{b.get('last_failure_reason') or ''}</span>")
         self.backup_status.setText(txt)
+        if self.counts is None:
+            return
         c = export.preview_counts(db)
         self.counts.setText(f"Currently stored: {c['objectives']} objectives, {c['sessions']} sessions, {c['evidence']} "
                             f"evidence items, {c['prompts']} saved prompts, {c['submissions']} pasted reports.")

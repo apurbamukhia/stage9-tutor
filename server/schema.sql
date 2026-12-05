@@ -43,3 +43,25 @@ CREATE TABLE IF NOT EXISTS settings (
   id    INTEGER PRIMARY KEY CHECK (id = 1),
   json  TEXT NOT NULL
 );
+
+-- 0.16.8: learners top up their credit with UPI through Razorpay payment links (owner, 5 Dec 2026).
+-- One row per link the app asked for. Credit is added exactly once, when Razorpay says it was paid
+-- (its webhook, or the app asking "has it been paid?"), in the same transaction that marks the row paid.
+CREATE TABLE IF NOT EXISTS topups (
+  id          TEXT PRIMARY KEY,              -- Razorpay payment link id, plink_...
+  account_id  TEXT NOT NULL REFERENCES accounts(id),
+  amount      INTEGER NOT NULL,              -- paise
+  status      TEXT NOT NULL DEFAULT 'created', -- created, paid, expired, cancelled
+  created_at  INTEGER NOT NULL,
+  paid_at     INTEGER,
+  payment_id  TEXT,                          -- Razorpay payment id, pay_...
+  url         TEXT                           -- the link the learner opens or scans
+);
+CREATE INDEX IF NOT EXISTS topups_account ON topups(account_id, created_at);
+
+-- 0.16.8: accounts the owner has paused (no tutor messages, no top-ups) until unpaused.
+CREATE TABLE IF NOT EXISTS blocked (
+  account_id  TEXT PRIMARY KEY REFERENCES accounts(id),
+  at          INTEGER NOT NULL,
+  reason      TEXT
+);

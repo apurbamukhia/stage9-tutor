@@ -11,6 +11,8 @@
 //
 // Only the default export is allowed: Workers treat every named export as a handler.
 // Secrets (set with `wrangler secret put`, never in files): OPENROUTER_KEY, ADMIN_KEY, TOKEN_SECRET.
+// Optional (0.16.8): OPENROUTER_MGMT_KEY (lets the Studio see the OpenRouter balance left),
+// RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET (learners top up with UPI), RAZORPAY_WEBHOOK_SECRET (instant confirmation).
 
 const DEFAULTS = {
   margin: 2.5,             // learners pay OpenRouter's cost x this (owner, 5 Dec 2026: 2.5; changed in the Studio any time)
@@ -18,6 +20,12 @@ const DEFAULTS = {
   starter_paise: 0,        // credit for each new computer (owner, 3 Dec 2026: none for now; was ₹100)
   test_price_paise: 0,     // > 0: a free model's message is charged this (pretend money, for testing)
   rate_per_minute: 20,     // messages a minute per account
+  // 0.16.8 (owner, 5 Dec 2026): learners top up their own credit with UPI through Razorpay. Prepaid only.
+  topup_enabled: false,
+  topup_amounts_paise: [10000, 20000, 50000],   // the buttons the learner sees (₹100, ₹200, ₹500)
+  topup_min_paise: 5000,
+  topup_max_paise: 500000,
+  topup_upi_only: false,   // true = Razorpay "UPI Payment Link" (live keys only); false = standard link (UPI, cards...)
   // Owner, 5 Dec 2026: three levels named Lite / Standard / Premium, and one model per subject in each level.
   // max_tokens counts the model's thinking too; thinking is sent to OpenRouter as reasoning.effort.
   levels: [
@@ -144,6 +152,13 @@ function checkSettings(s) {
   if (!Number.isInteger(s.starter_paise) || !num(s.starter_paise, 0, 100000)) return 'starter_paise must be 0 to 100000';
   if (!Number.isInteger(s.test_price_paise) || !num(s.test_price_paise, 0, 10000)) return 'test_price_paise must be 0 to 10000';
   if (!Number.isInteger(s.rate_per_minute) || !num(s.rate_per_minute, 1, 120)) return 'rate_per_minute must be 1 to 120';
+  if (typeof s.topup_enabled !== 'boolean' || typeof s.topup_upi_only !== 'boolean') return 'topup_enabled and topup_upi_only must be true or false';
+  if (!Number.isInteger(s.topup_min_paise) || !num(s.topup_min_paise, 100, 1000000)) return 'topup_min_paise must be 100 to 1000000';
+  if (!Number.isInteger(s.topup_max_paise) || !num(s.topup_max_paise, s.topup_min_paise, 1000000)) return 'topup_max_paise must be at least the minimum, at most 1000000';
+  if (!Array.isArray(s.topup_amounts_paise) || s.topup_amounts_paise.length > 6
+      || !s.topup_amounts_paise.every((a) => Number.isInteger(a) && a >= s.topup_min_paise && a <= s.topup_max_paise)) {
+    return 'topup_amounts_paise must be up to 6 whole amounts between the minimum and the maximum';
+  }
   if (!Array.isArray(s.levels) || s.levels.length < 1 || s.levels.length > 6) return 'levels must be a list of 1 to 6';
   const ids = new Set();
   for (const l of s.levels) {
@@ -241,7 +256,136 @@ async function me(request, env) {
   const recent = await env.DB.prepare(
     "SELECT at, kind, amount, level FROM ledger WHERE account_id = ? AND status != 'released' ORDER BY id DESC LIMIT 20")
     .bind(acc.id).all();
-  return reply({ account: acc.id, balance_paise: acc.balance, levels: publicLevels(settings), recent: recent.results });
+  return reply({ account: acc.id, balance_paise: acc.balance, levels: publicLevels(settings), recent: recent.results,
+    blocked: await isBlocked(env.DB, acc.id), topup: topupInfo(settings, env) });
+}
+
+async function isBlocked(db, id) {
+  return !!(await db.prepare('SELECT 1 AS b FROM blocked WHERE account_id = ?').bind(id).first());
+}
+
+// ------------------------------------------------------------------ top-ups (Razorpay, 0.16.8)
+const razorpayReady = (env) => !!(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
+
+function topupInfo(settings, env) {
+  return { enabled: !!settings.topup_enabled && razorpayReady(env), amounts_paise: settings.topup_amounts_paise,
+    min_paise: settings.topup_min_paise, max_paise: settings.topup_max_paise };
+}
+
+async function razorpay(env, method, path, body) {
+  const res = await fetch((env.RAZORPAY_API || 'https://api.razorpay.com/v1') + path, {
+    method,
+    headers: { authorization: 'Basic ' + btoa(`${env.RAZORPAY_KEY_ID}:${env.RAZORPAY_KEY_SECRET}`), 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(30000),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) {
+    const detail = (data && data.error && data.error.description) || `HTTP ${res.status}`;
+    throw new HttpError(502, 'payment_unavailable', `Payments are not available right now (${detail}).`);
+  }
+  return data;
+}
+
+// Adds the credit exactly once: the three statements run as one transaction, and only while the row is
+// still 'created', so a webhook and the app's own check arriving together cannot both add it.
+async function creditTopup(db, id, paymentId) {
+  const t = now();
+  const open = "EXISTS (SELECT 1 FROM topups WHERE id = ?1 AND status = 'created')";
+  const res = await db.batch([
+    db.prepare(`UPDATE accounts SET balance = balance + (SELECT amount FROM topups WHERE id = ?1)
+        WHERE id = (SELECT account_id FROM topups WHERE id = ?1) AND ${open}`).bind(id),
+    db.prepare(`INSERT INTO ledger (account_id, at, kind, amount, reason)
+        SELECT account_id, ?2, 'topup', amount, ?3 FROM topups WHERE id = ?1 AND status = 'created'`).bind(id, t, `UPI top-up ${paymentId || id}`),
+    db.prepare("UPDATE topups SET status = 'paid', paid_at = ?2, payment_id = ?3 WHERE id = ?1 AND status = 'created'")
+      .bind(id, t, paymentId || null),
+  ]);
+  return res[2].meta.changes === 1;
+}
+
+// Razorpay's view of a link -> our row (credit when paid in full).
+async function applyLink(db, link, paymentId) {
+  const row = await db.prepare('SELECT * FROM topups WHERE id = ?').bind(link.id).first();
+  if (!row || row.status !== 'created') return row;
+  if (link.status === 'paid') {
+    if (link.currency === 'INR' && Number(link.amount_paid) >= row.amount) {
+      const pay = paymentId || (Array.isArray(link.payments) && link.payments.length ? link.payments[0].payment_id : null);
+      await creditTopup(db, row.id, pay);
+    } else {
+      console.error('stage9-credits top-up amount mismatch', link.id, link.amount_paid, row.amount);
+    }
+  } else if (link.status === 'expired' || link.status === 'cancelled') {
+    await db.prepare("UPDATE topups SET status = ? WHERE id = ? AND status = 'created'").bind(link.status, row.id).run();
+  }
+  return db.prepare('SELECT * FROM topups WHERE id = ?').bind(link.id).first();
+}
+
+async function topupCreate(request, env) {
+  const acc = await accountFromRequest(request, env);
+  const settings = await loadSettings(env.DB);
+  if (!topupInfo(settings, env).enabled) throw new HttpError(503, 'topup_off', 'Topping up in the app is not switched on yet.');
+  if (await isBlocked(env.DB, acc.id)) throw new HttpError(403, 'blocked', 'This account is paused. Ask the person who runs Kagay Jr.');
+  const body = await readJson(request);
+  const amount = body.amount_paise;
+  if (!Number.isInteger(amount) || amount < settings.topup_min_paise || amount > settings.topup_max_paise) {
+    throw new HttpError(400, 'bad_amount', `Choose an amount from ₹${settings.topup_min_paise / 100} to ₹${settings.topup_max_paise / 100}.`);
+  }
+  const t = now();
+  const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM topups WHERE account_id = ? AND created_at > ?').bind(acc.id, t - 3600).first();
+  if (recent.n >= 10) throw new HttpError(429, 'slow_down', 'Too many payment links in an hour. Try again later.');
+  const rand = [...crypto.getRandomValues(new Uint8Array(3))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const link = await razorpay(env, 'POST', '/payment_links', {
+    amount, currency: 'INR', accept_partial: false,
+    description: `Kagay Jr credits for ${acc.id}`,
+    reference_id: `${acc.id}-${t}-${rand}`,
+    expire_by: t + 60 * 60,
+    reminder_enable: false,
+    notify: { sms: false, email: false },
+    notes: { account: acc.id, app: 'Kagay Jr' },
+    ...(settings.topup_upi_only ? { upi_link: true } : {}),
+  });
+  if (typeof link.id !== 'string' || typeof link.short_url !== 'string') {
+    throw new HttpError(502, 'payment_unavailable', 'Payments are not available right now.');
+  }
+  await env.DB.prepare('INSERT INTO topups (id, account_id, amount, status, created_at, url) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(link.id, acc.id, amount, 'created', t, link.short_url).run();
+  return reply({ id: link.id, url: link.short_url, amount_paise: amount, status: 'created', expires_at: t + 3600 });
+}
+
+async function topupStatus(request, env, id) {
+  const acc = await accountFromRequest(request, env);
+  let row = await env.DB.prepare('SELECT * FROM topups WHERE id = ? AND account_id = ?').bind(id, acc.id).first();
+  if (!row) throw new HttpError(404, 'no_topup', 'No such payment.');
+  if (row.status === 'created' && razorpayReady(env)) {
+    try {
+      row = await applyLink(env.DB, await razorpay(env, 'GET', `/payment_links/${encodeURIComponent(id)}`), null) || row;
+    } catch (e) {
+      if (!(e instanceof HttpError)) throw e;          // Razorpay busy: say "not yet" and let the app ask again
+    }
+  }
+  const bal = await env.DB.prepare('SELECT balance FROM accounts WHERE id = ?').bind(acc.id).first();
+  return reply({ id: row.id, status: row.status, amount_paise: row.amount, balance_paise: bal.balance });
+}
+
+async function hexHmac(secret, text) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function razorpayWebhook(request, env) {
+  if (!env.RAZORPAY_WEBHOOK_SECRET) throw new HttpError(503, 'no_webhook', 'The webhook secret is not set on the server.');
+  const raw = await request.text();
+  if (raw.length > MAX_BODY) throw new HttpError(413, 'too_large', 'Too large.');
+  const sig = request.headers.get('x-razorpay-signature') || '';
+  if (!sameText(sig, await hexHmac(env.RAZORPAY_WEBHOOK_SECRET, raw))) throw new HttpError(401, 'bad_signature', 'Bad signature.');
+  let ev;
+  try { ev = JSON.parse(raw); } catch { throw new HttpError(400, 'bad_json', 'Not JSON.'); }
+  const link = ev && ev.payload && ev.payload.payment_link && ev.payload.payment_link.entity;
+  const pay = ev && ev.payload && ev.payload.payment && ev.payload.payment.entity;
+  if (link && typeof link.id === 'string' && ['payment_link.paid', 'payment_link.expired', 'payment_link.cancelled'].includes(ev.event)) {
+    await applyLink(env.DB, link, pay && typeof pay.id === 'string' ? pay.id : null);
+  }
+  return reply({ ok: true });       // anything else (or an unknown link) is acknowledged so Razorpay stops retrying
 }
 
 // ------------------------------------------------------------------ the tutor
@@ -290,6 +434,7 @@ async function chat(request, env) {
   const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM ledger WHERE account_id = ? AND kind = 'chat' AND at > ?")
     .bind(acc.id, t - 60).first();
   if (recent.n >= settings.rate_per_minute) throw new HttpError(429, 'slow_down', 'Too many messages in a minute. Wait a moment.');
+  if (await isBlocked(env.DB, acc.id)) throw new HttpError(403, 'blocked', 'This account is paused. Ask the person who runs Kagay Jr.');
   if (acc.balance <= 0) return reply({ error: 'no_credits', message: 'Your credits are used up.', balance_paise: 0 }, 402);
 
   // Hold before asking the AI (never more than the balance, so it can never go below zero).
@@ -365,6 +510,69 @@ async function chat(request, env) {
 }
 
 // ------------------------------------------------------------------ the owner (Kagay Jr Studio)
+function monthStart(y, m) { return Math.floor(Date.UTC(y, m, 1) / 1000); }
+
+// One month (UTC) per learner account, plus the last six months' totals.
+async function report(db, month) {
+  const d = new Date();
+  let y = d.getUTCFullYear(), m = d.getUTCMonth();
+  if (typeof month === 'string' && /^\d{4}-\d{2}$/.test(month)) { y = +month.slice(0, 4); m = +month.slice(5) - 1; }
+  const from = monthStart(y, m), to = monthStart(y, m + 1);
+  const sums = `COUNT(CASE WHEN kind = 'chat' AND status = 'done' THEN 1 END) AS messages,
+      COALESCE(SUM(CASE WHEN kind = 'chat' AND status = 'done' THEN cost_usd END), 0) AS cost_usd,
+      COALESCE(SUM(CASE WHEN kind = 'chat' AND status = 'done' THEN -amount END), 0) AS charged_paise,
+      COALESCE(SUM(CASE WHEN kind = 'topup' THEN amount END), 0) AS topup_paise,
+      COALESCE(SUM(CASE WHEN kind IN ('admin', 'starter') THEN amount END), 0) AS given_paise`;
+  const rows = await db.prepare(`SELECT l.account_id AS account, a.note, a.balance AS balance_paise, ${sums}
+      FROM ledger l JOIN accounts a ON a.id = l.account_id WHERE l.at >= ? AND l.at < ?
+      GROUP BY l.account_id ORDER BY charged_paise DESC`).bind(from, to).all();
+  const months = [];
+  for (let i = 5; i >= 0; i--) {
+    const f = monthStart(y, m - i), t = monthStart(y, m - i + 1);
+    const r = await db.prepare(`SELECT ${sums} FROM ledger WHERE at >= ? AND at < ?`).bind(f, t).first();
+    const md = new Date(f * 1000);
+    months.push({ month: `${md.getUTCFullYear()}-${String(md.getUTCMonth() + 1).padStart(2, '0')}`, ...r });
+  }
+  return { month: `${y}-${String(m + 1).padStart(2, '0')}`, accounts: rows.results, months };
+}
+
+async function openrouterGet(env, path, key) {
+  try {
+    const res = await fetch((env.OPENROUTER_API || 'https://openrouter.ai/api/v1') + path,
+      { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20000) });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.data) return { error: (data && data.error && data.error.message) || `HTTP ${res.status}` };
+    return data.data;
+  } catch (e) {
+    return { error: e && e.message ? e.message : 'network' };
+  }
+}
+
+// What OpenRouter itself says this server's key has spent, next to what the ledger recorded and what
+// learners were charged - so the owner can see they match, and roughly when the OpenRouter credit runs out.
+async function openrouterCheck(db, env) {
+  const d = new Date();
+  const dayFrom = Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 1000);
+  const monthFrom = monthStart(d.getUTCFullYear(), d.getUTCMonth());
+  const win = async (from) => db.prepare(`SELECT COUNT(*) AS messages, COALESCE(SUM(cost_usd), 0) AS cost_usd,
+      COALESCE(SUM(-amount), 0) AS charged_paise FROM ledger WHERE kind = 'chat' AND status = 'done' AND at >= ?`).bind(from).first();
+  const recorded = { today: await win(dayFrom), month: await win(monthFrom), all: await win(0), week: await win(Math.floor(Date.now() / 1000) - 7 * 86400) };
+  const key = await openrouterGet(env, '/key', env.OPENROUTER_KEY);
+  const credits = env.OPENROUTER_MGMT_KEY ? await openrouterGet(env, '/credits', env.OPENROUTER_MGMT_KEY) : null;
+  let remaining = null;
+  if (credits && !credits.error && typeof credits.total_credits === 'number') remaining = credits.total_credits - (credits.total_usage || 0);
+  else if (key && !key.error && typeof key.limit_remaining === 'number') remaining = key.limit_remaining;
+  const weekly = key && !key.error && typeof key.usage_weekly === 'number' ? key.usage_weekly : recorded.week.cost_usd;
+  const perDay = weekly / 7;
+  const daysLeft = remaining !== null && perDay > 0 ? remaining / perDay : null;
+  const settings = await loadSettings(db);
+  const topups = await db.prepare(`SELECT COALESCE(SUM(CASE WHEN at >= ? THEN amount END), 0) AS month,
+      COALESCE(SUM(amount), 0) AS all_time FROM ledger WHERE kind = 'topup'`).bind(monthFrom).first();
+  return { key, credits, recorded, remaining_usd: remaining, per_day_usd: perDay, days_left: daysLeft,
+    runs_out_at: daysLeft !== null ? Math.floor(Date.now() / 1000 + daysLeft * 86400) : null,
+    inr_per_usd: settings.inr_per_usd, margin: settings.margin, topups_paise: topups, has_mgmt_key: !!env.OPENROUTER_MGMT_KEY };
+}
+
 function requireAdmin(request, env) {
   if (!env.ADMIN_KEY) throw new HttpError(503, 'no_admin', 'The admin key is not set on the server.');
   if (!sameText(request.headers.get('x-admin-key') || '', env.ADMIN_KEY)) throw new HttpError(403, 'not_admin', 'Wrong admin key.');
@@ -388,7 +596,10 @@ async function admin(request, env, path) {
   if (path === '/v1/admin/accounts' && request.method === 'GET') {
     const rows = await db.prepare(`SELECT a.id, a.created_at, a.last_seen, a.balance, a.app_version, a.note,
         COALESCE((SELECT -SUM(amount) FROM ledger l WHERE l.account_id = a.id AND l.kind = 'chat' AND l.status = 'done'), 0) AS spent,
-        COALESCE((SELECT COUNT(*) FROM ledger l WHERE l.account_id = a.id AND l.kind = 'chat' AND l.status = 'done'), 0) AS messages
+        COALESCE((SELECT COUNT(*) FROM ledger l WHERE l.account_id = a.id AND l.kind = 'chat' AND l.status = 'done'), 0) AS messages,
+        COALESCE((SELECT SUM(amount) FROM ledger l WHERE l.account_id = a.id AND l.kind = 'topup'), 0) AS topups,
+        COALESCE((SELECT SUM(amount) FROM ledger l WHERE l.account_id = a.id AND l.kind IN ('admin', 'starter')), 0) AS given,
+        (SELECT 1 FROM blocked b WHERE b.account_id = a.id) AS blocked
       FROM accounts a ORDER BY a.created_at DESC LIMIT 500`).all();
     return reply({ accounts: rows.results });
   }
@@ -426,6 +637,34 @@ async function admin(request, env, path) {
     const a = await db.prepare('SELECT COUNT(*) AS accounts, COALESCE(SUM(balance), 0) AS balances_paise FROM accounts').first();
     return reply({ ...u, ...a });
   }
+  if (path === '/v1/admin/block' && request.method === 'POST') {
+    const b = await readJson(request);
+    if (typeof b.account !== 'string' || typeof b.blocked !== 'boolean') throw new HttpError(400, 'bad_block', 'Send an account and blocked true/false.');
+    const acc = await db.prepare('SELECT id FROM accounts WHERE id = ?').bind(b.account).first();
+    if (!acc) throw new HttpError(404, 'no_account', 'No such account.');
+    if (b.blocked) {
+      await db.prepare('INSERT INTO blocked (account_id, at, reason) VALUES (?, ?, ?) ON CONFLICT(account_id) DO UPDATE SET at = excluded.at, reason = excluded.reason')
+        .bind(b.account, now(), typeof b.reason === 'string' ? b.reason.slice(0, 200) : '').run();
+    } else {
+      await db.prepare('DELETE FROM blocked WHERE account_id = ?').bind(b.account).run();
+    }
+    return reply({ account: b.account, blocked: b.blocked });
+  }
+  const url = new URL(request.url);
+  if (path === '/v1/admin/ledger' && request.method === 'GET') {
+    const id = url.searchParams.get('account') || '';
+    const rows = await db.prepare(`SELECT id, at, kind, amount, status, level, model, cost_usd, tokens_in, tokens_out, reason
+      FROM ledger WHERE account_id = ? AND status != 'released' ORDER BY id DESC LIMIT 300`).bind(id).all();
+    return reply({ account: id, rows: rows.results });
+  }
+  if (path === '/v1/admin/topups' && request.method === 'GET') {
+    const rows = await db.prepare(`SELECT t.id, t.account_id, a.note, t.amount, t.status, t.created_at, t.paid_at, t.payment_id
+      FROM topups t LEFT JOIN accounts a ON a.id = t.account_id ORDER BY t.created_at DESC LIMIT 300`).all();
+    return reply({ topups: rows.results, enabled: topupInfo(await loadSettings(db), env).enabled, razorpay: razorpayReady(env),
+      webhook: !!env.RAZORPAY_WEBHOOK_SECRET });
+  }
+  if (path === '/v1/admin/report' && request.method === 'GET') return reply(await report(db, url.searchParams.get('month')));
+  if (path === '/v1/admin/openrouter' && request.method === 'GET') return reply(await openrouterCheck(db, env));
   throw new HttpError(404, 'not_found', 'Unknown admin request.');
 }
 
@@ -435,10 +674,16 @@ export default {
     const path = new URL(request.url).pathname;
     try {
       if (!env.TOKEN_SECRET || env.TOKEN_SECRET.length < 32) return fail(503, 'not_set_up', 'TOKEN_SECRET is not set on the server.');
-      if (path === '/' || path === '/v1/health') return reply({ ok: true, service: 'stage9-credits', version: 2, subjects: SUBJECTS });
+      if (path === '/' || path === '/v1/health') {
+        return reply({ ok: true, service: 'stage9-credits', version: 3, subjects: SUBJECTS,
+          features: { topup: razorpayReady(env), webhook: !!env.RAZORPAY_WEBHOOK_SECRET, openrouter_balance: !!env.OPENROUTER_MGMT_KEY } });
+      }
+      if (path === '/v1/razorpay/webhook' && request.method === 'POST') return await razorpayWebhook(request, env);
       if (path === '/v1/hello' && request.method === 'POST') return await hello(request, env);
       if (path === '/v1/me' && request.method === 'GET') return await me(request, env);
       if (path === '/v1/chat' && request.method === 'POST') return await chat(request, env);
+      if (path === '/v1/topup' && request.method === 'POST') return await topupCreate(request, env);
+      if (path.startsWith('/v1/topup/') && request.method === 'GET') return await topupStatus(request, env, decodeURIComponent(path.slice(10)));
       if (path.startsWith('/v1/admin/')) return await admin(request, env, path);
       return fail(404, 'not_found', 'Unknown request.');
     } catch (e) {

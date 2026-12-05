@@ -1,4 +1,4 @@
-# Kagay Jr - version 0.16.7
+# Kagay Jr - version 0.16.8
 
 A Windows desktop app for the Cambridge Lower Secondary Stage 9 AI tutoring workflow
 (Mathematics 0862, English 0861, Science 0893), built from the five design documents:
@@ -173,6 +173,7 @@ unzipped 0.1.0 source folder:
 
 ## Version history
 
+- **0.16.8** - Studio Settings content-only (`SettingsPage.lean` = Studio edition); Premium card on top with summary; `AccountsDialog` (find, pause via `/v1/admin/block`, `HistoryDialog` via `/v1/admin/ledger`); `MoneyDialog` (`/v1/admin/openrouter` reads OpenRouter `/key` and, with optional `OPENROUTER_MGMT_KEY`, `/credits`; `/v1/admin/report`; `/v1/admin/topups`). Learner top-ups: server `/v1/topup`, `/v1/topup/<id>`, `/v1/razorpay/webhook` (Razorpay payment links, tables `topups`, `blocked`; credit added once in one transaction), settings `topup_*`; Kagay Jr `TopupDialog` (segno QR, polls every 5 s). Optional secrets RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET, OPENROUTER_MGMT_KEY.
 - **0.16.7** - Premium levels renamed Lite / Standard / Premium with one OpenRouter model per subject per level (server `levels[].models{MATH,ENG,SCI}`, `thinking` -> `reasoning.effort`, chat needs `subject`, old settings carried over by `normalizeLevels`); settle charges the real cost up to hold + balance; default margin 2.5. App: `PremiumClient.send(level, subject, ...)`, `Level.subjects`, `premium.DEFAULT_SERVER`, packs carry `premium_server` (`content.adopt_premium_server`); Studio `LevelsDialog` subject x level grid + `SUGGESTED_MODELS`; Kagay Jr *Settings > Premium tutor* (`premium_learner_ui`). Tests `server/test/server.test.mjs`, `tests/test_premium.py`.
 - **0.16.6** - Engine v2 lesson brief (`prompt-templates/2`): repository = context, tutor writes every question new (`_rules`, `REMINDER`), teaching methods + adaptive Bloom ladder (`TEACHING_METHODS`, `BLOOM_LADDER`), textbook/workbook scope + stretch last (`_scope_lines`, `sessions.BOOK_TYPES`), strand position and last session in layer 6, `repository.bundle_mark_schemes` (all rows) + `item_assets_for`; reports gain `modelled_on` / `tutor_mark_scheme` / `stretch`, `reports.copied_from` + repository-origin flag for template-2 sessions, `sessions.generated_counts`. Tests `tests/test_engine_v2.py`.
 - **0.16.5** - Viewer finds the page in the file when `page_ref` is the book's printed number: `studio_api.find_pages` (item text match on page_texts/passages, then printed page numbers / offset, then the raw number).

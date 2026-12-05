@@ -84,3 +84,20 @@ class AdminClient(PremiumClient):
 
     def usage(self) -> dict:
         return self._admin("GET", "/v1/admin/usage")
+
+    # 0.16.8: learners, money and OpenRouter
+    def block(self, account: str, blocked: bool, reason: str = "") -> None:
+        self._admin("POST", "/v1/admin/block", {"account": account, "blocked": bool(blocked), "reason": reason})
+
+    def ledger(self, account: str) -> list[dict]:
+        from urllib.parse import quote
+        return list(self._admin("GET", f"/v1/admin/ledger?account={quote(account)}").get("rows") or [])
+
+    def topups(self) -> dict:
+        return self._admin("GET", "/v1/admin/topups")
+
+    def report(self, month: str | None = None) -> dict:
+        return self._admin("GET", "/v1/admin/report" + (f"?month={month}" if month else ""))
+
+    def openrouter(self) -> dict:
+        return self._admin("GET", "/v1/admin/openrouter")

@@ -1,4 +1,4 @@
-"""Settings > Premium credits (Kagay Jr Studio only; Premium step 1, 30 Nov 2026).
+"""Settings > Premium tutor (Kagay Jr Studio only; Premium step 1, 30 Nov 2026; 0.16.8 money and learners).
 
 The owner connects the Studio to the credits server once (address + admin key), then can:
   * set the three levels Lite / Standard / Premium - one OpenRouter model per subject in each (owner,
@@ -6,6 +6,9 @@ The owner connects the Studio to the credits server once (address + admin key), 
     rupees per dollar, the starter credit and a test price for free models;
   * see every learner computer's account, balance and spending, add credit and write a note;
   * see the totals: what OpenRouter cost and what learners were charged.
+0.16.8 (owner, 5 Dec 2026): the card shows the multiplier and models at a glance; learners can be paused and
+their history read; "OpenRouter vs learners" puts what OpenRouter says the key spent next to what the app
+recorded and charged, when the OpenRouter credit runs out, and the learners' UPI top-ups (Razorpay).
 
 Kagay Jr is built without this file.
 """
@@ -32,8 +35,15 @@ an address like <code>https://stage9-credits.yourname.workers.dev</code> and an 
 <li><b>Levels and prices...</b>: choose the OpenRouter model for each subject in Lite, Standard and Premium
 (<b>Fill in suggested models</b> puts in the owner's table), and what learners pay. While you test with free
 models, set a <b>test price</b> so the balance still goes down.</li>
-<li><b>Accounts...</b>: every learner computer appears here the first time its app connects, with the
-starter credit. Add credit to an account by hand until in-app recharge is built.</li>
+<li><b>Learners and credit...</b>: every learner computer appears here the first time its app connects, with
+the starter credit. Add credit by hand, write a name, pause an account, read its history.</li>
+<li><b>Top-ups with UPI (optional)</b>: open a Razorpay account (KYC), then put its key id and key secret in
+the GitHub secrets <code>RAZORPAY_KEY_ID</code> and <code>RAZORPAY_KEY_SECRET</code>, add a webhook in Razorpay
+for <code>payment_link.paid</code> pointing at <code>&lt;server address&gt;/v1/razorpay/webhook</code> with a
+secret you also save as <code>RAZORPAY_WEBHOOK_SECRET</code>, run <b>Deploy credits server</b>, and tick
+<i>Learners can top up</i> in Tutor models and multiplier. Razorpay pays the money into your bank account.</li>
+<li><b>OpenRouter balance (optional)</b>: create a <i>management key</i> in OpenRouter and save it as the GitHub
+secret <code>OPENROUTER_MGMT_KEY</code>, then run Deploy credits server again.</li>
 </ol>
 <p>Keep the admin key private and only on Studio computers.</p>
 """
@@ -48,12 +58,12 @@ class PremiumCard:
     def __init__(self, page):
         self.page = page
         self.ctx = page.ctx
-        self.frame, lay = card("Premium credits")
-        lay.addWidget(label("The tutor inside the app, paid with credits. Learner computers get an account and the "
-                            "starter credit by themselves; here you set the models and prices and look after the "
-                            "accounts.", "Small"))
+        self.frame, lay = card("Premium tutor - models, money and learners")
         self.state = label("")
         lay.addWidget(self.state)
+        self.summary = label("", "Small")
+        self.summary.setWordWrap(True)
+        lay.addWidget(self.summary)
         self.server = QLineEdit()
         self.server.setPlaceholderText("https://stage9-credits.yourname.workers.dev")
         self.key = QLineEdit()
@@ -66,8 +76,9 @@ class PremiumCard:
         lay.addLayout(hrow(button("Setup guide", None, self._guide), None,
                            button("Save", None, self._save),
                            button("Test connection", "Primary", self._test)))
-        lay.addLayout(hrow(None, button("Levels and prices...", None, self._levels),
-                           button("Accounts...", "Primary", self._accounts)))
+        lay.addLayout(hrow(button("Tutor models and multiplier...", "Primary", self._levels),
+                           button("Learners and credit...", "Primary", self._accounts),
+                           button("OpenRouter vs learners...", "Primary", self._money), None))
 
     def refresh(self):
         from app.core import content
@@ -129,10 +140,19 @@ class PremiumCard:
         for lv in s.get("levels", []):
             have = [SUBJECT_NAMES.get(k, k) for k, m in (lv.get("models") or {}).items() if m]
             lines.append(f"{lv.get('name')}: {', '.join(have) or 'no models yet'}")
+        self._show_summary(s)
         info(self.page, "Premium credits",
              "The credits server answered and the admin key works.\n\n"
-             f"Learners pay OpenRouter's cost × {s.get('margin')}.\n" + "\n".join(lines) +
-             "\n\nSet the models in Levels and prices.")
+             f"Learners pay OpenRouter's cost × {s.get('margin')}.\n" + "\n".join(lines))
+
+    def _show_summary(self, s: dict):
+        """One line: multiplier, how many subject × level boxes have a model, top-ups on or off."""
+        levels = s.get("levels") or []
+        filled = sum(1 for lv in levels for m in (lv.get("models") or {}).values() if m)
+        total = sum(len(lv.get("models") or {}) for lv in levels)
+        self.summary.setText(
+            f"Learners pay OpenRouter's cost <b>× {s.get('margin')}</b> · tutor models set <b>{filled} of {total}</b> "
+            f"(subject × level) · UPI top-ups <b>{'on' if s.get('topup_enabled') else 'off'}</b>")
 
     def _levels(self):
         c = _client(self.ctx)
@@ -149,10 +169,14 @@ class PremiumCard:
         except PremiumError as exc:
             warn(self.page, "Premium credits", f"Not saved: {exc}")
             return
+        self._show_summary(d.result_settings())
         info(self.page, "Premium credits", "Saved. Learner computers use the new levels and prices from their next message.")
 
     def _accounts(self):
         AccountsDialog(self.page, _client(self.ctx)).exec()
+
+    def _money(self):
+        MoneyDialog(self.page, _client(self.ctx)).exec()
 
 
 # Owner's table, 5 Dec 2026 (model IDs checked on OpenRouter that day). Capability first, with a clear step up
@@ -172,8 +196,8 @@ class LevelsDialog(QDialog):
     def __init__(self, parent, settings: dict):
         super().__init__(parent)
         from app.config import SUBJECTS
-        self.setWindowTitle("Premium - levels, models and prices")
-        self.resize(980, 700)
+        self.setWindowTitle("Premium - tutor models, multiplier and top-ups")
+        self.resize(980, 820)
         self.src = settings
         self.subjects = [(code, name) for code, name, _ in SUBJECTS]
         self.levels = settings.get("levels") or []
@@ -245,6 +269,26 @@ class LevelsDialog(QDialog):
         form.addRow("Test price for a free model's message (₹, 0 = off)", self.test)
         form.addRow("Messages a minute per computer", self.rate)
         v.addLayout(form)
+
+        # 0.16.8: learners top up with UPI through Razorpay (prepaid; owner, 5 Dec 2026).
+        v.addWidget(label("<b>Top-ups with UPI</b> - the learner's app shows a QR code to pay with any UPI app. "
+                          "Razorpay pays the money into your bank account and keeps about 2% + GST; the learner "
+                          "gets the full amount as credit. Needs the Razorpay keys on the server (Setup guide).",
+                          "Small"))
+        tf = QFormLayout()
+        self.topup_on = QCheckBox("Learners can top up their credit in the app")
+        self.topup_on.setChecked(bool(settings.get("topup_enabled")))
+        self.topup_amounts = QLineEdit(", ".join(f"{a / 100:g}" for a in settings.get("topup_amounts_paise") or [10000, 20000, 50000]))
+        self.topup_min = QDoubleSpinBox(); self.topup_min.setRange(1, 10000); self.topup_min.setValue(settings.get("topup_min_paise", 5000) / 100)
+        self.topup_max = QDoubleSpinBox(); self.topup_max.setRange(1, 10000); self.topup_max.setValue(settings.get("topup_max_paise", 500000) / 100)
+        self.topup_upi = QCheckBox("UPI only (Razorpay \"UPI Payment Link\"; works with live keys only)")
+        self.topup_upi.setChecked(bool(settings.get("topup_upi_only")))
+        tf.addRow("", self.topup_on)
+        tf.addRow("Amount buttons (₹, commas)", self.topup_amounts)
+        tf.addRow("Smallest top-up (₹)", self.topup_min)
+        tf.addRow("Largest top-up (₹)", self.topup_max)
+        tf.addRow("", self.topup_upi)
+        v.addLayout(tf)
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         bb.accepted.connect(self._ok)
         bb.rejected.connect(self.reject)
@@ -287,8 +331,18 @@ class LevelsDialog(QDialog):
                 "reserve_paise": round(self._num(r, 4, float) * 100),
                 "estimate_paise": round(self._num(r, 5, float) * 100),
             })
+        try:
+            amounts = [round(float(a.strip().replace("₹", "")) * 100) for a in self.topup_amounts.text().split(",") if a.strip()]
+        except ValueError:
+            raise ValueError("Amount buttons: write rupee amounts separated by commas, e.g. 100, 200, 500.") from None
+        lo, hi = round(self.topup_min.value() * 100), round(self.topup_max.value() * 100)
+        if hi < lo:
+            raise ValueError("The largest top-up must be at least the smallest.")
+        if len(amounts) > 6 or any(a < lo or a > hi for a in amounts):
+            raise ValueError("Amount buttons: at most 6, each between the smallest and the largest top-up.")
         out = {k: val for k, val in self.src.items() if k != "levels"}
-        return {**out, "levels": levels, "margin": round(self.margin.value(), 2), "inr_per_usd": round(self.fx.value(), 2),
+        return {**out, "topup_enabled": self.topup_on.isChecked(), "topup_amounts_paise": amounts, "topup_min_paise": lo,
+                "topup_max_paise": hi, "topup_upi_only": self.topup_upi.isChecked(), "levels": levels, "margin": round(self.margin.value(), 2), "inr_per_usd": round(self.fx.value(), 2),
                 "starter_paise": round(self.starter.value() * 100), "test_price_paise": round(self.test.value() * 100),
                 "rate_per_minute": self.rate.value()}
 
@@ -302,42 +356,44 @@ class LevelsDialog(QDialog):
 
 
 class AccountsDialog(QDialog):
-    COLS = ["Account", "Note", "Balance", "Spent", "Messages", "Last seen", "App"]
+    COLS = ["Account", "Name / note", "Status", "Balance", "Topped up (UPI)", "Given by you", "Spent", "Messages",
+            "Last seen", "App"]
 
     def __init__(self, parent, client: AdminClient):
         super().__init__(parent)
         self.client = client
-        self.setWindowTitle("Premium - accounts")
-        self.resize(900, 520)
+        self.rows: list[dict] = []
+        self.setWindowTitle("Premium - learners and credit")
+        self.resize(1100, 560)
         v = QVBoxLayout(self)
         self.summary = label("")
+        self.summary.setWordWrap(True)
         v.addWidget(self.summary)
+        self.find = QLineEdit()
+        self.find.setPlaceholderText("Find an account or name...")
+        self.find.textChanged.connect(self._fill)
+        v.addWidget(self.find)
         self.table = QTableWidget(0, len(self.COLS))
         self.table.setHorizontalHeaderLabels(self.COLS)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.doubleClicked.connect(lambda *_: self._history())
         v.addWidget(self.table)
-        v.addLayout(hrow(button("Refresh", None, self.load), None, button("Write note...", None, self._note),
+        v.addLayout(hrow(button("Refresh", None, self.load), None, button("History...", None, self._history),
+                         button("Write name / note...", None, self._note), button("Pause / unpause", None, self._pause),
                          button("Add credit...", "Primary", self._credit)))
         self.load()
 
     def load(self):
         try:
-            rows = run_responsive(self.client.accounts, busy_text="Reading accounts...", parent=self)
+            self.rows = run_responsive(self.client.accounts, busy_text="Reading accounts...", parent=self)
             u = run_responsive(self.client.usage, parent=self)
         except PremiumError as exc:
             self.summary.setText(f"<b>Could not read the accounts:</b> {exc}")
             return
-        import datetime as dt
-        self.table.setRowCount(len(rows))
-        for r, a in enumerate(rows):
-            seen = dt.datetime.fromtimestamp(a["last_seen"]).strftime("%d %b %Y %H:%M") if a.get("last_seen") else ""
-            vals = [a["id"], a.get("note") or "", rupees(a["balance"]), rupees(a.get("spent")), str(a.get("messages", 0)),
-                    seen, a.get("app_version") or ""]
-            for c, val in enumerate(vals):
-                self.table.setItem(r, c, QTableWidgetItem(val))
-        self.table.resizeColumnsToContents()
+        self._fill()
         fx = 0.0
         try:
             fx = float(self.client.settings().get("inr_per_usd", 0))
@@ -346,23 +402,43 @@ class AccountsDialog(QDialog):
         cost_inr = round(u.get("cost_usd", 0) * fx * 100)
         text = (f"<b>{u.get('accounts', 0)}</b> computers · <b>{u.get('messages', 0)}</b> tutor messages · "
                 f"OpenRouter cost <b>${u.get('cost_usd', 0):.4f}</b> (about {rupees(cost_inr)}) · learners charged "
-                f"<b>{rupees(u.get('charged_paise'))}</b> · starter credit given {rupees(u.get('starter_paise'))} · "
+                f"<b>{rupees(u.get('charged_paise'))}</b> · UPI top-ups <b>{rupees(u.get('topup_paise'))}</b> · "
+                f"given by you {rupees((u.get('admin_paise') or 0) + (u.get('starter_paise') or 0))} · "
                 f"balances held {rupees(u.get('balances_paise'))}")
         if u.get("stuck_holds"):
             text += f"<br><span style='color:#c0392b'>{u['stuck_holds']} message(s) still on hold - tell Claude.</span>"
         self.summary.setText(text)
 
-    def _selected(self) -> str | None:
+    def _fill(self):
+        import datetime as dt
+        q = self.find.text().strip().lower()
+        rows = [a for a in self.rows if not q or q in a["id"].lower() or q in (a.get("note") or "").lower()]
+        self.table.setRowCount(len(rows))
+        for r, a in enumerate(rows):
+            seen = dt.datetime.fromtimestamp(a["last_seen"]).strftime("%d %b %Y %H:%M") if a.get("last_seen") else ""
+            vals = [a["id"], a.get("note") or "", "Paused" if a.get("blocked") else "Active", rupees(a["balance"]),
+                    rupees(a.get("topups")), rupees(a.get("given")), rupees(a.get("spent")), str(a.get("messages", 0)),
+                    seen, a.get("app_version") or ""]
+            for c, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                if c == 2 and a.get("blocked"):
+                    it.setForeground(Qt.red)
+                self.table.setItem(r, c, it)
+        self.table.resizeColumnsToContents()
+
+    def _selected(self) -> dict | None:
         r = self.table.currentRow()
         if r < 0:
-            info(self, "Accounts", "Choose an account first.")
+            info(self, "Learners", "Choose an account first.")
             return None
-        return self.table.item(r, 0).text()
+        acc = self.table.item(r, 0).text()
+        return next((a for a in self.rows if a["id"] == acc), {"id": acc})
 
     def _credit(self):
-        acc = self._selected()
-        if not acc:
+        a = self._selected()
+        if not a:
             return
+        acc = a["id"]
         amount, ok = QInputDialog.getDouble(self, "Add credit", f"Rupees to add to {acc} (minus to take away):", 100, -10000, 10000, 2)
         if not ok or not amount:
             return
@@ -378,17 +454,267 @@ class AccountsDialog(QDialog):
         self.load()
 
     def _note(self):
-        acc = self._selected()
-        if not acc:
+        a = self._selected()
+        if not a:
             return
-        r = self.table.currentRow()
-        note, ok = QInputDialog.getText(self, "Note", f"Your note for {acc} (e.g. the family's name):",
-                                        text=self.table.item(r, 1).text())
+        note, ok = QInputDialog.getText(self, "Name / note", f"Your note for {a['id']} (e.g. the family's name):",
+                                        text=a.get("note") or "")
         if not ok:
             return
         try:
-            run_responsive(self.client.note, acc, note, parent=self)
+            run_responsive(self.client.note, a["id"], note, parent=self)
         except PremiumError as exc:
             warn(self, "Note", str(exc))
             return
         self.load()
+
+    def _pause(self):
+        a = self._selected()
+        if not a:
+            return
+        pause = not a.get("blocked")
+        reason = ""
+        if pause:
+            reason, ok = QInputDialog.getText(self, "Pause account",
+                                              f"Pause {a['id']}? It can't use the tutor or top up until you unpause it.\n"
+                                              "Reason (only you see it):")
+            if not ok:
+                return
+        try:
+            run_responsive(self.client.block, a["id"], pause, reason, parent=self)
+        except PremiumError as exc:
+            warn(self, "Pause", str(exc))
+            return
+        self.load()
+
+    def _history(self):
+        a = self._selected()
+        if not a:
+            return
+        try:
+            rows = run_responsive(self.client.ledger, a["id"], busy_text="Reading history...", parent=self)
+        except PremiumError as exc:
+            warn(self, "History", str(exc))
+            return
+        HistoryDialog(self, a, rows).exec()
+
+
+KINDS = {"chat": "Tutor message", "topup": "UPI top-up", "admin": "Added by you", "starter": "Welcome credit"}
+
+
+class HistoryDialog(QDialog):
+    COLS = ["When", "What", "Amount", "Level / subject", "Model", "OpenRouter cost", "Note"]
+
+    def __init__(self, parent, account: dict, rows: list[dict]):
+        super().__init__(parent)
+        import datetime as dt
+        self.setWindowTitle(f"History - {account['id']} {account.get('note') or ''}".strip())
+        self.resize(980, 520)
+        v = QVBoxLayout(self)
+        v.addWidget(label(f"Last {len(rows)} changes to the balance (newest first). Balance now "
+                          f"<b>{rupees(account.get('balance'))}</b>.", "Small"))
+        t = QTableWidget(len(rows), len(self.COLS))
+        t.setHorizontalHeaderLabels(self.COLS)
+        t.setEditTriggers(QTableWidget.NoEditTriggers)
+        t.horizontalHeader().setStretchLastSection(True)
+        for r, x in enumerate(rows):
+            what = KINDS.get(x.get("kind"), x.get("kind") or "")
+            if x.get("status") == "held":
+                what += " (on hold)"
+            vals = [dt.datetime.fromtimestamp(x["at"]).strftime("%d %b %Y %H:%M"), what, rupees(x.get("amount")),
+                    x.get("level") or "", x.get("model") or "",
+                    f"${x['cost_usd']:.5f}" if x.get("cost_usd") else "", x.get("reason") or ""]
+            for c, val in enumerate(vals):
+                t.setItem(r, c, QTableWidgetItem(val))
+        t.resizeColumnsToContents()
+        v.addWidget(t)
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+
+
+OPENROUTER_CREDITS_PAGE = "https://openrouter.ai/settings/credits"
+
+
+class MoneyDialog(QDialog):
+    """OpenRouter vs learners (0.16.8): does OpenRouter's own figure match what the app recorded, what learners
+    paid, when the OpenRouter credit runs out, and the learners' UPI top-ups."""
+
+    def __init__(self, parent, client: AdminClient):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QTabWidget, QWidget
+        self.client = client
+        self.setWindowTitle("Premium - OpenRouter vs learners")
+        self.resize(1040, 640)
+        v = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        v.addWidget(self.tabs)
+
+        w = QWidget(); lay = QVBoxLayout(w)
+        self.or_head = label("")
+        self.or_head.setWordWrap(True)
+        lay.addWidget(self.or_head)
+        self.or_table = self._table(["", "OpenRouter says", "App recorded", "Difference", "Messages",
+                                     "Learners charged", "You keep (about)"])
+        lay.addWidget(self.or_table)
+        self.or_note = label("", "Small")
+        self.or_note.setWordWrap(True)
+        lay.addWidget(self.or_note)
+        lay.addLayout(hrow(None, button("Top up OpenRouter (opens the website)", "Primary", self._open_openrouter)))
+        self.tabs.addTab(w, "OpenRouter check")
+
+        w = QWidget(); lay = QVBoxLayout(w)
+        self.month = QComboBox()
+        self.month.currentIndexChanged.connect(self._load_month)
+        lay.addLayout(hrow(label("Month"), self.month, None))
+        self.months_table = self._table(["Month", "Messages", "OpenRouter cost", "Learners charged", "UPI top-ups",
+                                         "Given by you", "You keep (about)"])
+        self.months_table.setMaximumHeight(220)
+        lay.addWidget(self.months_table)
+        self.acc_table = self._table(["Account", "Name / note", "Messages", "OpenRouter cost", "Charged", "UPI top-ups",
+                                      "Given by you", "Balance now"])
+        lay.addWidget(self.acc_table)
+        self.tabs.addTab(w, "By month and learner")
+
+        w = QWidget(); lay = QVBoxLayout(w)
+        self.top_head = label("")
+        self.top_head.setWordWrap(True)
+        lay.addWidget(self.top_head)
+        self.top_table = self._table(["When", "Account", "Name / note", "Amount", "Status", "Paid at", "Razorpay payment"])
+        lay.addWidget(self.top_table)
+        self.tabs.addTab(w, "UPI top-ups")
+
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        bb.rejected.connect(self.reject)
+        v.addLayout(hrow(button("Refresh", None, self.load), None))
+        v.addWidget(bb)
+        self.fx = 90.0
+        self.load()
+
+    @staticmethod
+    def _table(cols):
+        t = QTableWidget(0, len(cols))
+        t.setHorizontalHeaderLabels(cols)
+        t.setEditTriggers(QTableWidget.NoEditTriggers)
+        t.horizontalHeader().setStretchLastSection(True)
+        t.verticalHeader().setVisible(False)
+        return t
+
+    @staticmethod
+    def _put(t, rows):
+        t.setRowCount(len(rows))
+        for r, vals in enumerate(rows):
+            for c, val in enumerate(vals):
+                t.setItem(r, c, QTableWidgetItem(str(val)))
+        t.resizeColumnsToContents()
+
+    def _inr(self, usd) -> str:
+        return rupees(round((usd or 0) * self.fx * 100))
+
+    def load(self):
+        try:
+            o = run_responsive(self.client.openrouter, busy_text="Asking OpenRouter...", parent=self)
+            rep = run_responsive(self.client.report, parent=self)
+            tops = run_responsive(self.client.topups, parent=self)
+        except PremiumError as exc:
+            self.or_head.setText(f"<b>Could not read the figures:</b> {exc}")
+            return
+        self.fx = float(o.get("inr_per_usd") or 90)
+        self._show_openrouter(o)
+        self._show_months(rep)
+        self._show_topups(tops)
+
+    def _show_openrouter(self, o: dict):
+        import datetime as dt
+        key = o.get("key") or {}
+        rec = o.get("recorded") or {}
+        rows = []
+        for label_, kk, rk in (("Today (UTC)", "usage_daily", "today"), ("This month (UTC)", "usage_monthly", "month"),
+                               ("All time", "usage", "all")):
+            r = rec.get(rk) or {}
+            says = key.get(kk) if not key.get("error") else None
+            diff = (says - (r.get("cost_usd") or 0)) if isinstance(says, (int, float)) else None
+            keep = (r.get("charged_paise") or 0) - round((r.get("cost_usd") or 0) * self.fx * 100)
+            rows.append([label_, f"${says:.4f}" if isinstance(says, (int, float)) else "-", f"${r.get('cost_usd', 0):.4f}",
+                         (f"${diff:+.4f}" if diff is not None else "-"), r.get("messages", 0),
+                         rupees(r.get("charged_paise")), rupees(keep)])
+        self._put(self.or_table, rows)
+        parts = []
+        if key.get("error"):
+            parts.append(f"<span style='color:#c0392b'>OpenRouter did not answer: {key['error']}</span>")
+        rem = o.get("remaining_usd")
+        if rem is not None:
+            txt = f"OpenRouter credit left: <b>${rem:.2f}</b> (about {self._inr(rem)})"
+            if o.get("runs_out_at"):
+                when = dt.datetime.fromtimestamp(o["runs_out_at"]).strftime("%d %b %Y")
+                days = o.get("days_left") or 0
+                colour = "#c0392b" if days < 7 else "inherit"
+                txt += (f" · spending about ${o.get('per_day_usd', 0):.2f} a day · <span style='color:{colour}'>"
+                        f"<b>runs out around {when}</b> ({days:.0f} days) - top up before then</span>")
+            else:
+                txt += " · no spending in the last 7 days"
+            parts.append(txt)
+        elif not o.get("has_mgmt_key"):
+            parts.append("To see the OpenRouter credit left and when it runs out, add an OpenRouter <i>management key</i> "
+                         "(Setup guide). OpenRouter is prepaid: there is no bill, it just stops when the credit is used up.")
+        self.or_head.setText("<br>".join(parts))
+        self.or_note.setText(
+            f"Learners pay OpenRouter's cost × {o.get('margin')}. 'Difference' should be close to $0: OpenRouter counts "
+            "every use of the server's key (including any testing outside the app), and its days and months are UTC. "
+            f"Rupees use your rate of ₹{self.fx:g} per dollar. UPI top-ups this month: "
+            f"{rupees((o.get('topups_paise') or {}).get('month'))}, all time {rupees((o.get('topups_paise') or {}).get('all_time'))}.")
+
+    def _show_months(self, rep: dict):
+        rows = []
+        for m in rep.get("months") or []:
+            keep = (m.get("charged_paise") or 0) - round((m.get("cost_usd") or 0) * self.fx * 100)
+            rows.append([m["month"], m.get("messages", 0), f"${m.get('cost_usd', 0):.4f} ({self._inr(m.get('cost_usd'))})",
+                         rupees(m.get("charged_paise")), rupees(m.get("topup_paise")), rupees(m.get("given_paise")),
+                         rupees(keep)])
+        self._put(self.months_table, rows)
+        self.month.blockSignals(True)
+        self.month.clear()
+        for m in reversed(rep.get("months") or []):
+            self.month.addItem(m["month"])
+        self.month.setCurrentText(rep.get("month") or "")
+        self.month.blockSignals(False)
+        self._show_accounts(rep)
+
+    def _show_accounts(self, rep: dict):
+        self._put(self.acc_table, [[a["account"], a.get("note") or "", a.get("messages", 0),
+                                    f"${a.get('cost_usd', 0):.4f}", rupees(a.get("charged_paise")),
+                                    rupees(a.get("topup_paise")), rupees(a.get("given_paise")),
+                                    rupees(a.get("balance_paise"))] for a in rep.get("accounts") or []])
+
+    def _load_month(self):
+        m = self.month.currentText()
+        if not m:
+            return
+        try:
+            rep = run_responsive(self.client.report, m, busy_text="Reading the month...", parent=self)
+        except PremiumError as exc:
+            warn(self, "OpenRouter vs learners", str(exc))
+            return
+        self._show_accounts(rep)
+
+    def _show_topups(self, t: dict):
+        import datetime as dt
+        fmt = lambda ts: dt.datetime.fromtimestamp(ts).strftime("%d %b %Y %H:%M") if ts else ""  # noqa: E731
+        state = ("<b>on</b>" if t.get("enabled") else "<b>off</b>")
+        extra = []
+        if not t.get("razorpay"):
+            extra.append("the Razorpay keys are not on the server yet (Setup guide)")
+        elif not t.get("webhook"):
+            extra.append("no webhook secret: payments are confirmed when the learner's app checks (every few seconds "
+                         "while its QR window is open), not instantly")
+        self.top_head.setText(f"UPI top-ups in the learner's app are {state}."
+                              + (" Note: " + "; ".join(extra) + "." if extra else ""))
+        names = {"created": "Waiting", "paid": "Paid", "expired": "Expired", "cancelled": "Cancelled"}
+        self._put(self.top_table, [[fmt(x.get("created_at")), x["account_id"], x.get("note") or "", rupees(x.get("amount")),
+                                    names.get(x.get("status"), x.get("status")), fmt(x.get("paid_at")),
+                                    x.get("payment_id") or ""] for x in t.get("topups") or []])
+
+    def _open_openrouter(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl(OPENROUTER_CREDITS_PAGE))

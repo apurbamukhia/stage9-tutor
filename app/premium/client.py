@@ -45,12 +45,23 @@ class Level:
 
 
 @dataclass
+class Topup:
+    """Topping up with UPI (0.16.8): what the server allows, from /v1/me."""
+    enabled: bool = False
+    amounts_paise: tuple[int, ...] = ()
+    min_paise: int = 0
+    max_paise: int = 0
+
+
+@dataclass
 class Account:
     account: str
     balance_paise: int
     levels: list[Level] = field(default_factory=list)
     new_account: bool = False
     recent: list[dict] = field(default_factory=list)
+    topup: Topup = field(default_factory=Topup)
+    blocked: bool = False
 
     @property
     def premium(self) -> bool:
@@ -165,8 +176,20 @@ class PremiumClient:
 
     def account(self) -> Account:
         d = self._authed("GET", "/v1/me")
+        t = d.get("topup") or {}
+        topup = Topup(bool(t.get("enabled")), tuple(int(a) for a in (t.get("amounts_paise") or [])),
+                      int(t.get("min_paise") or 0), int(t.get("max_paise") or 0))
         return Account(d["account"], int(d.get("balance_paise") or 0), _levels(d.get("levels")), False,
-                       list(d.get("recent") or []))
+                       list(d.get("recent") or []), topup, bool(d.get("blocked")))
+
+    def start_topup(self, amount_paise: int) -> dict:
+        """Ask the server for a payment link: {id, url, amount_paise, status, expires_at}."""
+        return self._authed("POST", "/v1/topup", {"amount_paise": int(amount_paise)})
+
+    def topup_status(self, topup_id: str) -> dict:
+        """{id, status: created / paid / expired / cancelled, amount_paise, balance_paise}."""
+        from urllib.parse import quote
+        return self._authed("GET", f"/v1/topup/{quote(topup_id)}")
 
     def send(self, level: str, subject: str, messages: list[dict], max_tokens: int | None = None) -> Reply:
         """level: lite / standard / premium. subject: MATH / ENG / SCI - each has its own model."""

@@ -70,3 +70,15 @@ Needs Node.js 22. In this folder: `npm install`, `npx wrangler login`, `npx wran
 - Money is whole paise. A message holds at most the level's hold (never more than the balance), is charged
   `ceil(cost_usd × rupees_per_usd × 100 × margin)` capped at the hold, and the rest is returned. If the AI
   fails, nothing is charged. A safety prompt for 14-year-olds is always sent first by the server.
+
+## Optional (0.16.8): learner top-ups with UPI and the OpenRouter balance
+
+Add any of these repository secrets, then run **Deploy credits server** again. Each is used only when it is there.
+
+| Secret | What it turns on |
+|---|---|
+| `RAZORPAY_KEY_ID` + `RAZORPAY_KEY_SECRET` | Learners top up in Kagay Jr (Settings > Premium tutor > Top up with UPI). From Razorpay Dashboard > Account & Settings > API Keys. Razorpay pays the money into your bank account and keeps its fee (about 2% + GST). |
+| `RAZORPAY_WEBHOOK_SECRET` | Payments confirmed instantly. In Razorpay add a webhook for `payment_link.paid` (and `.expired`, `.cancelled`) to `<server address>/v1/razorpay/webhook` with this secret. Without it, the learner's app confirms by asking every few seconds while its QR window is open. |
+| `OPENROUTER_MGMT_KEY` | Studio > OpenRouter vs learners shows the OpenRouter credit left and roughly when it runs out. An OpenRouter *management* key (not the normal API key). |
+
+Then in Kagay Jr Studio > Settings > Premium tutor > Tutor models and multiplier, tick *Learners can top up*.

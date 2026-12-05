@@ -312,6 +312,13 @@ def test_studio_settings_card_connects_and_adds_credit(server, tmp_path, monkeyp
         cardw = page.premium_card
         assert cardw is not None and not cardw.frame.isHidden()
         assert "Not set up" in cardw.state.text()
+        # 0.16.8: Studio Settings are content-only - no privacy notice, copy-paste tutor card or learner cards.
+        assert page.lean and page.prov == {} and page.counts is None and page.mode_label is None
+        from PySide6.QtWidgets import QGroupBox, QLabel
+        texts = " ".join(w.text() for w in page.findChildren(QLabel))
+        for gone in ("Privacy and access", "AI tutor for each subject", "Export student data", "Wellbeing",
+                     "Revision planner", "Using real student data"):
+            assert gone not in texts, gone
         cardw.server.setText(server["url"])
         cardw.key.setText(server["admin_key"])
         cardw._save()
@@ -335,6 +342,7 @@ def test_studio_settings_card_connects_and_adds_credit(server, tmp_path, monkeyp
         assert saved[2]["models"]["ENG"] == "anthropic/claude-opus-5.5"
         cardw._test()
         assert "Premium: Mathematics, English, Science" in said[-1][1]
+        assert "× 2.5" in cardw.summary.text() and "9 of 9" in cardw.summary.text()
 
         # A learner computer connects; the owner adds ₹25 to it.
         learner = PremiumClient(server["url"], tmp_path / "mary" / "premium.json", hashes=_hashes("mary-pc"))
@@ -413,3 +421,128 @@ def test_learner_settings_card_connects_and_shows_the_levels(server, tmp_path, m
         faulthandler.cancel_dump_traceback_later()
         db.close()
         adm.save_settings(_models(s))
+
+
+
+def _pay(server, link_id):
+    import urllib.request
+    urllib.request.urlopen(urllib.request.Request(f"{server['fake']}/control/pay/{link_id}", method="POST"), timeout=10).read()
+
+
+def test_learner_tops_up_with_upi_and_the_credit_is_added_once(server, tmp_path):
+    adm = _admin(server, tmp_path)
+    st = adm.settings()
+    c = PremiumClient(server["url"], tmp_path / "t" / "premium.json", "0.16.8", hashes=_hashes("topup-pc"))
+    start = c.hello().balance_paise
+    assert c.account().topup.enabled is False
+    with pytest.raises(PremiumError) as e:
+        c.start_topup(10000)
+    assert e.value.code == "topup_off"
+    adm.save_settings({**st, "topup_enabled": True})
+    try:
+        a = c.account()
+        assert a.topup.enabled and a.topup.amounts_paise == (10000, 20000, 50000)
+        link = c.start_topup(20000)
+        assert link["url"].startswith("https://rzp.io/")
+        assert c.topup_status(link["id"])["status"] == "created"
+        _pay(server, link["id"])
+        done = c.topup_status(link["id"])
+        assert done["status"] == "paid" and done["balance_paise"] == start + 20000
+        assert c.topup_status(link["id"])["balance_paise"] == start + 20000     # asking again adds nothing
+        tops = adm.topups()
+        assert tops["enabled"] and any(t["id"] == link["id"] and t["status"] == "paid" for t in tops["topups"])
+        rows = adm.ledger(a.account)
+        assert [r["kind"] for r in rows].count("topup") == 1
+        # Paused accounts cannot top up.
+        adm.block(a.account, True, "test")
+        assert c.account().blocked
+        with pytest.raises(PremiumError) as e:
+            c.start_topup(10000)
+        assert e.value.code == "blocked"
+        adm.block(a.account, False)
+    finally:
+        adm.save_settings(st)
+
+
+def test_learner_topup_window_shows_a_qr_and_notices_the_payment(server, tmp_path, monkeypatch):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from app.ui import premium_learner_ui as ui
+    adm = _admin(server, tmp_path)
+    st = adm.settings()
+    adm.save_settings({**st, "topup_enabled": True, "topup_amounts_paise": [10000, 25000]})
+    try:
+        c = PremiumClient(server["url"], tmp_path / "w" / "premium.json", "0.16.8", hashes=_hashes("topup-win"))
+        c.hello()
+        acc = c.account()
+        d = ui.TopupDialog(None, c, acc)
+        opened = []
+        monkeypatch.setattr(ui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
+        d.start(25000)
+        assert d.qr.pixmap() is not None and not d.qr.pixmap().isNull()
+        assert "₹250.00" in d.howto.text() and "Waiting" in d.status.text()
+        d.open_page()
+        assert opened == [d.link["url"]]
+        _pay(server, d.link["id"])
+        import time
+        for _ in range(100):
+            d._tick()
+            app.processEvents()
+            if "Paid" in d.status.text():
+                break
+            time.sleep(0.05)
+        assert "Paid" in d.status.text() and rupees(acc.balance_paise + 25000) in d.status.text()
+        if os.environ.get("S9_SHOTS"):
+            d.grab().save(os.path.join(os.environ["S9_SHOTS"], "premium_topup.png"))
+        d.done(0)
+    finally:
+        adm.save_settings(st)
+
+
+def test_studio_money_and_learner_dialogs(server, tmp_path, monkeypatch):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication, QInputDialog
+    QApplication.instance() or QApplication([])
+    from app.ui import premium_ui
+    monkeypatch.setattr(premium_ui, "info", lambda *a: None)
+    monkeypatch.setattr(premium_ui, "warn", lambda *a: (_ for _ in ()).throw(AssertionError(a[-1])))
+    adm = _admin(server, tmp_path)
+    adm.save_settings(_models(adm.settings()))
+    learner = PremiumClient(server["url"], tmp_path / "m" / "premium.json", hashes=_hashes("money-pc"))
+    acc = learner.hello().account
+    learner.send("lite", "MATH", [{"role": "user", "content": "What is 2+2?"}])
+    m = premium_ui.MoneyDialog(None, adm)
+    assert m.or_table.rowCount() == 3
+    assert m.or_table.item(1, 1).text() == "$0.4000"                     # OpenRouter's own figure for the month
+    assert "credit left" in m.or_head.text() and "runs out around" in m.or_head.text()
+    assert m.months_table.rowCount() == 6 and m.month.count() == 6
+    assert any(m.acc_table.item(r, 0).text() == acc for r in range(m.acc_table.rowCount()))
+    m.month.setCurrentIndex(1)                                            # an earlier month: nobody yet
+    assert m.acc_table.rowCount() == 0
+    if os.environ.get("S9_SHOTS"):
+        m.month.setCurrentIndex(0)
+        m.grab().save(os.path.join(os.environ["S9_SHOTS"], "premium_money.png"))
+    m.deleteLater()
+    d = premium_ui.AccountsDialog(None, adm)
+    d.find.setText(acc)
+    assert d.table.rowCount() == 1 and d.table.item(0, 2).text() == "Active"
+    d.table.selectRow(0)
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("unpaid", True)))
+    d._pause()
+    d.find.setText(acc)
+    d.table.selectRow(0)
+    assert d.table.item(0, 2).text() == "Paused"
+    with pytest.raises(PremiumError):
+        learner.send("lite", "MATH", [{"role": "user", "content": "hi"}])
+    d._pause()
+    d.find.setText(acc)
+    assert d.table.item(0, 2).text() == "Active"
+    shown = []
+    monkeypatch.setattr(premium_ui.HistoryDialog, "exec", lambda self: shown.append(self.windowTitle()))
+    d.table.selectRow(0)
+    d._history()
+    assert shown and acc in shown[0]
+    d.deleteLater()

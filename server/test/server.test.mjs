@@ -4,13 +4,18 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { Miniflare } from 'miniflare';
 
 const ADMIN = 'admin-key-for-tests-only-0123456789';
 const SECRET = 'token-secret-for-tests-only-0123456789abcdef';
 let mf, fake, fakeUrl;
 const ai = { cost: 0.0004, fail: false, calls: [] };
+const WEBHOOK = 'razorpay-webhook-secret-for-tests';
+// Fake Razorpay payment links and OpenRouter's /key and /credits.
+const rzp = { links: {}, n: 0, auth: [] };
+const orInfo = { key: { usage: 1.5, usage_daily: 0.1, usage_weekly: 0.7, usage_monthly: 1.2, limit: null, limit_remaining: null },
+  credits: { total_credits: 10, total_usage: 1.5 } };
 
 const hex = (s) => createHash('sha256').update(s).digest('hex');
 
@@ -35,6 +40,25 @@ before(async () => {
     let raw = '';
     req.on('data', (c) => { raw += c; });
     req.on('end', () => {
+      const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      if (req.url.startsWith('/or/')) {
+        if (req.url === '/or/key') return json(200, { data: orInfo.key });
+        if (req.url === '/or/credits') return req.headers.authorization === 'Bearer sk-or-mgmt' ? json(200, { data: orInfo.credits }) : json(403, { error: { message: 'Management key required' } });
+        return json(404, {});
+      }
+      if (req.url.startsWith('/rzp/')) {
+        rzp.auth.push(req.headers.authorization);
+        if (req.method === 'POST' && req.url === '/rzp/payment_links') {
+          const b = JSON.parse(raw);
+          const id = `plink_test${++rzp.n}`;
+          rzp.links[id] = { id, amount: b.amount, amount_paid: 0, currency: b.currency, status: 'created', short_url: `https://rzp.io/rzp/${id}`,
+            payments: null, body: b };
+          return json(200, rzp.links[id]);
+        }
+        const m = req.url.match(/^\/rzp\/payment_links\/(\w+)$/);
+        if (m && rzp.links[m[1]]) return json(200, rzp.links[m[1]]);
+        return json(400, { error: { description: 'not found' } });
+      }
       const body = JSON.parse(raw);
       ai.calls.push({ auth: req.headers.authorization, body });
       if (ai.fail) { res.writeHead(500, { 'content-type': 'application/json' }); res.end('{"error":{"message":"provider down"}}'); return; }
@@ -50,7 +74,10 @@ before(async () => {
     scriptPath: new URL('../src/index.js', import.meta.url).pathname,
     compatibilityDate: '2026-08-01',
     d1Databases: ['DB'],
-    bindings: { ADMIN_KEY: ADMIN, TOKEN_SECRET: SECRET, OPENROUTER_KEY: 'sk-or-test', OPENROUTER_URL: fakeUrl },
+    bindings: { ADMIN_KEY: ADMIN, TOKEN_SECRET: SECRET, OPENROUTER_KEY: 'sk-or-test', OPENROUTER_URL: fakeUrl,
+      OPENROUTER_API: fakeUrl.replace('/chat', '/or'), OPENROUTER_MGMT_KEY: 'sk-or-mgmt',
+      RAZORPAY_API: fakeUrl.replace('/chat', '/rzp'), RAZORPAY_KEY_ID: 'rzp_test_id', RAZORPAY_KEY_SECRET: 'rzp-secret',
+      RAZORPAY_WEBHOOK_SECRET: WEBHOOK },
   });
   const db = await mf.getD1Database('DB');
   const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
@@ -271,4 +298,111 @@ test('admin sees accounts, notes and usage; credit cannot make a balance negativ
   assert.ok(u.data.cost_usd > 0);
   assert.equal(u.data.stuck_holds, 0);
   assert.equal((await call('/v1/admin/settings', { method: 'PUT', admin: ADMIN, body: { margin: 50 } })).status, 400);
+});
+
+
+// ------------------------------------------------------------------ 0.16.8
+const pay = (link, paymentId) => { link.status = 'paid'; link.amount_paid = link.amount; link.payments = [{ payment_id: paymentId }]; };
+async function webhook(event, link, paymentId, secret = WEBHOOK) {
+  const raw = JSON.stringify({ event, payload: { payment_link: { entity: link }, payment: { entity: { id: paymentId } } } });
+  const res = await mf.dispatchFetch('http://localhost/v1/razorpay/webhook', { method: 'POST', body: raw,
+    headers: { 'content-type': 'application/json', 'x-razorpay-signature': createHmac('sha256', secret).update(raw).digest('hex') } });
+  return { status: res.status, data: await res.json() };
+}
+
+test('top-up is off until the owner switches it on; amounts are checked', async () => {
+  const a = await hello(hex('win-T1'), hex('board-T1'));
+  let me = await call('/v1/me', { token: a.data.token });
+  assert.equal(me.data.topup.enabled, false);
+  assert.equal((await call('/v1/topup', { method: 'POST', token: a.data.token, body: { amount_paise: 10000 } })).status, 503);
+  const s = (await call('/v1/admin/settings', { admin: ADMIN })).data;
+  assert.equal((await call('/v1/admin/settings', { method: 'PUT', admin: ADMIN, body: { ...s, topup_enabled: true, topup_amounts_paise: [100] } })).status, 400);
+  assert.equal((await call('/v1/admin/settings', { method: 'PUT', admin: ADMIN, body: { ...s, topup_enabled: true } })).status, 200);
+  me = await call('/v1/me', { token: a.data.token });
+  assert.deepEqual(me.data.topup, { enabled: true, amounts_paise: [10000, 20000, 50000], min_paise: 5000, max_paise: 500000 });
+  assert.equal((await call('/v1/topup', { method: 'POST', token: a.data.token, body: { amount_paise: 100 } })).status, 400);
+  assert.equal((await call('/v1/topup', { method: 'POST', token: a.data.token, body: { amount_paise: 10.5 } })).status, 400);
+});
+
+test('a paid link adds the credit exactly once (app check and webhook together)', async () => {
+  const a = await hello(hex('win-T2'), hex('board-T2'));
+  const before = a.data.balance_paise;
+  const r = await call('/v1/topup', { method: 'POST', token: a.data.token, body: { amount_paise: 20000 } });
+  assert.equal(r.status, 200);
+  assert.match(r.data.url, /^https:\/\/rzp\.io\//);
+  const link = rzp.links[r.data.id];
+  assert.equal(link.body.amount, 20000);
+  assert.equal(link.body.currency, 'INR');
+  assert.equal(link.body.notes.account, a.data.account);
+  assert.equal(rzp.auth.at(-1), 'Basic ' + Buffer.from('rzp_test_id:rzp-secret').toString('base64'));
+  // Not paid yet.
+  let st = await call(`/v1/topup/${r.data.id}`, { token: a.data.token });
+  assert.equal(st.data.status, 'created');
+  assert.equal(st.data.balance_paise, before);
+  // Someone else cannot look at it.
+  const other = await hello(hex('win-T3'), hex('board-T3'));
+  assert.equal((await call(`/v1/topup/${r.data.id}`, { token: other.data.token })).status, 404);
+  // Paid: the webhook and the app's check both arrive.
+  pay(link, 'pay_T2');
+  const [w, c] = await Promise.all([webhook('payment_link.paid', link, 'pay_T2'), call(`/v1/topup/${r.data.id}`, { token: a.data.token })]);
+  assert.equal(w.status, 200);
+  assert.equal(c.status, 200);
+  assert.equal((await webhook('payment_link.paid', link, 'pay_T2')).status, 200);       // Razorpay retries
+  st = await call(`/v1/topup/${r.data.id}`, { token: a.data.token });
+  assert.equal(st.data.status, 'paid');
+  assert.equal(st.data.balance_paise, before + 20000);
+  const led = await call(`/v1/admin/ledger?account=${a.data.account}`, { admin: ADMIN });
+  assert.equal(led.data.rows.filter((x) => x.kind === 'topup').length, 1);
+  const tops = await call('/v1/admin/topups', { admin: ADMIN });
+  assert.equal(tops.data.topups.find((x) => x.id === r.data.id).payment_id, 'pay_T2');
+});
+
+test('the webhook needs the right signature; an underpaid or expired link adds nothing', async () => {
+  const a = await hello(hex('win-T4'), hex('board-T4'));
+  const r = await call('/v1/topup', { method: 'POST', token: a.data.token, body: { amount_paise: 10000 } });
+  const link = rzp.links[r.data.id];
+  pay(link, 'pay_T4');
+  assert.equal((await webhook('payment_link.paid', link, 'pay_T4', 'wrong-secret')).status, 401);
+  link.amount_paid = 5000;
+  await webhook('payment_link.paid', link, 'pay_T4');
+  let st = await call(`/v1/topup/${r.data.id}`, { token: a.data.token });
+  assert.equal(st.data.balance_paise, a.data.balance_paise);
+  const r2 = await call('/v1/topup', { method: 'POST', token: a.data.token, body: { amount_paise: 10000 } });
+  rzp.links[r2.data.id].status = 'expired';
+  st = await call(`/v1/topup/${r2.data.id}`, { token: a.data.token });
+  assert.equal(st.data.status, 'expired');
+  assert.equal(st.data.balance_paise, a.data.balance_paise);
+});
+
+test('a paused account cannot chat or top up; unpausing restores it', async () => {
+  await setModels();
+  const a = await hello(hex('win-T5'), hex('board-T5'));
+  assert.equal((await call('/v1/admin/block', { method: 'POST', admin: ADMIN, body: { account: a.data.account, blocked: true, reason: 'test' } })).status, 200);
+  assert.equal((await say(a.data.token)).status, 403);
+  assert.equal((await call('/v1/topup', { method: 'POST', token: a.data.token, body: { amount_paise: 10000 } })).data.error, 'blocked');
+  assert.equal((await call('/v1/me', { token: a.data.token })).data.blocked, true);
+  const list = (await call('/v1/admin/accounts', { admin: ADMIN })).data.accounts;
+  assert.equal(list.find((x) => x.id === a.data.account).blocked, 1);
+  await call('/v1/admin/block', { method: 'POST', admin: ADMIN, body: { account: a.data.account, blocked: false } });
+  assert.equal((await say(a.data.token)).status, 200);
+});
+
+test('OpenRouter check and the monthly report', async () => {
+  const o = (await call('/v1/admin/openrouter', { admin: ADMIN })).data;
+  assert.equal(o.key.usage_monthly, 1.2);
+  assert.equal(o.credits.total_credits, 10);
+  assert.ok(Math.abs(o.remaining_usd - 8.5) < 1e-9);
+  assert.ok(Math.abs(o.per_day_usd - 0.1) < 1e-9);
+  assert.ok(Math.abs(o.days_left - 85) < 1e-6);
+  assert.ok(o.recorded.all.messages > 0);
+  assert.ok(o.recorded.month.cost_usd > 0);
+  assert.equal(typeof o.topups_paise.month, 'number');
+  const rep = (await call('/v1/admin/report', { admin: ADMIN })).data;
+  assert.equal(rep.months.length, 6);
+  assert.match(rep.month, /^\d{4}-\d{2}$/);
+  assert.ok(rep.accounts.length > 0);
+  assert.ok(rep.accounts.some((x) => x.topup_paise === 20000));
+  assert.equal((await call('/v1/admin/report?month=1999-01', { admin: ADMIN })).data.accounts.length, 0);
+  const h = (await call('/v1/health')).data;
+  assert.deepEqual(h.features, { topup: true, webhook: true, openrouter_balance: true });
 });
