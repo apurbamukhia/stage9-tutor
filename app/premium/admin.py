@@ -1,6 +1,6 @@
-"""Kagay Jr Studio only: look after the credits server (Premium, step 1).
+"""CamJr Studio only: look after the credits server (Premium, step 1).
 
-The admin key lives protected in the Studio's data folder (premium_admin.json). Kagay Jr is built
+The admin key lives protected in the Studio's data folder (premium_admin.json). CamJr is built
 without this module, so a learner's computer can never hold it.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ class AdminClient(PremiumClient):
         key = (key or "").strip()
         if len(key) < 24:
             raise PremiumError("bad_key", "The admin key should be at least 24 characters.")
-        blob = base64.b64encode(protect.protect(key.encode("utf-8"), "Stage 9 Premium admin")).decode("ascii")
+        blob = base64.b64encode(protect.protect(key.encode("utf-8"), "CamJr Premium admin")).decode("ascii")
         self.key_file.parent.mkdir(parents=True, exist_ok=True)
         self.key_file.write_text(json.dumps({"key": blob}), encoding="utf-8")
 
@@ -48,7 +48,7 @@ class AdminClient(PremiumClient):
         data = None if body is None else json.dumps(body).encode("utf-8")
         req = urllib.request.Request(self.server + path, data=data, method=method,
                                      headers={"Content-Type": "application/json", "X-Admin-Key": key,
-                                              "User-Agent": f"Stage9Studio/{self.app_version or 'dev'}"})
+                                              "User-Agent": f"CamJrStudio/{self.app_version or 'dev'}"})
         try:
             with self._open(req, timeout=60) as r:
                 return json.loads(r.read().decode("utf-8") or "{}")

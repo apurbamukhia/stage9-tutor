@@ -8,13 +8,16 @@ from __future__ import annotations
 from datetime import datetime
 
 from app.cloud import google_auth
-from app.cloud.google_drive import ROOT_NAME, GoogleDriveStorage
+from app.cloud.google_drive import LEGACY_ROOT_NAME, ROOT_NAME, GoogleDriveStorage
 from app.cloud.storage import FolderStorage, StorageError, connection_test
 
 
 def config(settings) -> dict:
-    return {"account": None, "root_id": None, "root_name": ROOT_NAME, "last_test": None, "last_test_ok": None,
-            "last_test_note": None, **(settings.get("google") or {})}
+    c = {"account": None, "root_id": None, "root_name": ROOT_NAME, "last_test": None, "last_test_ok": None,
+         "last_test_note": None, **(settings.get("google") or {})}
+    if c["root_name"] == LEGACY_ROOT_NAME:        # release R: the folder is called CamJr Library now; it is found by id
+        c["root_name"] = ROOT_NAME
+    return c
 
 
 def save(settings, **changes) -> dict:

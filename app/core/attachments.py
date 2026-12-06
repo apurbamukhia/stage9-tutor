@@ -183,7 +183,7 @@ def build_pack(db: Database, paths: Paths, session_ref: str, item_keys: list[str
     _tidy(out_dir)
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", session_ref or "session")
     out = out_dir / f"{safe}-pages.pdf"
-    writer.add_metadata({"/Title": f"Kagay Jr - original pages for {session_ref}"})
+    writer.add_metadata({"/Title": f"CamJr - original pages for {session_ref}"})
     out = write_pdf(writer, out)
     pack.path, pack.page_count = out, total
     return pack

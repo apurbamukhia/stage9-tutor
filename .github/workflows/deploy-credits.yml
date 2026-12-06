@@ -99,5 +99,5 @@ jobs:
           curl -fsS "$url/v1/health"
           echo
           echo "### Credits server is live" >> "$GITHUB_STEP_SUMMARY"
-          echo "Address for Kagay Jr Studio > Settings > Premium credits: \`$url\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Address for CamJr Studio > Settings > Premium credits: \`$url\`" >> "$GITHUB_STEP_SUMMARY"
           echo "Razorpay webhook address (if you use top-ups): \`$url/v1/razorpay/webhook\`" >> "$GITHUB_STEP_SUMMARY"

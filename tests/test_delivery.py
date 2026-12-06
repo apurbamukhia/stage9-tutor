@@ -253,7 +253,7 @@ def _win(tmp_path, monkeypatch, name):
     from app import edition
     from app.ui.main_window import MainWindow
     from app.ui.widgets import AppContext
-    monkeypatch.setenv("STAGE9_CLASSIC_UI", "1")
+    monkeypatch.setenv("CAMJR_CLASSIC_UI", "1")
     monkeypatch.setattr(edition, "EDITION", name)
     paths = Paths(tmp_path)
     paths.ensure()
@@ -284,15 +284,15 @@ def test_screens_jane_makes_the_file_mary_installs_by_itself(tmp_path, monkeypat
         monkeypatch.setattr(mod, "warn", lambda p, t, m: said.append(("warn", t, m)))
     monkeypatch.setattr(cu, "ask", lambda *a, **k: True)
     monkeypatch.setattr(manager, "status", lambda paths, settings: {"connected": True, "key_loaded": True,
-                        "account": "me@example.com", "root_name": "Stage 9 Library", "last_test": None,
+                        "account": "me@example.com", "root_name": "CamJr Library", "last_test": None,
                         "last_test_ok": None, "last_test_note": None})
     monkeypatch.setattr(manager, "google_storage", lambda paths, settings: drive)
-    conn_file = tmp_path / "Stage 9 connection - Family.s9connect"
+    conn_file = tmp_path / "CamJr connection - Family.s9connect"
     monkeypatch.setattr(gu, "save_connection_path", lambda parent, name: str(conn_file))
     from PySide6.QtWidgets import QInputDialog
     monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("Family", True)))
 
-    # Jane (Kagay Jr Studio): publish - the pack is also sent to Google Drive - then make the connection file
+    # Jane (CamJr Studio): publish - the pack is also sent to Google Drive - then make the connection file
     master = tmp_path / "master"
     master.mkdir()
     jane = _win(tmp_path / "jane", monkeypatch, "studio")
@@ -313,7 +313,7 @@ def test_screens_jane_makes_the_file_mary_installs_by_itself(tmp_path, monkeypat
     finally:
         _close(jane)
 
-    # Mary (Kagay Jr, no Drive app): load the file once; content then installs by itself
+    # Mary (CamJr, no Drive app): load the file once; content then installs by itself
     said.clear()
     mary = _win(tmp_path / "mary", monkeypatch, "student")
     try:

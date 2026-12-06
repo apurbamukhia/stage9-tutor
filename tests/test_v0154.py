@@ -61,7 +61,7 @@ def test_plan_restore_and_import(env):
     assert [t for _, t in pl.skipped] == ["Paper C"]
     assert [f.path.name for f in pl.imports] == ["0862 Mathematics Checkpoint Mark Scheme April 2025.pdf"]
     assert len(pl.twins) == 1
-    assert folder_import.restore(db, paths, pl, "Apurba") == 2
+    assert folder_import.restore(db, paths, pl, "Owner") == 2
     assert (paths.root / sa).exists()
     sb = db.repo.execute("SELECT stored_path, original_retained FROM source_revisions WHERE source_id=?",
                          (b["source_id"],)).fetchone()

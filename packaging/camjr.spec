@@ -1,16 +1,16 @@
 # PyInstaller build recipe. Run from the project root:
-#   pyinstaller packaging/stage9_tutor.spec --noconfirm
-# Produces dist/Stage9Tutor/Stage9Tutor.exe (a folder build; the installer wraps it).
+#   pyinstaller packaging/camjr.spec --noconfirm
+# Produces dist/CamJr/CamJr.exe (a folder build; the installer wraps it).
 from PyInstaller.utils.hooks import collect_data_files
 import os
 
 ROOT = os.path.abspath(os.path.join(SPECPATH, ".."))
 
-# v0.11.0: two products from one code base. STAGE9_EDITION=student (default) builds Kagay Jr,
-# STAGE9_EDITION=studio builds Kagay Jr Studio. The edition is baked into app/_edition_build.py for the build.
-EDITION = os.environ.get("STAGE9_EDITION", "student")
+# v0.11.0: two products from one code base. CAMJR_EDITION=student (default) builds CamJr,
+# CAMJR_EDITION=studio builds CamJr Studio. The edition is baked into app/_edition_build.py for the build.
+EDITION = os.environ.get("CAMJR_EDITION", "student")
 assert EDITION in ("student", "studio"), EDITION
-NAME = "Stage9Studio" if EDITION == "studio" else "Stage9Tutor"
+NAME = "CamJrStudio" if EDITION == "studio" else "CamJr"
 _edition_file = os.path.join(ROOT, "app", "_edition_build.py")
 with open(_edition_file, "w", encoding="utf-8") as f:
     f.write(f'EDITION = "{EDITION}"\n')
@@ -19,7 +19,10 @@ if EDITION == "studio":
     os.makedirs(os.path.join(ROOT, "build"), exist_ok=True)
     _studio_version = os.path.join(ROOT, "build", "version_info_studio.txt")
     with open(_version_file, encoding="utf-8") as f:
-        text = f.read().replace("Stage9Tutor", "Stage9Studio").replace("Kagay Jr", "Kagay Jr Studio")
+        text = (f.read().replace("'InternalName', 'CamJr'", "'InternalName', 'CamJrStudio'")
+                .replace("'OriginalFilename', 'CamJr.exe'", "'OriginalFilename', 'CamJrStudio.exe'")
+                .replace("'ProductName', 'CamJr'", "'ProductName', 'CamJr Studio'")
+                .replace("'FileDescription', 'CamJr -", "'FileDescription', 'CamJr Studio -"))
     with open(_studio_version, "w", encoding="utf-8") as f:
         f.write(text)
     _version_file = _studio_version
@@ -39,7 +42,7 @@ excludes = [
     "tkinter", "matplotlib", "numpy", "pandas", "pytest",
 ]
 if EDITION == "student":
-    # Kagay Jr is built without the Studio's parts: the Google connection, importing and the AI queue.
+    # CamJr is built without the Studio's parts: the Google connection, importing and the AI queue.
     excludes += ["app.cloud", "app.ui.google_ui", "app.ui.batch_dialogs", "app.ui.classify_ui",
                  "app.premium.admin", "app.ui.premium_ui"]   # v0.16.0: the Premium admin key stays in the Studio
 

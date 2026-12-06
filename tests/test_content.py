@@ -22,7 +22,7 @@ def _computer(root):
 
 @pytest.fixture
 def two(tmp_path):
-    master = tmp_path / "Stage9 Master"
+    master = tmp_path / "CamJr Master"
     master.mkdir()
     studio = _computer(tmp_path / "studio")
     student = _computer(tmp_path / "student")

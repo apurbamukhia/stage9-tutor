@@ -24,7 +24,7 @@ def test_version_compare():
 
 
 def test_release_needs_installer_and_checksum():
-    exe = "Stage9Tutor-Setup-0.3.0.exe"
+    exe = "CamJr-Setup-0.3.0.exe"
     base = {"tag_name": "v0.3.0", "body": "notes", "html_url": "u"}
     assert updater.parse_release({**base, "assets": [_asset(exe)]}) is None
     rel = updater.parse_release({**base, "assets": [_asset(exe), _asset(exe + ".sha256")]})
@@ -81,7 +81,7 @@ def test_download_verifies_checksum(tmp_path, monkeypatch):
         def __exit__(self, *a):
             return False
 
-    rel = updater.Release("9.9.9", "", "", "Stage9Tutor-Setup-9.9.9.exe", "https://x/exe", len(payload), "https://x/sha")
+    rel = updater.Release("9.9.9", "", "", "CamJr-Setup-9.9.9.exe", "https://x/exe", len(payload), "https://x/sha")
     monkeypatch.setattr(updater.tempfile, "gettempdir", lambda: str(tmp_path))
     for checksum, ok in ((good, True), ("0" * 64, False)):
         monkeypatch.setattr(updater, "_get", lambda url, timeout=20, c=checksum: (c + "  file").encode())
@@ -94,11 +94,11 @@ def test_download_verifies_checksum(tmp_path, monkeypatch):
                 raise AssertionError("bad checksum accepted")
             except ValueError:
                 pass
-            assert not list(Path(tmp_path, "Stage9Tutor-update").glob("*.part"))
+            assert not list(Path(tmp_path, "CamJr-update").glob("*.part"))
 
 
 def test_installer_is_silent_and_per_user():
-    cmd = updater.installer_command(Path("C:/t/Stage9Tutor-Setup-9.9.9.exe"))
+    cmd = updater.installer_command(Path("C:/t/CamJr-Setup-9.9.9.exe"))
     assert "/SILENT" in cmd and "/CURRENTUSER" in cmd and "/CLOSEAPPLICATIONS" in cmd
 
 
@@ -112,14 +112,14 @@ def test_version_numbers_match_everywhere():
 
 def test_installer_keeps_app_identity():
     iss = (ROOT / "packaging" / "installer.iss").read_text(encoding="utf-8")
-    # v0.11.0: Kagay Jr (the default edition) keeps the AppId and folder every installed computer has;
-    # Kagay Jr Studio has its own.
+    # v0.11.0: CamJr (the default edition) keeps the AppId and folder every installed computer has;
+    # CamJr Studio has its own.
     start = iss.index('#if Edition == "studio"')
     other = iss.index("#else", start)
     studio, tutor = iss[start:other], iss[other:iss.index("#endif", other)]
     assert '#define AppGuid "{{6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21}"' in tutor
-    assert '#define AppName "Kagay Jr"' in tutor and '#define AppKey "Stage9Tutor"' in tutor
-    assert "6B0E3B8C" not in studio and '#define AppName "Kagay Jr Studio"' in studio
+    assert '#define AppName "CamJr"' in tutor and '#define AppKey "CamJr"' in tutor
+    assert "6B0E3B8C" not in studio and '#define AppName "CamJr Studio"' in studio
     assert "AppId={#AppGuid}" in iss
     assert r"DefaultDirName={localappdata}\Programs\{#AppName}" in iss
     assert '#define Edition "student"' in iss

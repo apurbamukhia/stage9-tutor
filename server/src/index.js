@@ -1,4 +1,4 @@
-// Stage 9 credits server - a Cloudflare Worker with a D1 database (step 1 of Premium, 30 Nov 2026).
+// CamJr credits server (Edtonic) - a Cloudflare Worker with a D1 database (step 1 of Premium, 30 Nov 2026).
 //
 // What it does:
 //   * gives each learner's computer an account the first time the app starts (no sign-in);
@@ -6,7 +6,7 @@
 //   * passes tutor messages to OpenRouter with the owner's key, which never leaves this server;
 //   * charges each message from OpenRouter's own cost figure x the owner's margin, in whole paise,
 //     holding a little before the AI is asked and settling the exact amount after; it stops at zero;
-//   * lets the owner (Kagay Jr Studio, with the admin key) add credits, see accounts and set the levels
+//   * lets the owner (CamJr Studio, with the admin key) add credits, see accounts and set the levels
 //     (Lite / Standard / Premium, each with its own OpenRouter model for Mathematics, English and Science).
 //
 // Only the default export is allowed: Workers treat every named export as a handler.
@@ -44,7 +44,7 @@ const THINKING = ['off', 'low', 'medium', 'high'];
 
 // Always sent first, so the app (or anyone calling this server) cannot remove it.
 const SAFETY_PROMPT = [
-  'You are the tutor inside Kagay Jr, an app for Cambridge Lower Secondary Stage 9 learners, who are about 14 years old.',
+  'You are the tutor inside CamJr, an app for Cambridge Lower Secondary Stage 9 learners, who are about 14 years old.',
   'You are an AI and say so if asked. Stay on schoolwork: Mathematics, English and Science at this level, and how to study.',
   'Coach rather than hand over answers: give hints and the next step first, and show a full method only when the learner asks for it.',
   'Keep every reply short, friendly, encouraging and suitable for a 14-year-old. Never produce sexual, violent, hateful or dangerous content.',
@@ -324,7 +324,7 @@ async function topupCreate(request, env) {
   const acc = await accountFromRequest(request, env);
   const settings = await loadSettings(env.DB);
   if (!topupInfo(settings, env).enabled) throw new HttpError(503, 'topup_off', 'Topping up in the app is not switched on yet.');
-  if (await isBlocked(env.DB, acc.id)) throw new HttpError(403, 'blocked', 'This account is paused. Ask the person who runs Kagay Jr.');
+  if (await isBlocked(env.DB, acc.id)) throw new HttpError(403, 'blocked', 'This account is paused. Ask the person who runs CamJr.');
   const body = await readJson(request);
   const amount = body.amount_paise;
   if (!Number.isInteger(amount) || amount < settings.topup_min_paise || amount > settings.topup_max_paise) {
@@ -336,12 +336,12 @@ async function topupCreate(request, env) {
   const rand = [...crypto.getRandomValues(new Uint8Array(3))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const link = await razorpay(env, 'POST', '/payment_links', {
     amount, currency: 'INR', accept_partial: false,
-    description: `Kagay Jr credits for ${acc.id}`,
+    description: `CamJr credits for ${acc.id}`,
     reference_id: `${acc.id}-${t}-${rand}`,
     expire_by: t + 60 * 60,
     reminder_enable: false,
     notify: { sms: false, email: false },
-    notes: { account: acc.id, app: 'Kagay Jr' },
+    notes: { account: acc.id, app: 'CamJr' },
     ...(settings.topup_upi_only ? { upi_link: true } : {}),
   });
   if (typeof link.id !== 'string' || typeof link.short_url !== 'string') {
@@ -434,7 +434,7 @@ async function chat(request, env) {
   const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM ledger WHERE account_id = ? AND kind = 'chat' AND at > ?")
     .bind(acc.id, t - 60).first();
   if (recent.n >= settings.rate_per_minute) throw new HttpError(429, 'slow_down', 'Too many messages in a minute. Wait a moment.');
-  if (await isBlocked(env.DB, acc.id)) throw new HttpError(403, 'blocked', 'This account is paused. Ask the person who runs Kagay Jr.');
+  if (await isBlocked(env.DB, acc.id)) throw new HttpError(403, 'blocked', 'This account is paused. Ask the person who runs CamJr.');
   if (acc.balance <= 0) return reply({ error: 'no_credits', message: 'Your credits are used up.', balance_paise: 0 }, 402);
 
   // Hold before asking the AI (never more than the balance, so it can never go below zero).
@@ -462,8 +462,8 @@ async function chat(request, env) {
       headers: {
         authorization: `Bearer ${env.OPENROUTER_KEY}`,
         'content-type': 'application/json',
-        'HTTP-Referer': 'https://github.com/apurbamukhia/stage9-tutor',
-        'X-Title': 'Kagay Jr',
+        'HTTP-Referer': 'https://edtonic.com',
+        'X-Title': 'CamJr',
       },
       body: JSON.stringify({
         model,
@@ -509,7 +509,7 @@ async function chat(request, env) {
   });
 }
 
-// ------------------------------------------------------------------ the owner (Kagay Jr Studio)
+// ------------------------------------------------------------------ the owner (CamJr Studio)
 function monthStart(y, m) { return Math.floor(Date.UTC(y, m, 1) / 1000); }
 
 // One month (UTC) per learner account, plus the last six months' totals.

@@ -1,12 +1,12 @@
 """Which product this build is (v0.11.0: the split decided on 29 Nov 2026).
 
-  student  Kagay Jr - the learner's app. Always a Student computer. Built without the Studio code
+  student  CamJr - the learner's app. Always a Student computer. Built without the Studio code
            (Google connection, importing, the AI queue, publishing).
-  studio   Kagay Jr Studio - the owner's app, on the Studio computer only. Always the Studio.
+  studio   CamJr Studio - the owner's app, on the Studio computer only. Always the Studio.
   dev      running from source and in the tests: every mode can be chosen, as before the split.
 
 The packaged apps get their edition from app/_edition_build.py, written by the build recipe
-(packaging/stage9_tutor.spec) and never committed. Running from source, STAGE9_EDITION can choose one.
+(packaging/camjr.spec) and never committed. Running from source, CAMJR_EDITION can choose one.
 """
 from __future__ import annotations
 
@@ -17,13 +17,18 @@ try:
 except ImportError:
     _BUILT = None
 
-EDITION = _BUILT or os.environ.get("STAGE9_EDITION", "dev")
+EDITION = _BUILT or os.environ.get("CAMJR_EDITION", "dev")
 if EDITION not in ("student", "studio", "dev"):
     EDITION = "dev"
 
-NAMES = {"student": ("Kagay Jr", "Stage9Tutor"), "studio": ("Kagay Jr Studio", "Stage9Studio"),
-         "dev": ("Kagay Jr", "Stage9Tutor")}
-TUTOR_ID = "Stage9Tutor"
+NAMES = {"student": ("CamJr", "CamJr"), "studio": ("CamJr Studio", "CamJrStudio"),
+         "dev": ("CamJr", "CamJr")}
+TUTOR_ID = "CamJr"
+# Release R (6 Dec 2026, rename to Edtonic / CamJr / CamJr Studio): the data folders, installer file names and
+# executables used to be called Stage9Tutor and Stage9Studio. The installer AppIds did NOT change (that would break
+# updates), and the first start copies the old data folder to the new name (app/core/rename_migration.py).
+LEGACY_IDS = {"student": "Stage9Tutor", "studio": "Stage9Studio", "dev": "Stage9Tutor"}
+LEGACY_TUTOR_ID = "Stage9Tutor"
 
 
 def is_student() -> bool:
@@ -44,5 +49,10 @@ def app_name() -> str:
 
 
 def app_id() -> str:
-    """Data folder name and installer prefix: Stage9Tutor or Stage9Studio."""
+    """Data folder name and installer prefix: CamJr or CamJrStudio."""
     return NAMES[EDITION][1]
+
+
+def legacy_app_id() -> str:
+    """The data folder name before release R: Stage9Tutor or Stage9Studio."""
+    return LEGACY_IDS[EDITION]

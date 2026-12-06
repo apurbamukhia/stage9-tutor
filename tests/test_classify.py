@@ -107,7 +107,7 @@ def test_plan_then_apply_only_ticked_changes_keeping_history(env):
     assert db.repo.execute("SELECT COUNT(*) FROM content_items").fetchone()[0] == rows_before
     # the person disagrees with setting the heading aside
     next(c for c in pl.changes if c.kind == "retire").selected = False
-    res = classify.apply(db, pl, "Apurba")
+    res = classify.apply(db, pl, "Owner")
     assert res["revise"] == 2 and res["retire"] == 0 and res["new"] == 2 and res["asset"] == 1
 
     # same permanent key, new revision, old revision kept
@@ -120,7 +120,7 @@ def test_plan_then_apply_only_ticked_changes_keeping_history(env):
     assert db.repo.execute("SELECT COUNT(*) FROM content_items").fetchone()[0] == rows_before + 2 + 2, \
         "nothing deleted: two new revisions and two new items"
     hist = repository.change_history(db, keys[0])
-    assert hist and hist[0]["action"] == "ai_revise" and hist[0]["confirmed_by"] == "Apurba"
+    assert hist and hist[0]["action"] == "ai_revise" and hist[0]["confirmed_by"] == "Owner"
 
     s = db.repo.execute("SELECT * FROM sources WHERE source_id=?", (src["source_id"],)).fetchone()
     assert (s["subject_code"], s["resource_role"], s["source_type"], s["origin"], s["year"], s["publication_date"],

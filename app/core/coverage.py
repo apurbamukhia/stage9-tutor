@@ -1,4 +1,4 @@
-"""v0.16.1: what content Kagay Jr Studio has for each syllabus point (the Studio's start screen).
+"""v0.16.1: what content CamJr Studio has for each syllabus point (the Studio's start screen).
 
 For every syllabus point (learning objective): which textbook, workbook / worksheet and past / sample paper
 content the AI step has linked to it, whether paper questions have their mark scheme, and how much still waits

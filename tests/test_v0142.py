@@ -97,7 +97,7 @@ def test_rename_keeps_the_old_title(env):
     f = tmp / "a.txt"
     f.write_text("x\n" * 3)
     src = repository.import_file(db, paths, settings, f, {"title": "April 2024", "subject_code": "MATH"})
-    repository.rename_source(db, src["source_id"], "Maths Paper 1 April 2024", "Apurba")
+    repository.rename_source(db, src["source_id"], "Maths Paper 1 April 2024", "Owner")
     assert db.repo.execute("SELECT title FROM sources WHERE source_id=?", (src["source_id"],)).fetchone()[0] == \
         "Maths Paper 1 April 2024"
     h = repository.change_history(db, src["source_key"])[0]

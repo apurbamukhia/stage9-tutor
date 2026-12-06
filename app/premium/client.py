@@ -89,9 +89,9 @@ def _levels(raw) -> list[Level]:
 def server_url(settings) -> str:
     """The credits server address: the one in Settings (set in the Studio, or brought by a content pack),
     otherwise the owner's own server."""
-    from app.premium import DEFAULT_SERVER
+    from app.premium import DEFAULT_SERVER, canonical_server
     data = getattr(settings, "data", settings) or {}
-    return str(((data.get("premium") or {}).get("server")) or DEFAULT_SERVER).strip().rstrip("/")
+    return canonical_server(((data.get("premium") or {}).get("server")) or DEFAULT_SERVER)
 
 
 class PremiumClient:
@@ -108,7 +108,8 @@ class PremiumClient:
             st = json.loads(self.state_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        if st.get("server") != self.server:
+        from app.premium import canonical_server
+        if canonical_server(st.get("server")) != canonical_server(self.server):    # old and new address = same server
             return {}
         try:
             st["token"] = protect.unprotect(base64.b64decode(st.get("token", ""))).decode("utf-8")
@@ -117,7 +118,7 @@ class PremiumClient:
         return st
 
     def _save(self, account: str, token: str) -> None:
-        blob = base64.b64encode(protect.protect(token.encode("utf-8"), "Stage 9 Premium")).decode("ascii")
+        blob = base64.b64encode(protect.protect(token.encode("utf-8"), "CamJr Premium")).decode("ascii")
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.state_file.with_suffix(".tmp")
         tmp.write_text(json.dumps({"server": self.server, "account": account, "token": blob}, indent=1), encoding="utf-8")
@@ -132,7 +133,7 @@ class PremiumClient:
             raise PremiumError("no_server", "Premium is not set up on this computer.")
         data = None if body is None else json.dumps(body).encode("utf-8")
         headers = {"Content-Type": "application/json", "Accept": "application/json",
-                   "User-Agent": f"Stage9Tutor/{self.app_version or 'dev'}"}
+                   "User-Agent": f"CamJr/{self.app_version or 'dev'}"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
         req = urllib.request.Request(self.server + path, data=data, headers=headers, method=method)

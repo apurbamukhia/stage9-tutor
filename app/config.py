@@ -15,25 +15,37 @@ from pathlib import Path
 
 from app import edition as _edition
 
-# v0.11.0: two products from one code base; v0.16.0 names: Kagay Jr (Student) and Kagay Jr Studio (app/edition.py)
+# v0.11.0: two products from one code base; v0.16.0 names: CamJr (Student) and CamJr Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.16.8"
+APP_VERSION = "0.16.9"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "apurbamukhia/stage9-tutor"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.16.9": [
+        "New names. The company is Edtonic (edtonic.com); the learner's app is CamJr and the content tool is CamJr Studio. "
+        "The program, its window titles, installers, shortcuts, reports and messages all use the new names.",
+        "Your data is safe. On the first start the data folder is copied to its new name (CamJr, CamJr Studio), checked "
+        "database by database, and the old folder is left exactly as it was - delete it yourself once you have seen that "
+        "everything is there. If the copy cannot be made, the app opens the old folder as before and tries again next time.",
+        "Premium now talks to api.edtonic.com. Learners who were signed in keep their account and credit - the old server "
+        "address still works and is treated as the same server.",
+        "The Google Drive library folder may be renamed to CamJr Library in Drive; the app finds it by its saved id.",
+        "Updates keep working: this release is also attached under the old installer names for computers that still have "
+        "the old app.",
+    ],
     "0.16.8": [
-        "Kagay Jr Studio Settings are content-only now: the privacy notice, the copy-paste tutor per subject, demo/student "
-        "data, exporting or deleting student data, wellbeing and the revision planner are gone (Kagay Jr keeps them).",
+        "CamJr Studio Settings are content-only now: the privacy notice, the copy-paste tutor per subject, demo/student "
+        "data, exporting or deleting student data, wellbeing and the revision planner are gone (CamJr keeps them).",
         "Premium tutor card moved to the top, with the multiplier and how many tutor models are set at a glance, and three "
         "buttons: Tutor models and multiplier, Learners and credit, OpenRouter vs learners.",
         "Learners and credit: find an account, write a name, add credit, pause / unpause, read its history.",
         "OpenRouter vs learners: what OpenRouter says the key spent next to what the app recorded and charged, the "
         "OpenRouter credit left and when it runs out (with an OpenRouter management key), month-by-month and per learner, "
         "and the UPI top-ups.",
-        "Kagay Jr: Top up with UPI - when the owner switches it on, the Premium tutor card shows a QR code and payment page "
+        "CamJr: Top up with UPI - when the owner switches it on, the Premium tutor card shows a QR code and payment page "
         "(Razorpay); the credit is added by itself once the payment goes through.",
     ],
     "0.16.7": [
@@ -41,7 +53,7 @@ WHATS_NEW = {
         "AI model in each level - chosen for what that subject needs, with a clear step up from Lite to Premium.",
         "Settings > Premium tutor connects this computer and shows its balance and which subjects each level is "
         "ready for.",
-        "Kagay Jr Studio: Levels and prices sets one model per subject per level (Fill in suggested models puts in "
+        "CamJr Studio: Levels and prices sets one model per subject per level (Fill in suggested models puts in "
         "the owner's table), how much each level thinks, and what learners pay - OpenRouter's cost x 2.5 by "
         "default, changed whenever you like.",
         "A message is charged its real cost even when it costs more than was set aside, never more than the "
@@ -81,7 +93,7 @@ WHATS_NEW = {
         "pages, not the whole PDF).",
     ],
     "0.16.3": [
-        "Kagay Jr Studio has a new look: a dark command center with four tabs - Cockpit, Triage, Vault and "
+        "CamJr Studio has a new look: a dark command center with four tabs - Cockpit, Triage, Vault and "
         "Curriculum - and a pipeline strip that shows at a glance how many documents wait for the AI step, "
         "checking, duplicates or readable text.",
         "Cockpit: one card per subject with a square for every syllabus point (green ready, amber thin, red "
@@ -99,19 +111,19 @@ WHATS_NEW = {
         "again.",
     ],
     "0.16.1": [
-        "Kagay Jr Studio opens on Library > Overview: one tile per subject with the state of its content (ready, "
+        "CamJr Studio opens on Library > Overview: one tile per subject with the state of its content (ready, "
         "thin, empty), then one card per syllabus point showing the textbook, workbook / worksheet and paper "
         "content linked to it, missing mark schemes and what still waits to be checked. It fills in by itself as "
         "the AI step processes your PDFs.",
-        "Kagay Jr Studio no longer shows Today, Learn, Progress or Review. Verification and All items are now in "
+        "CamJr Studio no longer shows Today, Learn, Progress or Review. Verification and All items are now in "
         "Library.",
         "Workbooks are now kept apart from worksheets when the AI step files a document.",
         "Premium credits: new computers get no starter credit unless you set one in Settings > Premium credits.",
     ],
     "0.16.0": [
-        "New name: the learner's app is now Kagay Jr, and the Studio's app is Kagay Jr Studio, with a new icon. "
+        "New name: the learner's app is now CamJr, and the Studio's app is CamJr Studio, with a new icon. "
         "Your learning records, library, settings and updates are unchanged.",
-        "The Start menu and desktop shortcuts are renamed; the old Stage 9 shortcuts are removed.",
+        "The Start menu and desktop shortcuts are renamed; the old shortcuts are removed.",
     ],
     "0.15.5": [
         "Sessions now use the mark scheme from a paper's separate mark-scheme document (linked by the AI step), so "
@@ -214,16 +226,16 @@ WHATS_NEW = {
     "0.11.1": [
         "The mode button at the bottom of the sidebar is gone in both apps: each app has one fixed mode. "
         "Demo data is still in Settings > Data.",
-        "Kagay Jr no longer shows the Library. The curriculum and questions arrive with the content from the "
+        "CamJr no longer shows the Library. The curriculum and questions arrive with the content from the "
         "Studio (Get content).",
     ],
     "0.11.0": [
-        "Two apps from now on. Kagay Jr is the learner's app: it is always a Student computer and no longer "
-        "contains the Studio's tools. Kagay Jr Studio is a separate app for the Studio computer only.",
-        "Learning records, books and settings on learners' computers stay exactly as they are; Kagay Jr "
+        "Two apps from now on. CamJr is the learner's app: it is always a Student computer and no longer "
+        "contains the Studio's tools. CamJr Studio is a separate app for the Studio computer only.",
+        "Learning records, books and settings on learners' computers stay exactly as they are; CamJr "
         "keeps updating itself as before.",
-        "Kagay Jr Studio is installed once, by hand, on the Studio computer. On its first start it offers to copy "
-        "the library you built in Kagay Jr on that computer (Kagay Jr's own copy is not changed).",
+        "CamJr Studio is installed once, by hand, on the Studio computer. On its first start it offers to copy "
+        "the library you built in CamJr on that computer (CamJr's own copy is not changed).",
         "Each app updates itself from its own installer.",
     ],
     "0.10.1": [
@@ -233,7 +245,7 @@ WHATS_NEW = {
     "0.10.0": [
         "Studio computers can now connect to your Google account: Settings > Google Drive connection. A setup "
         "guide walks you through the one-time steps; then Connect, Allow in the browser, and Test connection.",
-        "The app only sees the folder it creates (Stage 9 Library), never the rest of your Drive. Your sign-in "
+        "The app only sees the folder it creates (CamJr Library), never the rest of your Drive. Your sign-in "
         "is stored protected by Windows on each Studio computer.",
         "Nothing changes for publishing yet: it keeps using the Drive-for-desktop folder until the Google "
         "connection has been tested and you agree to switch over.",
@@ -496,19 +508,28 @@ DEFAULT_SETTINGS: dict = {
 }
 
 
-def _default_root() -> Path:
+def default_root_for(app_id: str) -> Path:
+    """The default data folder for a product id (CamJr / CamJrStudio; before release R: Stage9Tutor / Stage9Studio)."""
     if sys.platform.startswith("win"):
         base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / APP_ID
-    return Path.home() / ".local" / "share" / APP_ID
+        return Path(base) / app_id
+    return Path.home() / ".local" / "share" / app_id
 
 
-def _pointer_file() -> Path:
+def pointer_file_for(app_id: str) -> Path:
     """Small file in a fixed location that remembers the chosen data folder."""
     if sys.platform.startswith("win"):
         base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-        return Path(base) / APP_ID / "location.json"
-    return Path.home() / ".config" / APP_ID / "location.json"
+        return Path(base) / app_id / "location.json"
+    return Path.home() / ".config" / app_id / "location.json"
+
+
+def _default_root() -> Path:
+    return default_root_for(APP_ID)
+
+
+def _pointer_file() -> Path:
+    return pointer_file_for(APP_ID)
 
 
 class DataLocationError(Exception):
@@ -526,7 +547,7 @@ def default_data_dir() -> Path:
 
 def configured_data_dir() -> tuple[Path, bool]:
     """Return (data_dir, explicitly_configured)."""
-    env = os.environ.get("STAGE9_DATA_DIR")
+    env = os.environ.get("CAMJR_DATA_DIR") or os.environ.get("STAGE9_DATA_DIR")     # STAGE9_ = before release R
     if env:
         return Path(env), True
     pf = _pointer_file()

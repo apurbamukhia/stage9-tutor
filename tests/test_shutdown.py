@@ -19,7 +19,7 @@ def test_close_exits_promptly(tmp_path, scenario):
     # Mark the folder as already used by this version, so no "updated" message appears.
     (data / "settings.json").write_text(json.dumps({"demo_mode": True, "wellbeing": {"enabled": False},
                                                     "last_run_version": APP_VERSION}))
-    env = dict(os.environ, STAGE9_DATA_DIR=str(data), QT_QPA_PLATFORM="offscreen")
+    env = dict(os.environ, CAMJR_DATA_DIR=str(data), QT_QPA_PLATFORM="offscreen")
     proc = subprocess.Popen([sys.executable, str(ROOT / "tests" / "shutdown_check.py"), scenario], env=env,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                             errors="replace")
@@ -80,14 +80,14 @@ def test_studio_publishes_on_close_and_still_exits_promptly(tmp_path):
     """0.6.1: closing a Studio computer with new work updates the master folder first, without hanging."""
     data = tmp_path / "data"
     data.mkdir()
-    master = tmp_path / "Stage9 Master"
+    master = tmp_path / "CamJr Master"
     (master / "releases").mkdir(parents=True)
     from app.config import APP_VERSION
     (data / "settings.json").write_text(json.dumps({
         "demo_mode": False, "wellbeing": {"enabled": False}, "last_run_version": APP_VERSION,
         "updates": {"auto_check": False},
         "content": {"role": "studio", "folder": str(master), "auto_publish": True}}))
-    env = dict(os.environ, STAGE9_DATA_DIR=str(data), QT_QPA_PLATFORM="offscreen")
+    env = dict(os.environ, CAMJR_DATA_DIR=str(data), QT_QPA_PLATFORM="offscreen")
     proc = subprocess.run([sys.executable, str(ROOT / "tests" / "shutdown_check.py"), "normal"], env=env,
                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=90)
     out = proc.stdout + proc.stderr

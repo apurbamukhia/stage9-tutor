@@ -33,7 +33,7 @@ API_LATEST = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
 from app.edition import app_id as _app_id
 
-# v0.11.0: each product updates from its own installer (Stage9Tutor-Setup-x.exe / Stage9Studio-Setup-x.exe)
+# v0.11.0: each product updates from its own installer (CamJr-Setup-x.exe / CamJrStudio-Setup-x.exe)
 USER_AGENT = f"{_app_id()}/{APP_VERSION}"
 INSTALLER_RE = re.compile(rf"^{_app_id()}-Setup-(\d+(?:\.\d+)*)\.exe$")
 CHECK_INTERVAL = timedelta(hours=20)

@@ -43,61 +43,61 @@ jobs:
         run: python tests/ui_smoke.py build/ui_shots
 
       # v0.11.0: two products from one code base
-      - name: Build Kagay Jr (Student)
+      - name: Build CamJr (Student)
         env:
-          STAGE9_EDITION: student
-        run: pyinstaller packaging/stage9_tutor.spec --noconfirm --clean
+          CAMJR_EDITION: student
+        run: pyinstaller packaging/camjr.spec --noconfirm --clean
 
-      - name: Build Kagay Jr Studio
+      - name: Build CamJr Studio
         env:
-          STAGE9_EDITION: studio
-        run: pyinstaller packaging/stage9_tutor.spec --noconfirm --clean
+          CAMJR_EDITION: studio
+        run: pyinstaller packaging/camjr.spec --noconfirm --clean
 
-      - name: Kagay Jr contains no Studio code
+      - name: CamJr contains no Studio code
         shell: pwsh
         run: |
-          $mods = pyi-archive_viewer -r -b dist/Stage9Tutor/Stage9Tutor.exe
+          $mods = pyi-archive_viewer -r -b dist/CamJr/CamJr.exe
           $bad = $mods | Where-Object { $_ -match "^\s*app\.(cloud|ui\.google_ui|ui\.batch_dialogs|ui\.classify_ui|ui\.premium_ui|premium\.admin)\b" }
           if ($bad) { $bad | ForEach-Object { Write-Host $_ }; throw "Studio code found in the Student app" }
           if (-not ($mods | Where-Object { $_ -match "^\s*app\._edition_build\b" })) { throw "Student app has no edition" }
-          $studio = pyi-archive_viewer -r -b dist/Stage9Studio/Stage9Studio.exe
+          $studio = pyi-archive_viewer -r -b dist/CamJrStudio/CamJrStudio.exe
           if (-not ($studio | Where-Object { $_ -match "^\s*app\.cloud\.google_drive\b" })) { throw "Studio app is missing the Google connection" }
-          Write-Host "ok: Kagay Jr has no Studio code; Kagay Jr Studio has the Google connection"
+          Write-Host "ok: CamJr has no Studio code; CamJr Studio has the Google connection"
 
       - name: Packaged apps open the new screens and read a scanned page
         shell: pwsh
         run: |
-          foreach ($app in @("Stage9Tutor", "Stage9Studio")) {
+          foreach ($app in @("CamJr", "CamJrStudio")) {
             $data = Join-Path $env:RUNNER_TEMP "s9-selftest-$app"
             New-Item -ItemType Directory -Force -Path $data | Out-Null
             '{"demo_mode": true, "display_name": "Test"}' | Set-Content -Path (Join-Path $data "settings.json") -Encoding utf8
             $out = Join-Path $env:RUNNER_TEMP "s9-selftest-$app.txt"
-            $env:STAGE9_DATA_DIR = $data
-            $env:STAGE9_SELFTEST_WEB = $out
-            $env:STAGE9_WEB_FLAGS = "--disable-gpu"
+            $env:CAMJR_DATA_DIR = $data
+            $env:CAMJR_SELFTEST_WEB = $out
+            $env:CAMJR_WEB_FLAGS = "--disable-gpu"
             $p = Start-Process -FilePath "dist/$app/$app.exe" -PassThru
             if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "$app did not finish its self-test in 2 minutes" }
             if (-not (Test-Path $out)) { throw "$app wrote no self-test result" }
             $res = Get-Content $out -Raw
             Write-Host "$app self-test: $res"
             if ($res -ne "ok") { throw "$app self-test failed: $res" }
-            Remove-Item Env:STAGE9_SELFTEST_WEB
+            Remove-Item Env:CAMJR_SELFTEST_WEB
             $ocr = Join-Path $env:RUNNER_TEMP "s9-ocr-$app.txt"
-            $env:STAGE9_SELFTEST_OCR = $ocr
+            $env:CAMJR_SELFTEST_OCR = $ocr
             $p = Start-Process -FilePath "dist/$app/$app.exe" -PassThru
             if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "$app did not finish its text recognition check" }
             $res = Get-Content $ocr -Raw
             Write-Host "$app text recognition self-test: $res"
             if ($res.StartsWith("fail")) { throw "$app text recognition failed: $res" }
-            Remove-Item Env:STAGE9_SELFTEST_OCR
+            Remove-Item Env:CAMJR_SELFTEST_OCR
             $dlv = Join-Path $env:RUNNER_TEMP "s9-delivery-$app.txt"
-            $env:STAGE9_SELFTEST_DELIVERY = $dlv
+            $env:CAMJR_SELFTEST_DELIVERY = $dlv
             $p = Start-Process -FilePath "dist/$app/$app.exe" -PassThru
             if (-not $p.WaitForExit(60000)) { $p.Kill(); throw "$app did not finish its delivery check" }
             $res = Get-Content $dlv -Raw
             Write-Host "$app delivery self-test: $res"
             if ($res -ne "ok") { throw "$app delivery check failed: $res" }
-            Remove-Item Env:STAGE9_SELFTEST_DELIVERY
+            Remove-Item Env:CAMJR_SELFTEST_DELIVERY
           }
 
       - name: Web screens smoke test
@@ -130,12 +130,24 @@ jobs:
         shell: pwsh
         run: |
           $ver = python tools/release.py version
-          foreach ($app in @("Stage9Tutor", "Stage9Studio")) {
+          foreach ($app in @("CamJr", "CamJrStudio")) {
             $exe = "dist/installer/$app-Setup-$ver.exe"
             if (-not (Test-Path $exe)) { throw "Installer $exe was not built" }
             $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
             Set-Content -Path "$exe.sha256" -Value "$hash  $app-Setup-$ver.exe" -NoNewline -Encoding ascii
             Write-Host "$app-Setup-$ver.exe  $hash"
+          }
+          # Release R (rename): computers that already have the app only look for installers named Stage9Tutor-Setup-x /
+          # Stage9Studio-Setup-x. The same installers are attached under those names too (same file, same checksum), so
+          # those computers can still update. The new apps look for the CamJr names. Keep this until every computer has
+          # been updated past the rename, then remove these lines.
+          $legacy = [ordered]@{ "CamJr" = "Stage9Tutor"; "CamJrStudio" = "Stage9Studio" }
+          foreach ($app in $legacy.Keys) {
+            $old = $legacy[$app]
+            Copy-Item "dist/installer/$app-Setup-$ver.exe" "dist/installer/$old-Setup-$ver.exe"
+            $hash = (Get-FileHash "dist/installer/$old-Setup-$ver.exe" -Algorithm SHA256).Hash.ToLower()
+            Set-Content -Path "dist/installer/$old-Setup-$ver.exe.sha256" -Value "$hash  $old-Setup-$ver.exe" -NoNewline -Encoding ascii
+            Write-Host "$old-Setup-$ver.exe (for computers still on the old name)  $hash"
           }
           "version=$ver" >> $env:GITHUB_OUTPUT
 
@@ -144,7 +156,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: github.ref != 'refs/heads/main'
         with:
-          name: Stage9Tutor-Windows
+          name: CamJr-Windows
           path: |
             dist/installer/*.exe
             dist/installer/*.sha256
@@ -169,7 +181,9 @@ jobs:
           if ($LASTEXITCODE -eq 0) { Write-Host "v$ver is already released - nothing to publish."; exit 0 }
           python tools/release.py notes | Out-File -FilePath release_notes.md -Encoding utf8
           gh release create "v$ver" --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA `
-            --title "Kagay Jr and Kagay Jr Studio $ver" --notes-file release_notes.md `
+            --title "CamJr and CamJr Studio $ver" --notes-file release_notes.md `
+            "dist/installer/CamJr-Setup-$ver.exe" "dist/installer/CamJr-Setup-$ver.exe.sha256" `
+            "dist/installer/CamJrStudio-Setup-$ver.exe" "dist/installer/CamJrStudio-Setup-$ver.exe.sha256" `
             "dist/installer/Stage9Tutor-Setup-$ver.exe" "dist/installer/Stage9Tutor-Setup-$ver.exe.sha256" `
             "dist/installer/Stage9Studio-Setup-$ver.exe" "dist/installer/Stage9Studio-Setup-$ver.exe.sha256"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

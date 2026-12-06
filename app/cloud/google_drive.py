@@ -1,6 +1,6 @@
 """Google Drive through Google's API (Drive v3, plain HTTPS - no extra libraries).
 
-The library lives in a folder the app creates in the owner's My Drive ("Stage 9 Library" by default).
+The library lives in a folder the app creates in the owner's My Drive ("CamJr Library" by default).
 With the drive.file permission the app only ever sees what it created itself. Folder ids are found by
 name under their parent and cached for the session."""
 from __future__ import annotations
@@ -22,7 +22,8 @@ FOLDER = "application/vnd.google-apps.folder"
 CHUNK = 8 * 1024 * 1024
 SIMPLE_LIMIT = 5 * 1024 * 1024
 TIMEOUT = 60
-ROOT_NAME = "Stage 9 Library"
+ROOT_NAME = "CamJr Library"
+LEGACY_ROOT_NAME = "Stage 9 Library"       # the folder's name before release R (found by its saved id, or by this name)
 
 
 def _q(s: str) -> str:
@@ -91,6 +92,8 @@ class GoogleDriveStorage:
             if self.root_id:
                 return self.root_id
             found = self._find(self.root_name, "root", folder=True)
+            if not found and self.root_name == ROOT_NAME:
+                found = self._find(LEGACY_ROOT_NAME, "root", folder=True)     # not renamed in Drive yet
             self.root_id = found["id"] if found else self._mkdir(self.root_name, "root")
             return self.root_id
 
@@ -162,7 +165,7 @@ class GoogleDriveStorage:
         self._upload_small(data, parts[-1], parent, existing["id"] if existing else None)
 
     def _upload_small(self, data: bytes, name: str, parent: str, file_id: str | None) -> str:
-        boundary = "stage9-" + uuid.uuid4().hex
+        boundary = "camjr-" + uuid.uuid4().hex
         meta = {"name": name} if file_id else {"name": name, "parents": [parent]}
         body = (f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{json.dumps(meta)}\r\n"
                 f"--{boundary}\r\nContent-Type: application/octet-stream\r\n\r\n").encode() + data + \

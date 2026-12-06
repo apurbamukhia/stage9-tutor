@@ -2,7 +2,7 @@
   "name": "stage9-credits",
   "private": true,
   "version": "1.0.0",
-  "description": "Stage 9 Premium credits server (Cloudflare Worker + D1)",
+  "description": "CamJr Premium credits server (Cloudflare Worker + D1)",
   "type": "module",
   "scripts": {
     "test": "node --test --test-timeout=60000 test/server.test.mjs",

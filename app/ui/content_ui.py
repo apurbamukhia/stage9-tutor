@@ -81,7 +81,7 @@ class ContentCard:
             "Small"))
         self.role = RoleChooser(c["role"])
         self.folder = QLineEdit(c["folder"])
-        self.folder.setPlaceholderText(r"for example G:\My Drive\Stage9 Master")
+        self.folder.setPlaceholderText(r"for example G:\My Drive\CamJr Master")
         form = QFormLayout()
         self.form = form
         form.addRow("This computer is", self.role)
@@ -526,7 +526,7 @@ def deliver_after_publish(parent, ctx, job) -> str | None:
     A failure never undoes the publish; it is tried again next time."""
     try:
         from app.cloud import manager
-    except ImportError:               # Kagay Jr has no Google connection
+    except ImportError:               # CamJr has no Google connection
         return None
     try:
         if not manager.status(ctx.paths, ctx.settings)["connected"]:
@@ -597,7 +597,7 @@ def share_connection_in_folder(ctx, state: dict) -> bool:
 
 
 def adopt_folder_connection(settings) -> bool:
-    """Kagay Jr: a Student computer that uses the master folder finds the Studio's connection file there
+    """CamJr: a Student computer that uses the master folder finds the Studio's connection file there
     and switches to it by itself (no file to carry, no question). Returns True when it switched."""
     from app.core import delivery
     c = content.config(settings)
@@ -615,11 +615,11 @@ def adopt_folder_connection(settings) -> bool:
 
 
 def load_connection_file(parent, ctx, path: str | None = None) -> bool:
-    """Kagay Jr: load the connection file made on the Studio, then check it works."""
+    """CamJr: load the connection file made on the Studio, then check it works."""
     from app.core import delivery
     if path is None:
         path, _ = QFileDialog.getOpenFileName(parent, "Choose the connection file from your Studio",
-                                              str(Path.home() / "Downloads"), "Stage 9 connection (*.s9connect)")
+                                              str(Path.home() / "Downloads"), "CamJr connection (*.s9connect)")
         if not path:
             return False
     try:
@@ -641,7 +641,7 @@ def load_connection_file(parent, ctx, path: str | None = None) -> bool:
 
 
 def remote_install_flow(parent, ctx, rp, auto: bool = False) -> bool:
-    """Kagay Jr: download, open and install one pack from the connection. Learning records are not
+    """CamJr: download, open and install one pack from the connection. Learning records are not
     changed; a backup is made first (as for every install). auto: no questions, messages in the status bar."""
     import shutil
     from app.core import delivery

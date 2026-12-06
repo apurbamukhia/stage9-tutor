@@ -12,7 +12,7 @@ from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-LOGGER_NAME = "stage9"
+LOGGER_NAME = "camjr"
 _configured = False
 
 

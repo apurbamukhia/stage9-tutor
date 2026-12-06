@@ -27,6 +27,50 @@ def _ask(title, text, buttons, icon=QMessageBox.Warning):
     return btns.index(box.clickedButton()) if box.clickedButton() in btns else len(buttons) - 1
 
 
+def run_rename_migration() -> Path | None:
+    """Release R: the data folders were renamed (Stage9Tutor -> CamJr, Stage9Studio -> CamJrStudio). On the first
+    start the data is copied to the new name and checked; the old folder is left alone. Returns the folder to use
+    THIS time when the copy could not be made (the old one), else None (normal start)."""
+    from app import edition
+    from app.core import rename_migration as rm
+    what, old, new = rm.plan(APP_ID, edition.legacy_app_id())
+    if what == "none":
+        return None
+    if what == "copy":
+        from PySide6.QtCore import QLockFile
+        lock = QLockFile(str(old / "app.lock"))
+        lock.setStaleLockTime(0)
+        while not lock.tryLock(200):
+            if _ask(f"Close {APP_NAME} first", f"{APP_NAME} is open on this computer under its old name. Close it, "
+                    "then click Try again, so your data is copied in a consistent state.",
+                    ["Try again", "Quit"]) != 0:
+                raise SystemExit(0)
+        try:
+            from app.ui.widgets import run_responsive
+            res = run_responsive(rm.migrate, APP_ID, edition.legacy_app_id(),
+                                 busy_text=f"{APP_NAME} is moving your data to its new folder.\nThis can take a minute...",
+                                 with_progress=True)
+        finally:
+            lock.unlock()
+    else:
+        res = rm.migrate(APP_ID, edition.legacy_app_id())
+    if res.status == "copied":
+        QMessageBox.information(None, APP_NAME,
+                                f"{APP_NAME} now keeps your data in\n{res.new}\n\n{res.files} files were copied and "
+                                f"checked. Your old folder\n{res.old}\nwas left exactly as it was. Once you have seen that "
+                                "everything is here, you can delete the old folder to free the space.")
+        return None
+    if res.status == "failed":
+        ref = log_error("Moving the data to the new folder failed", RuntimeError(res.error))
+        if res.old and Path(res.old).exists():
+            QMessageBox.warning(None, APP_NAME,
+                                f"{APP_NAME} could not copy your data to its new folder:\n{res.error}\n\nNothing was "
+                                f"changed or lost. This time {APP_NAME} opens your data in the old folder\n{res.old}\n"
+                                f"and will try again next time. Diagnostic reference: {ref}")
+            return Path(res.old)
+    return None
+
+
 def resolve_data_dir() -> Path | None:
     """Decisions 174A/175B/193B: per-user folder; explain missing/unwritable folders."""
     path, explicit = configured_data_dir()
@@ -39,7 +83,7 @@ def resolve_data_dir() -> Path | None:
             if choice == 0:
                 continue
             if choice == 1:
-                d = QFileDialog.getExistingDirectory(None, "Locate your Kagay Jr data folder")
+                d = QFileDialog.getExistingDirectory(None, "Locate your CamJr data folder")
                 if d:
                     path = Path(d)
                     set_data_dir(path)
@@ -138,13 +182,13 @@ def _prepare_web_engine() -> None:
         import PySide6.QtWebEngineWidgets  # noqa: F401
     except Exception:  # noqa: BLE001
         pass
-    extra = os.environ.get("STAGE9_WEB_FLAGS")
+    extra = os.environ.get("CAMJR_WEB_FLAGS")
     if extra:   # used by the automatic build check, e.g. "--no-sandbox --disable-gpu"
         os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = (os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "") + " " + extra).strip()
 
 
 def _web_self_test(win, out: str) -> None:
-    """STAGE9_SELFTEST_WEB=<file>: the build check starts the packaged app, waits for the new screens to
+    """CAMJR_SELFTEST_WEB=<file>: the build check starts the packaged app, waits for the new screens to
     finish loading, writes ok/fail to <file> and quits. Never used by students."""
     import time
     from PySide6.QtWidgets import QApplication as _A
@@ -164,22 +208,22 @@ def _web_self_test(win, out: str) -> None:
 
 
 def offer_handover(paths) -> bool:
-    """v0.11.0: Kagay Jr Studio's first start on a computer that has Kagay Jr's library: offer to copy it.
+    """v0.11.0: CamJr Studio's first start on a computer that has CamJr's library: offer to copy it.
     Returns True when the library was copied."""
     from app import edition
     from app.core import handover
-    if not edition.is_studio() or (paths.root / "student.db").exists() or os.environ.get("STAGE9_DATA_DIR"):
+    if not edition.is_studio() or (paths.root / "student.db").exists() or os.environ.get("CAMJR_DATA_DIR") or os.environ.get("STAGE9_DATA_DIR"):
         return False
     src = handover.tutor_data_dir()
     if src is None:
         return False
     info = handover.summary(src)
     size = f"{info['size'] / 1e6:.0f} MB" if info["size"] >= 1e6 else "a few MB"
-    choice = _ask("Use your library from Kagay Jr?",
-                  f"Kagay Jr Studio found the library you built in Kagay Jr on this computer:\n\n"
+    choice = _ask("Use your library from CamJr?",
+                  f"CamJr Studio found the library you built in CamJr on this computer:\n\n"
                   f"  {info['sources']} books and papers, {info['items']} questions and mark schemes, "
                   f"originals {size}\n  ({src})\n\n"
-                  "Copy it into Kagay Jr Studio? Kagay Jr's own folder is only read, never changed.",
+                  "Copy it into CamJr Studio? CamJr's own folder is only read, never changed.",
                   ["Copy my library", "Start empty"], icon=QMessageBox.Question)
     if choice != 0:
         return False
@@ -187,23 +231,23 @@ def offer_handover(paths) -> bool:
     lock = QLockFile(str(src / "app.lock"))
     lock.setStaleLockTime(0)
     while not lock.tryLock(200):
-        if _ask("Close Kagay Jr first", "Kagay Jr is open on this computer. Close it, then click Try "
+        if _ask("Close CamJr first", "CamJr is open on this computer. Close it, then click Try "
                 "again, so its library is copied in a consistent state.", ["Try again", "Start empty"]) != 0:
             return False
     try:
         from app.ui.widgets import run_responsive
         res = run_responsive(handover.copy_library, src, paths.root, busy_text="Copying your library into "
-                             "Kagay Jr Studio...", with_progress=True)
+                             "CamJr Studio...", with_progress=True)
     except Exception as exc:  # noqa: BLE001
-        log_error("Copying the library from Kagay Jr failed", exc)
-        QMessageBox.warning(None, APP_NAME, f"The library could not be copied ({exc}). Kagay Jr Studio starts "
-                                            "empty; Kagay Jr's library is unchanged.")
+        log_error("Copying the library from CamJr failed", exc)
+        QMessageBox.warning(None, APP_NAME, f"The library could not be copied ({exc}). CamJr Studio starts "
+                                            "empty; CamJr's library is unchanged.")
         for name in ("repository.db", "student.db", "settings.json"):
             (paths.root / name).unlink(missing_ok=True)
         return False
     finally:
         lock.unlock()
-    get_logger().info("Library copied from Kagay Jr (%s): %s original file(s)", src, res.get("files"))
+    get_logger().info("Library copied from CamJr (%s): %s original file(s)", src, res.get("files"))
     return True
 
 
@@ -241,7 +285,7 @@ def reveal(win, splash, then=None, timeout: float = 12.0) -> None:
 
 
 def _ocr_self_test(out: str) -> int:
-    """STAGE9_SELFTEST_OCR=<file>: the build check starts the packaged app, which draws a scanned test page,
+    """CAMJR_SELFTEST_OCR=<file>: the build check starts the packaged app, which draws a scanned test page,
     reads it with Windows text recognition on a background thread (as the knowledge runner does), writes the
     result to <file> and quits. Never used by students."""
     import threading
@@ -261,7 +305,7 @@ def _ocr_self_test(out: str) -> int:
 
 
 def _delivery_self_test(out: str) -> int:
-    """STAGE9_SELFTEST_DELIVERY=<file>: the build check proves encryption and key protection work inside the
+    """CAMJR_SELFTEST_DELIVERY=<file>: the build check proves encryption and key protection work inside the
     packaged app (v0.13.0). Never used by students."""
     try:
         from app.core import delivery
@@ -273,12 +317,12 @@ def _delivery_self_test(out: str) -> int:
 
 
 def main() -> int:
-    if os.environ.get("STAGE9_SELFTEST_DELIVERY"):
-        return _delivery_self_test(os.environ["STAGE9_SELFTEST_DELIVERY"])
+    if os.environ.get("CAMJR_SELFTEST_DELIVERY"):
+        return _delivery_self_test(os.environ["CAMJR_SELFTEST_DELIVERY"])
     _prepare_web_engine()
     app = QApplication(sys.argv)
-    if os.environ.get("STAGE9_SELFTEST_OCR"):
-        return _ocr_self_test(os.environ["STAGE9_SELFTEST_OCR"])
+    if os.environ.get("CAMJR_SELFTEST_OCR"):
+        return _ocr_self_test(os.environ["CAMJR_SELFTEST_OCR"])
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(APP_ID)
     app.setApplicationVersion(APP_VERSION)
@@ -288,7 +332,7 @@ def main() -> int:
     icon = resource_path("data/icon.png")
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))
-    root = resolve_data_dir()
+    root = run_rename_migration() or resolve_data_dir()
     if root is None:
         return 1
     paths = Paths(root)
@@ -347,8 +391,8 @@ def main() -> int:
         show_error(win, "An unexpected problem occurred.", ev)
     sys.excepthook = excepthook
     reveal(win, splash, lambda: upgraded and QTimer.singleShot(400, lambda: show_upgrade_notice(win, upgraded)))
-    if os.environ.get("STAGE9_SELFTEST_WEB"):
-        _web_self_test(win, os.environ["STAGE9_SELFTEST_WEB"])
+    if os.environ.get("CAMJR_SELFTEST_WEB"):
+        _web_self_test(win, os.environ["CAMJR_SELFTEST_WEB"])
     QTimer.singleShot(1500, win.maybe_backup)
     QTimer.singleShot(5000, win.maybe_check_updates)
     QTimer.singleShot(8000, win.maybe_check_content)

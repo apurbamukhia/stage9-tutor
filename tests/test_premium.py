@@ -39,8 +39,8 @@ def test_dummy_and_bad_ids_are_ignored():
 
 def test_hashes_are_stable_and_never_the_raw_id(monkeypatch):
     monkeypatch.setattr(device.sys, "platform", "linux")
-    monkeypatch.setenv("STAGE9_DEVICE_WIN", "6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21")
-    monkeypatch.setenv("STAGE9_DEVICE_BOARD", "00000000-0000-0000-0000-000000000000")   # dummy -> left out
+    monkeypatch.setenv("CAMJR_DEVICE_WIN", "6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21")
+    monkeypatch.setenv("CAMJR_DEVICE_BOARD", "00000000-0000-0000-0000-000000000000")   # dummy -> left out
     h = device.device_hashes(refresh=True)
     assert set(h) == {"win"}
     assert len(h["win"]) == 64 and "6b0e3b8c" not in h["win"]
@@ -278,7 +278,7 @@ def test_studio_levels_dialog_round_trip():
 
 
 def test_studio_settings_card_connects_and_adds_credit(server, tmp_path, monkeypatch):
-    """Kagay Jr Studio: Settings > Premium credits - save address and key, test, set levels, add credit."""
+    """CamJr Studio: Settings > Premium credits - save address and key, test, set levels, add credit."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication, QDialog, QInputDialog
@@ -331,8 +331,8 @@ def test_studio_settings_card_connects_and_adds_credit(server, tmp_path, monkeyp
         # Levels and prices: give every level a model.
         def fake_exec(dlg):
             dlg._suggest()
-            if os.environ.get("S9_SHOTS"):
-                dlg.grab().save(os.path.join(os.environ["S9_SHOTS"], "premium_levels.png"))
+            if os.environ.get("CAMJR_SHOTS"):
+                dlg.grab().save(os.path.join(os.environ["CAMJR_SHOTS"], "premium_levels.png"))
             return QDialog.Accepted
         monkeypatch.setattr(premium_ui.LevelsDialog, "exec", fake_exec)
         cardw._levels()
@@ -355,10 +355,10 @@ def test_studio_settings_card_connects_and_adds_credit(server, tmp_path, monkeyp
         d._credit()
         assert "₹125.00" in said[-1][1]
         assert "computers" in d.summary.text()
-        if os.environ.get("S9_SHOTS"):
-            page.premium_card.frame.grab().save(os.path.join(os.environ["S9_SHOTS"], "premium_card.png"))
+        if os.environ.get("CAMJR_SHOTS"):
+            page.premium_card.frame.grab().save(os.path.join(os.environ["CAMJR_SHOTS"], "premium_card.png"))
             d.resize(1000, 420)
-            d.grab().save(os.path.join(os.environ["S9_SHOTS"], "premium_accounts.png"))
+            d.grab().save(os.path.join(os.environ["CAMJR_SHOTS"], "premium_accounts.png"))
         d.deleteLater()
     finally:
         win.shutdown()
@@ -367,7 +367,7 @@ def test_studio_settings_card_connects_and_adds_credit(server, tmp_path, monkeyp
 
 
 def test_learner_settings_card_connects_and_shows_the_levels(server, tmp_path, monkeypatch):
-    """Kagay Jr (Mary): Settings > Premium tutor connects the computer and shows the balance and levels."""
+    """CamJr (Mary): Settings > Premium tutor connects the computer and shows the balance and levels."""
     import os
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
@@ -413,9 +413,9 @@ def test_learner_settings_card_connects_and_shows_the_levels(server, tmp_path, m
         assert "<b>Premium</b>: Mathematics, English, Science" in text
         page.refresh()
         assert a.account in cardw.state.text()
-        if os.environ.get("S9_SHOTS"):
+        if os.environ.get("CAMJR_SHOTS"):
             cardw.check()
-            cardw.frame.grab().save(os.path.join(os.environ["S9_SHOTS"], "premium_learner_card.png"))
+            cardw.frame.grab().save(os.path.join(os.environ["CAMJR_SHOTS"], "premium_learner_card.png"))
     finally:
         win.shutdown()
         faulthandler.cancel_dump_traceback_later()
@@ -494,8 +494,8 @@ def test_learner_topup_window_shows_a_qr_and_notices_the_payment(server, tmp_pat
                 break
             time.sleep(0.05)
         assert "Paid" in d.status.text() and rupees(acc.balance_paise + 25000) in d.status.text()
-        if os.environ.get("S9_SHOTS"):
-            d.grab().save(os.path.join(os.environ["S9_SHOTS"], "premium_topup.png"))
+        if os.environ.get("CAMJR_SHOTS"):
+            d.grab().save(os.path.join(os.environ["CAMJR_SHOTS"], "premium_topup.png"))
         d.done(0)
     finally:
         adm.save_settings(st)
@@ -522,9 +522,9 @@ def test_studio_money_and_learner_dialogs(server, tmp_path, monkeypatch):
     assert any(m.acc_table.item(r, 0).text() == acc for r in range(m.acc_table.rowCount()))
     m.month.setCurrentIndex(1)                                            # an earlier month: nobody yet
     assert m.acc_table.rowCount() == 0
-    if os.environ.get("S9_SHOTS"):
+    if os.environ.get("CAMJR_SHOTS"):
         m.month.setCurrentIndex(0)
-        m.grab().save(os.path.join(os.environ["S9_SHOTS"], "premium_money.png"))
+        m.grab().save(os.path.join(os.environ["CAMJR_SHOTS"], "premium_money.png"))
     m.deleteLater()
     d = premium_ui.AccountsDialog(None, adm)
     d.find.setText(acc)

@@ -56,8 +56,10 @@ def notes() -> str:
         "before installing and again before any database change.",
         "", "**Installing:** each app offers this update by itself (or use *Settings > About this version > Check for "
         "updates now*). To install by hand, run the right installer below - no need to uninstall first:",
-        "", "- `Stage9Tutor-Setup-" + cfg["APP_VERSION"] + ".exe` - **Kagay Jr**, for learners' computers",
-        "- `Stage9Studio-Setup-" + cfg["APP_VERSION"] + ".exe` - **Kagay Jr Studio**, for the Studio computer only"]
+        "", "- `CamJr-Setup-" + cfg["APP_VERSION"] + ".exe` - **CamJr**, for learners' computers",
+        "- `CamJrStudio-Setup-" + cfg["APP_VERSION"] + ".exe` - **CamJr Studio**, for the Studio computer only",
+        "", "The `Stage9Tutor-Setup-...` and `Stage9Studio-Setup-...` files are the same two installers under their old "
+        "names, so computers that still have the old app can update by themselves. You do not need them."]
     return "\n".join(lines)
 
 

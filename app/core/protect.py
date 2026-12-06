@@ -1,7 +1,7 @@
 """Keep a secret readable only by this Windows user on this computer (Windows DPAPI).
 
 v0.13.0: shared by both apps - the Studio's Google sign-in and the content key, and the Student app's
-content key from its connection file. (Moved here from app/cloud/google_auth, which Kagay Jr does
+content key from its connection file. (Moved here from app/cloud/google_auth, which CamJr does
 not contain.) On other systems the data is only marked, never protected: that is for the tests."""
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ class ProtectError(Exception):
     pass
 
 
-def protect(data: bytes, description: str = "Kagay Jr") -> bytes:
+def protect(data: bytes, description: str = "CamJr") -> bytes:
     if sys.platform != "win32":
         return b"PLAIN" + data
     import ctypes

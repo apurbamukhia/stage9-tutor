@@ -26,10 +26,10 @@ except Exception:  # noqa: BLE001
 
 def usable() -> bool:
     """The new screens need the web engine, prepared before the QApplication was made (app.main does that).
-    STAGE9_CLASSIC_UI=1 forces the classic screens (the unit tests use it)."""
+    CAMJR_CLASSIC_UI=1 forces the classic screens (the unit tests use it)."""
     import os
     from PySide6.QtCore import QCoreApplication
-    if not AVAILABLE or os.environ.get("STAGE9_CLASSIC_UI") == "1":
+    if not AVAILABLE or os.environ.get("CAMJR_CLASSIC_UI") == "1":
         return False
     return QCoreApplication.testAttribute(Qt.AA_ShareOpenGLContexts)
 
@@ -154,7 +154,7 @@ class Bridge(QObject):
         self.window._open_content()
         return True
 
-    # ------------------------------------------------- v0.16.3: Kagay Jr Studio command center (studio.html)
+    # ------------------------------------------------- v0.16.3: CamJr Studio command center (studio.html)
     def api_studio_link(self, key, code=None):
         from app.ui import studio_api
         return studio_api.link_view(self.ctx, key, code)

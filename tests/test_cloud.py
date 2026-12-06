@@ -199,7 +199,7 @@ def test_sign_in_key_must_be_a_desktop_client(tmp_path):
 def test_token_is_stored_protected_and_round_trips(tmp_path):
     # A long, distinctive token: a 2-letter one ("R1") could turn up by chance in the encrypted bytes
     # (it did once on the build machine), which made this test fail now and then.
-    token = "refresh-token-Stage9-7f3a9c1e5b2d4086"
+    token = "refresh-token-CamJr-7f3a9c1e5b2d4086"
     google_auth.save_token(tmp_path, {"refresh_token": token})
     raw = (tmp_path / google_auth.TOKEN_FILE).read_bytes()
     assert raw.startswith(b"DPAPI" if sys.platform == "win32" else b"PLAIN")
@@ -238,7 +238,7 @@ def test_drive_storage_full_cycle(fake, tmp_path, monkeypatch):
     store = google_drive.GoogleDriveStorage(google_auth.Session(tmp_path, _client(fake)))
     assert store.about() == "owner@example.com"
     root = store.root()
-    assert fake.files[root]["name"] == "Stage 9 Library" and fake.files[root]["parents"] == ["root"]
+    assert fake.files[root]["name"] == "CamJr Library" and fake.files[root]["parents"] == ["root"]
     # the same library folder is found again, not created twice
     assert google_drive.GoogleDriveStorage(google_auth.Session(tmp_path, _client(fake))).root() == root
     store.put_bytes(b"hello", "Originals/Maths/O'Brien notes.txt")

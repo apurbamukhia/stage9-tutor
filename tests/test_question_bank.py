@@ -120,11 +120,11 @@ def test_delete_needs_a_reason_and_keeps_the_original(empty_env, tmp_path):
     with pytest.raises(repository.RepositoryError):
         repository.delete_source(db, paths, src["source_id"], reason="   ")
     assert repository.get_item(db, item_key=keys["question"]), "nothing may be removed without a reason"
-    repository.delete_source(db, paths, src["source_id"], reason="Same worksheet uploaded twice", confirmed_by="Apurba",
+    repository.delete_source(db, paths, src["source_id"], reason="Same worksheet uploaded twice", confirmed_by="Owner",
                              backup_file="stage9-backup-x.zip")
     hist = repository.change_history(db, src["source_key"])
     assert len(hist) == 1 and hist[0]["reason"] == "Same worksheet uploaded twice"
-    assert hist[0]["backup_file"] == "stage9-backup-x.zip" and hist[0]["confirmed_by"] == "Apurba"
+    assert hist[0]["backup_file"] == "stage9-backup-x.zip" and hist[0]["confirmed_by"] == "Owner"
     details = json.loads(hist[0]["details_json"])
     assert set(keys.values()) <= set(details["item_keys"])   # passages are listed too
     kept = list((paths.preserved / "deleted-sources").glob(f"{src['source_key']}-*"))
@@ -153,7 +153,7 @@ def test_studio_install_over_unpublished_work_needs_a_reason(empty_env, tmp_path
     with pytest.raises(content.ContentError):
         install()
     assert len(repository.list_sources(db)) == 2, "nothing was replaced"
-    install(reason="Started again from the published library", confirmed_by="Apurba")
+    install(reason="Started again from the published library", confirmed_by="Owner")
     hist = repository.change_history(db, "v1")
     assert hist and hist[0]["action"] == "replace_library" and hist[0]["backup_file"]
 

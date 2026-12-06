@@ -101,7 +101,7 @@ def self_check() -> str:
     import tempfile
     from pathlib import Path
     try:
-        path = Path(tempfile.mkdtemp(prefix="stage9-ocr-")) / "scan.pdf"
+        path = Path(tempfile.mkdtemp(prefix="camjr-ocr-")) / "scan.pdf"
         make_scanned_pdf(path, ["STAGE NINE TEXT CHECK 2026"])
         from app.knowledge.pages import PdfRenderer
         r = PdfRenderer(path)

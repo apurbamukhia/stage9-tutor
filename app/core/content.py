@@ -52,7 +52,7 @@ class ContentError(Exception):
 def config(settings: Settings) -> dict:
     c = {**DEFAULTS, **(settings.get("content") or {})}
     from app import edition
-    if edition.fixed_role():            # v0.11.0: Kagay Jr is always Student, Kagay Jr Studio always Studio
+    if edition.fixed_role():            # v0.11.0: CamJr is always Student, CamJr Studio always Studio
         c["role"] = edition.fixed_role()
     # v0.10.1: a Studio's library is at least the pack it installed. Packs installed as a Student were not
     # recorded as the starting point, which left a computer turned Studio looking "behind" for good.
@@ -211,7 +211,7 @@ def auto_publish_due(db: Database, settings: Settings) -> tuple[bool, str]:
 
 def folder_problem(folder: str) -> str | None:
     if not folder:
-        return "Choose the shared master folder first (for example G:\\My Drive\\Stage9 Master)."
+        return "Choose the shared master folder first (for example G:\\My Drive\\CamJr Master)."
     if not Path(folder).is_dir():
         return f"The folder {folder} is not available. Is Google Drive running and signed in?"
     return None
@@ -311,7 +311,7 @@ def prepare_publish(db: Database, paths: Paths, settings: Settings, notes: str =
             f"(v{based_on or 'none'}). Get the latest content first, then add your changes, so nothing is "
             "overwritten.")
     version = (newest.version if newest else 0) + 1
-    tmpdir = tempfile.mkdtemp(prefix="stage9-publish-")
+    tmpdir = tempfile.mkdtemp(prefix="camjr-publish-")
     snap = Path(tmpdir) / "repository.db"
     out = sqlite3.connect(str(snap))
     try:
@@ -340,7 +340,8 @@ def prepare_publish(db: Database, paths: Paths, settings: Settings, notes: str =
         "sources": [{k: s[k] for k in ("stored_path", "file_hash", "size")} for s in srcs],
         "missing_originals": missing,
     }
-    server = str((settings.data.get("premium") or {}).get("server") or "").strip().rstrip("/")
+    from app.premium import canonical_server
+    server = canonical_server((settings.data.get("premium") or {}).get("server"))
     if server.startswith("https://"):
         manifest["premium_server"] = server      # 5 Dec 2026: learners' computers use the Studio's credits server
     return PublishJob(Path(c["folder"]), version, snap, cur, srcs, manifest, tmpdir)
@@ -417,7 +418,7 @@ def run_install_files(job: InstallJob, progress=None) -> InstallJob:
     if _sha256(job.pack.path) != expected:
         raise ContentError("The content pack is damaged or still syncing (its checksum does not match). "
                            "Wait for Google Drive to finish and try again.")
-    job.tmpdir = tempfile.mkdtemp(prefix="stage9-install-")
+    job.tmpdir = tempfile.mkdtemp(prefix="camjr-install-")
     with zipfile.ZipFile(job.pack.path) as z:
         job.manifest = json.loads(z.read("manifest.json").decode("utf-8"))
         if int(job.manifest.get("format", 0)) > FORMAT:
@@ -486,7 +487,8 @@ def _carry_over(old: sqlite3.Connection, new_path: Path, leftovers: dict | None 
 
 def adopt_premium_server(settings: Settings, manifest: dict) -> bool:
     """A learner's computer takes the credits server address the Studio published with the content."""
-    server = str(manifest.get("premium_server") or "").strip().rstrip("/")
+    from app.premium import canonical_server
+    server = canonical_server(manifest.get("premium_server"))     # packs made before release R carry the old address
     if role(settings) == "studio" or not server.startswith("https://"):
         return False
     prem = dict(settings.data.get("premium") or {})

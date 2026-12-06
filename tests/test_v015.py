@@ -46,7 +46,7 @@ def test_identical_files_are_kept_and_the_unprocessed_copy_goes(env):
     _add_question(env, b)                                  # only the second copy is processed
     p = duplicates.find_pairs(db)[0]
     assert p.keeper().source_id == b["source_id"] and p.to_delete().source_id == a["source_id"]
-    gone = duplicates.resolve_same(db, paths, p, "backup.zip", "Apurba")
+    gone = duplicates.resolve_same(db, paths, p, "backup.zip", "Owner")
     assert gone.source_id == a["source_id"]
     assert [s["source_id"] for s in repository.list_sources(db)] == [b["source_id"]]
     h = repository.change_history(db, a["source_key"])[0]
@@ -80,7 +80,7 @@ def test_not_the_same_is_remembered_and_rename_works(env):
     _imp(env, "z1.txt", "first paper\n" * 9, "April 2024")
     b = _imp(env, "z2.txt", "the mark scheme\n" * 9, "April 2024")
     p = duplicates.find_pairs(db)[0]
-    duplicates.mark_not_same(db, p, "Apurba")
+    duplicates.mark_not_same(db, p, "Owner")
     assert duplicates.find_pairs(db) == []
     repository.rename_source(db, b["source_id"], "Maths mark scheme April 2024")
 
@@ -136,7 +136,7 @@ def test_card_buttons_and_filtered_verification(env, tmp_path, monkeypatch):
     from app.ui.main_window import MainWindow
     from app.ui.widgets import AppContext
     import app.ui.classify_ui as cu
-    monkeypatch.setenv("STAGE9_CLASSIC_UI", "1")
+    monkeypatch.setenv("CAMJR_CLASSIC_UI", "1")
     monkeypatch.setattr(edition, "EDITION", "studio")
     db, paths, settings, _ = env
     settings.set("wellbeing", {"enabled": False})

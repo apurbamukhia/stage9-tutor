@@ -1,4 +1,4 @@
-"""Headless check of Kagay Jr Studio's command center (v0.16.3): starts the real Studio window with the web engine
+"""Headless check of CamJr Studio's command center (v0.16.3): starts the real Studio window with the web engine
 on demo data, exercises Cockpit, Triage, Vault and Curriculum through the bridge, and saves screenshots.
 Run: python tests/studio_smoke.py OUTDIR   (exit code 0 = passed; skipped if the web engine is missing)"""
 import os
@@ -9,10 +9,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.pop("STAGE9_CLASSIC_UI", None)
-os.environ["STAGE9_WEB_FLAGS"] = os.environ.get("STAGE9_WEB_FLAGS", "--disable-gpu" + (" --no-sandbox" if sys.platform != "win32" else ""))
+os.environ.pop("CAMJR_CLASSIC_UI", None)
+os.environ["CAMJR_WEB_FLAGS"] = os.environ.get("CAMJR_WEB_FLAGS", "--disable-gpu" + (" --no-sandbox" if sys.platform != "win32" else ""))
 tmp = tempfile.mkdtemp()
-os.environ["STAGE9_DATA_DIR"] = tmp
+os.environ["CAMJR_DATA_DIR"] = tmp
 
 from app.main import _prepare_web_engine  # noqa: E402
 

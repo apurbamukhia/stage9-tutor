@@ -1,4 +1,4 @@
-/* Kagay Jr Studio - command center (v0.16.3). Plain JavaScript; all data comes from the app through window.bridge. */
+/* CamJr Studio - command center (v0.16.3). Plain JavaScript; all data comes from the app through window.bridge. */
 "use strict";
 
 const S = { view: "cockpit", legacy: null, cockpit: null, triage: null, tfilter: "all", sel: null, detail: null,

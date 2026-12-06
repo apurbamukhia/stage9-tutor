@@ -10,10 +10,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.pop("STAGE9_CLASSIC_UI", None)
-os.environ["STAGE9_WEB_FLAGS"] = os.environ.get("STAGE9_WEB_FLAGS", "--disable-gpu" + (" --no-sandbox" if sys.platform != "win32" else ""))
+os.environ.pop("CAMJR_CLASSIC_UI", None)
+os.environ["CAMJR_WEB_FLAGS"] = os.environ.get("CAMJR_WEB_FLAGS", "--disable-gpu" + (" --no-sandbox" if sys.platform != "win32" else ""))
 tmp = tempfile.mkdtemp()
-os.environ["STAGE9_DATA_DIR"] = tmp
+os.environ["CAMJR_DATA_DIR"] = tmp
 
 from app.main import _prepare_web_engine  # noqa: E402
 
@@ -55,7 +55,7 @@ from app.ui.widgets import AppContext  # noqa: E402
 apply_theme(app, settings)
 ctx = AppContext(paths, settings, db)
 # v0.9.3: building the window must not put anything on screen (a parentless holder used to flash up as an
-# empty "Kagay Jr" window during start-up). Watch every window that is shown while it is built.
+# empty "CamJr" window during start-up). Watch every window that is shown while it is built.
 from PySide6.QtCore import QEvent, QObject  # noqa: E402
 from PySide6.QtWidgets import QWidget  # noqa: E402
 

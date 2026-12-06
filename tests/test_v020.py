@@ -231,12 +231,12 @@ def test_7_upgrade_preserves_data_and_settings(tmp_path, monkeypatch):
         db.close()
 
 
-@pytest.mark.skipif(not os.environ.get("STAGE9_BASELINE"), reason="set STAGE9_BASELINE to a 0.1.0 source folder")
+@pytest.mark.skipif(not os.environ.get("CAMJR_BASELINE"), reason="set CAMJR_BASELINE to a 0.1.0 source folder")
 def test_7b_upgrade_from_real_010_code(tmp_path):
     """Creates data with the actual 0.1.0 code, then opens it with this version."""
     data = tmp_path / "data"
     script = ROOT / "tests" / "upgrade_check.py"
-    env = dict(os.environ, STAGE9_DATA_DIR=str(data), PYTHONPATH=os.environ["STAGE9_BASELINE"])
+    env = dict(os.environ, CAMJR_DATA_DIR=str(data), PYTHONPATH=os.environ["CAMJR_BASELINE"])
     subprocess.run([sys.executable, str(script), "create"], check=True, env=env, cwd=tmp_path)
     env["PYTHONPATH"] = str(ROOT)
     out = subprocess.run([sys.executable, str(script), "verify"], check=True, env=env, cwd=tmp_path,

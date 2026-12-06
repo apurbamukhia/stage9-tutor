@@ -1,4 +1,4 @@
-"""Settings > Premium tutor (Kagay Jr Studio only; Premium step 1, 30 Nov 2026; 0.16.8 money and learners).
+"""Settings > Premium tutor (CamJr Studio only; Premium step 1, 30 Nov 2026; 0.16.8 money and learners).
 
 The owner connects the Studio to the credits server once (address + admin key), then can:
   * set the three levels Lite / Standard / Premium - one OpenRouter model per subject in each (owner,
@@ -10,7 +10,7 @@ The owner connects the Studio to the credits server once (address + admin key), 
 their history read; "OpenRouter vs learners" puts what OpenRouter says the key spent next to what the app
 recorded and charged, when the OpenRouter credit runs out, and the learners' UPI top-ups (Razorpay).
 
-Kagay Jr is built without this file.
+CamJr is built without this file.
 """
 from __future__ import annotations
 
@@ -29,8 +29,8 @@ SETUP_STEPS = """
 <p>The credits server is a small program in your own Cloudflare account. It holds your OpenRouter key,
 keeps every learner computer's balance and charges each tutor message. Learners never see the key.</p>
 <ol>
-<li>Follow <b>server/README.md</b> in the Stage 9 repository (about 20 minutes, once). At the end you have
-an address like <code>https://stage9-credits.yourname.workers.dev</code> and an <b>admin key</b> you made.</li>
+<li>Follow <b>server/README.md</b> in the CamJr repository (about 20 minutes, once). At the end you have
+an address like <code>https://api.edtonic.com</code> and an <b>admin key</b> you made.</li>
 <li>Type the address and the admin key here and click <b>Save</b>, then <b>Test connection</b>.</li>
 <li><b>Levels and prices...</b>: choose the OpenRouter model for each subject in Lite, Standard and Premium
 (<b>Fill in suggested models</b> puts in the owner's table), and what learners pay. While you test with free
@@ -65,7 +65,7 @@ class PremiumCard:
         self.summary.setWordWrap(True)
         lay.addWidget(self.summary)
         self.server = QLineEdit()
-        self.server.setPlaceholderText("https://stage9-credits.yourname.workers.dev")
+        self.server.setPlaceholderText("https://api.edtonic.com")
         self.key = QLineEdit()
         self.key.setEchoMode(QLineEdit.Password)
         self.key.setPlaceholderText("Admin key (kept protected on this computer)")

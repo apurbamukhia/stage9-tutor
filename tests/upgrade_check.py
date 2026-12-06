@@ -3,14 +3,14 @@
   create  - run with the OLD app on PYTHONPATH: builds realistic data and records a fingerprint.
   verify  - run with the NEW app on PYTHONPATH: opens the same data through the normal
             startup path, checks nothing was lost, then uses the new features on it.
-Both use STAGE9_DATA_DIR for the data folder.
+Both use CAMJR_DATA_DIR for the data folder.
 """
 import json
 import os
 import sys
 from pathlib import Path
 
-DATA = Path(os.environ["STAGE9_DATA_DIR"])
+DATA = Path(os.environ["CAMJR_DATA_DIR"])
 
 STUDENT_TABLES = ["subjects", "curriculum_topics", "learning_objectives", "students", "student_lo_progress",
                   "learning_sessions", "session_objectives", "session_prompts", "report_submissions", "accepted_reports",

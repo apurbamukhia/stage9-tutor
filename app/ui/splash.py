@@ -97,7 +97,7 @@ class Splash(QWidget):
         f.setBold(True)
         p.setFont(f)
         p.setPen(QColor(c["ink"]))
-        p.drawText(badge, Qt.AlignCenter, "K")
+        p.drawText(badge, Qt.AlignCenter, "C")
 
         # title and subtitle
         f = QFont(_serif_family())

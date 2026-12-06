@@ -1,4 +1,4 @@
-"""v0.16.1: Kagay Jr Studio's overview - content per subject and per syllabus point."""
+"""v0.16.1: CamJr Studio's overview - content per subject and per syllabus point."""
 from __future__ import annotations
 
 from app.core import coverage

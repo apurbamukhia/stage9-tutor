@@ -6,7 +6,7 @@ setlocal
 cd /d "%~dp0"
 if /i "%~1"=="--inner" goto :inner
 
-echo Building Stage 9 Tutor. This takes several minutes - please wait.
+echo Building CamJr. This takes several minutes - please wait.
 echo Progress is being written to build_log.txt; the full result is shown here when it finishes.
 echo.
 call "%~f0" --inner > build_log.txt 2>&1
@@ -46,7 +46,7 @@ python tests\ui_smoke.py build\ui_shots || goto :fail
 set QT_QPA_PLATFORM=
 
 echo === 4/5 Building the app folder with PyInstaller ===
-pyinstaller packaging\stage9_tutor.spec --noconfirm --clean || goto :fail
+pyinstaller packaging\camjr.spec --noconfirm --clean || goto :fail
 
 echo === 5/5 Building the installer with Inno Setup ===
 set "ISCC="
@@ -55,14 +55,14 @@ for %%D in ("%ProgramFiles%\Inno Setup 7" "%ProgramFiles(x86)%\Inno Setup 7" "%L
 )
 if not defined ISCC for /f "delims=" %%I in ('where iscc 2^>nul') do if not defined ISCC set "ISCC=%%I"
 if not defined ISCC (
-    echo Inno Setup was not found. The app itself is ready in dist\Stage9Tutor\Stage9Tutor.exe
+    echo Inno Setup was not found. The app itself is ready in dist\CamJr\CamJr.exe
     echo Install Inno Setup 7 or 6 from https://jrsoftware.org/isdl.php and run this script again for the installer.
     goto :end
 )
 echo Using %ISCC%
 "%ISCC%" packaging\installer.iss || goto :fail
 echo.
-echo Done. The installer is in dist\installer\ (Stage9Tutor-Setup-^<version^>.exe).
+echo Done. The installer is in dist\installer\ (CamJr-Setup-^<version^>.exe).
 echo To upgrade a computer that already has the app, just run the new installer there - no uninstall needed.
 goto :end
 

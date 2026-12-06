@@ -1,4 +1,4 @@
-"""v0.16.3: data for Kagay Jr Studio's command center (app/web/studio.js).
+"""v0.16.3: data for CamJr Studio's command center (app/web/studio.js).
 
 Cockpit, Triage, Vault and Curriculum read everything from the Studio's own repository: the syllabus-point
 coverage (app.core.coverage), the per-document steps (app.core.workflow), the verification queue, duplicate

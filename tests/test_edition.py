@@ -1,4 +1,4 @@
-"""v0.11.0: one code base, two products - Kagay Jr (Student) and Kagay Jr Studio."""
+"""v0.11.0: one code base, two products - CamJr (Student) and CamJr Studio."""
 import hashlib
 import importlib
 import os
@@ -30,10 +30,10 @@ def as_edition(monkeypatch):
 
 def test_names_and_fixed_modes(as_edition):
     as_edition("student")
-    assert edition.app_name() == "Kagay Jr" and edition.app_id() == "Stage9Tutor"
+    assert edition.app_name() == "CamJr" and edition.app_id() == "CamJr"
     assert edition.fixed_role() == "student"
     as_edition("studio")
-    assert edition.app_name() == "Kagay Jr Studio" and edition.app_id() == "Stage9Studio"
+    assert edition.app_name() == "CamJr Studio" and edition.app_id() == "CamJrStudio"
     assert edition.fixed_role() == "studio"
     as_edition("dev")
     assert edition.fixed_role() is None
@@ -45,7 +45,7 @@ def test_mode_comes_with_the_app(as_edition, tmp_path):
     as_edition("student")
     assert content.role(s) == "student"
     content.set_role(s, "studio")
-    assert content.role(s) == "student", "Kagay Jr can never become the Studio"
+    assert content.role(s) == "student", "CamJr can never become the Studio"
     as_edition("studio")
     assert content.role(s) == "studio"
     as_edition("dev")
@@ -56,17 +56,17 @@ def test_mode_comes_with_the_app(as_edition, tmp_path):
 def test_each_app_updates_from_its_own_installer(as_edition):
     from app.core import updater
     rel = {"assets": [
-        {"name": "Stage9Tutor-Setup-0.11.0.exe", "browser_download_url": "t", "size": 1},
-        {"name": "Stage9Tutor-Setup-0.11.0.exe.sha256", "browser_download_url": "t.sha"},
-        {"name": "Stage9Studio-Setup-0.11.0.exe", "browser_download_url": "s", "size": 2},
-        {"name": "Stage9Studio-Setup-0.11.0.exe.sha256", "browser_download_url": "s.sha"}]}
+        {"name": "CamJr-Setup-0.11.0.exe", "browser_download_url": "t", "size": 1},
+        {"name": "CamJr-Setup-0.11.0.exe.sha256", "browser_download_url": "t.sha"},
+        {"name": "CamJrStudio-Setup-0.11.0.exe", "browser_download_url": "s", "size": 2},
+        {"name": "CamJrStudio-Setup-0.11.0.exe.sha256", "browser_download_url": "s.sha"}]}
     try:
         as_edition("studio")
         importlib.reload(updater)
-        assert updater.parse_release(rel).installer_name == "Stage9Studio-Setup-0.11.0.exe"
+        assert updater.parse_release(rel).installer_name == "CamJrStudio-Setup-0.11.0.exe"
         as_edition("student")
         importlib.reload(updater)
-        assert updater.parse_release(rel).installer_name == "Stage9Tutor-Setup-0.11.0.exe"
+        assert updater.parse_release(rel).installer_name == "CamJr-Setup-0.11.0.exe"
     finally:
         as_edition("dev")
         importlib.reload(updater)
@@ -92,18 +92,18 @@ def _close(win):
 
 
 def test_student_app_screens(as_edition, qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("STAGE9_CLASSIC_UI", "1")
+    monkeypatch.setenv("CAMJR_CLASSIC_UI", "1")
     as_edition("student")
     win = _window(qapp, tmp_path)
     try:
         settings = win.pages["settings"]
-        assert settings.google_card is None, "Kagay Jr has no Google connection"
+        assert settings.google_card is None, "CamJr has no Google connection"
         card = settings.content_card
-        assert not card.form.isRowVisible(card.role), "no mode choice in Kagay Jr"
+        assert not card.form.isRowVisible(card.role), "no mode choice in CamJr"
         labels = [a.text() for a in win.mode_menu.actions() if a.text()]
         assert "Studio - publishes content" not in labels and "Real data" in labels
         assert not win.groups["library"].tab_visible("verification")
-        # v0.11.1: no mode/data button and no Library in Kagay Jr
+        # v0.11.1: no mode/data button and no Library in CamJr
         assert win.mode_btn.isHidden()
         assert not win.navs["library"].isVisibleTo(win)
         win.show_page("repository")
@@ -113,7 +113,7 @@ def test_student_app_screens(as_edition, qapp, tmp_path, monkeypatch):
 
 
 def test_studio_app_screens(as_edition, qapp, tmp_path, monkeypatch):
-    monkeypatch.setenv("STAGE9_CLASSIC_UI", "1")
+    monkeypatch.setenv("CAMJR_CLASSIC_UI", "1")
     as_edition("studio")
     win = _window(qapp, tmp_path)
     try:
@@ -124,10 +124,10 @@ def test_studio_app_screens(as_edition, qapp, tmp_path, monkeypatch):
         assert content.role(win.ctx.settings) == "studio"
         labels = [a.text() for a in win.mode_menu.actions() if a.text()]
         assert "Student - receives content" not in labels
-        # v0.11.1: no mode/data button in Kagay Jr Studio either; the Library stays
+        # v0.11.1: no mode/data button in CamJr Studio either; the Library stays
         assert win.mode_btn.isHidden()
         assert not win.navs["library"].isHidden()
-        # v0.16.1: no learning screens in Kagay Jr Studio; it opens on Library > Overview
+        # v0.16.1: no learning screens in CamJr Studio; it opens on Library > Overview
         for g in ("home", "learn", "progress", "review"):
             assert win.navs[g].isHidden(), g
         win.show_page("home")
@@ -145,10 +145,10 @@ def _tutor_folder(tmp_path, monkeypatch) -> Path:
     if sys.platform.startswith("win"):
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
         monkeypatch.setenv("APPDATA", str(tmp_path / "roaming"))
-        src = tmp_path / "local" / "Stage9Tutor"
+        src = tmp_path / "local" / "CamJr"
     else:
         monkeypatch.setenv("HOME", str(tmp_path / "home"))
-        src = tmp_path / "home" / ".local" / "share" / "Stage9Tutor"
+        src = tmp_path / "home" / ".local" / "share" / "CamJr"
     paths = Paths(src)
     paths.ensure()
     s = Settings(paths.settings)
@@ -178,10 +178,10 @@ def test_studio_takes_over_the_library_without_changing_tutor(tmp_path, monkeypa
     info = handover.summary(src)
     assert info["sources"] == 1 and info["size"] > 0
     before = _digest(src)
-    dest = tmp_path / "Stage9Studio"
+    dest = tmp_path / "CamJrStudio"
     res = handover.copy_library(src, dest)
     assert res["files"] == 1
-    assert _digest(src) == before, "Kagay Jr's folder must not change"
+    assert _digest(src) == before, "CamJr's folder must not change"
     paths = Paths(dest)
     db = Database(paths)
     db.open()
@@ -196,15 +196,15 @@ def test_studio_takes_over_the_library_without_changing_tutor(tmp_path, monkeypa
 def test_studio_first_start_offers_the_hand_over(tmp_path, monkeypatch, qapp, as_edition):
     import app.main as main
     src = _tutor_folder(tmp_path, monkeypatch)
-    monkeypatch.delenv("STAGE9_DATA_DIR", raising=False)
+    monkeypatch.delenv("CAMJR_DATA_DIR", raising=False)
     dest = Paths(tmp_path / "studio-data")
     dest.ensure()
     as_edition("student")
-    assert main.offer_handover(dest) is False, "only Kagay Jr Studio offers it"
+    assert main.offer_handover(dest) is False, "only CamJr Studio offers it"
     as_edition("studio")
     asked = []
     monkeypatch.setattr(main, "_ask", lambda title, *a, **k: asked.append(title) or 1)     # "Start empty"
-    assert main.offer_handover(dest) is False and asked == ["Use your library from Kagay Jr?"]
+    assert main.offer_handover(dest) is False and asked == ["Use your library from CamJr?"]
     monkeypatch.setattr(main, "_ask", lambda *a, **k: 0)                                    # "Copy my library"
     assert main.offer_handover(dest) is True
     assert (dest.root / "repository.db").exists() and (dest.root / "sources").exists()

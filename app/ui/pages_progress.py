@@ -215,7 +215,7 @@ class ProgressPage(Page):
         TextDialog(self, "Progress report", self._html(), copy=False, html=True).exec()
 
     def _pdf(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Save PDF report", str(self.ctx.paths.exports / "stage9-progress.pdf"),
+        path, _ = QFileDialog.getSaveFileName(self, "Save PDF report", str(self.ctx.paths.exports / "camjr-progress.pdf"),
                                               "PDF (*.pdf)")
         if path:
             try:
@@ -225,7 +225,7 @@ class ProgressPage(Page):
                 show_error(self, "The PDF could not be created.", exc)
 
     def _csv(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Save CSV", str(self.ctx.paths.exports / "stage9-progress.csv"), "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, "Save CSV", str(self.ctx.paths.exports / "camjr-progress.csv"), "CSV (*.csv)")
         if path:
             export.export(self.ctx.db, "summary", path if path.endswith(".csv") else path + ".csv", self.seg.value())
             info(self, "Saved", f"Progress table saved to {path}")

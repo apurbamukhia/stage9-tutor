@@ -33,9 +33,9 @@ class SettingsPage(Page):
         super().__init__(ctx, "Settings", f"{APP_NAME} {APP_VERSION}")
         s = ctx.settings
         from app import edition
-        # 5 Dec 2026 (owner): Kagay Jr Studio is for content only, so its Settings leave out the privacy notice and
+        # 5 Dec 2026 (owner): CamJr Studio is for content only, so its Settings leave out the privacy notice and
         # everything about a learner (copy-paste tutor per subject, demo/real student data, exporting or deleting
-        # student data, wellbeing, revision planner). Kagay Jr keeps them all.
+        # student data, wellbeing, revision planner). CamJr keeps them all.
         self.lean = edition.is_studio()
         if not self.lean:
             self.body.addWidget(banner(PRIVACY, "info"))
@@ -125,7 +125,7 @@ class SettingsPage(Page):
         self.body.addWidget(self.content_card.frame)
         from app import edition
         self.google_card = None
-        if not edition.is_student():          # v0.11.0: Kagay Jr is built without the Google connection
+        if not edition.is_student():          # v0.11.0: CamJr is built without the Google connection
             from app.ui.google_ui import GoogleCard          # v0.10.0: Studio computers connect Google Drive
             self.google_card = GoogleCard(self)
             self.body.addWidget(self.google_card.frame)

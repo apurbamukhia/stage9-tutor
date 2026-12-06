@@ -3,12 +3,12 @@
   win    Windows' own install ID (MachineGuid). Survives reinstalling the app; changes if Windows is reinstalled.
   board  the motherboard's ID (SMBIOS UUID). Survives reinstalling Windows.
 
-Both are hashed here, with a Stage 9 prefix, before anything leaves the computer; the server hashes them
+Both are hashed here, with a fixed prefix (never changed: it keeps every computer's ID the same), before anything leaves the computer; the server hashes them
 again with its own secret. So the server can recognise the computer (one ₹100 starter per computer, and the
 same account after a reinstall) but never learns the real IDs.
 
 Some boards report a dummy ID (all zeros, all F, 03000200-0400-...); those are ignored.
-Outside Windows (the tests, development) the IDs come from STAGE9_DEVICE_WIN / STAGE9_DEVICE_BOARD.
+Outside Windows (the tests, development) the IDs come from CAMJR_DEVICE_WIN / CAMJR_DEVICE_BOARD.
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def clean_id(value: str | None) -> str | None:
 
 def windows_id() -> str | None:
     if sys.platform != "win32":
-        return clean_id(os.environ.get("STAGE9_DEVICE_WIN"))
+        return clean_id(os.environ.get("CAMJR_DEVICE_WIN"))
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
@@ -55,7 +55,7 @@ def windows_id() -> str | None:
 
 def board_id() -> str | None:
     if sys.platform != "win32":
-        return clean_id(os.environ.get("STAGE9_DEVICE_BOARD"))
+        return clean_id(os.environ.get("CAMJR_DEVICE_BOARD"))
     try:   # wmic is gone from new Windows 11; PowerShell's CIM works everywhere and needs no admin rights
         out = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command",

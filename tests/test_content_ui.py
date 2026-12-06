@@ -31,7 +31,7 @@ def _window(root):
 
 
 def _shot(win, name):
-    out = os.environ.get("STAGE9_SHOTS")
+    out = os.environ.get("CAMJR_SHOTS")
     if out:
         page = win.pages.get(win.current)
         if win.current == "settings":
@@ -61,7 +61,7 @@ def quiet(monkeypatch):
 
 def test_studio_publishes_and_student_installs_through_the_screens(tmp_path, quiet):
     app = QApplication.instance() or QApplication([])
-    master = tmp_path / "Stage9 Master"
+    master = tmp_path / "CamJr Master"
     master.mkdir()
     studio = _window(tmp_path / "studio")
     sdb = studio.ctx.db
@@ -134,7 +134,7 @@ def test_hands_free_queue_stores_copied_answers_and_publishes(tmp_path, quiet, m
     from app.ui.batch_dialogs import ProcessQueueDialog
     monkeypatch.setattr(QDesktopServices, "openUrl", lambda *a: True)
     app = QApplication.instance() or QApplication([])
-    master = tmp_path / "Stage9 Master"
+    master = tmp_path / "CamJr Master"
     master.mkdir()
     win = _window(tmp_path / "studio")
     db, paths, settings = win.ctx.db, win.ctx.paths, win.ctx.settings
@@ -272,7 +272,7 @@ def test_mode_switch_in_the_sidebar(tmp_path, quiet, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
     app = QApplication.instance() or QApplication([])
-    master = tmp_path / "Stage9 Master"
+    master = tmp_path / "CamJr Master"
     master.mkdir()
     win = _window(tmp_path / "pc")
     assert win.mode_data.text() == "Real data" and win.mode_role.text() == "Standalone"
@@ -343,10 +343,10 @@ def test_v012_library_check_and_delete_dialogs(tmp_path, monkeypatch):
         def fake_exec(dlg):
             shown["dlg"] = dlg
             shown["rows"] = [dlg.table.item(r, 0).text() for r in range(dlg.table.rowCount())]
-            if os.environ.get("STAGE9_SHOTS"):
+            if os.environ.get("CAMJR_SHOTS"):
                 dlg.show()
                 QApplication.processEvents()
-                dlg.grab().save(str(Path(os.environ["STAGE9_SHOTS"]) / "v012_drive_check.png"))
+                dlg.grab().save(str(Path(os.environ["CAMJR_SHOTS"]) / "v012_drive_check.png"))
             return 1
         monkeypatch.setattr(pr.DriveCheckDialog, "exec", fake_exec)
         rp._check_drive()

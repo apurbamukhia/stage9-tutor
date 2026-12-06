@@ -101,10 +101,10 @@ def export(db: Database, level: str, dest: Path, subject: str | None = None) -> 
     explain = ("Labels: 'accepted (counts)' evidence is used in scores; 'under review' and 'rejected' evidence is not. "
                "These are learning indicators produced by this app, not official Cambridge grades.\n")
     if level == "summary":
-        target = dest if dest.suffix == ".csv" else dest / f"stage9-progress-summary-{stamp}.csv"
+        target = dest if dest.suffix == ".csv" else dest / f"camjr-progress-summary-{stamp}.csv"
         target.write_text(_csv(progress_rows(db, subject)), encoding="utf-8-sig")
         return target
-    target = dest if dest.suffix == ".zip" else dest / f"stage9-{level}-export-{stamp}.zip"
+    target = dest if dest.suffix == ".zip" else dest / f"camjr-{level}-export-{stamp}.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("README.txt", f"{APP_NAME} export ({LEVELS[level][0]}), app {APP_VERSION}, created {stamp}.\n"
                                  f"{LEVELS[level][1]}\n{explain}")
@@ -134,7 +134,7 @@ def progress_report_html(db: Database, subject: str | None = None, since: str | 
     """Readable report used on screen and for PDF export."""
     student = curriculum.get_student(db)
     subjects = [subject] if subject else list(SUBJECT_NAMES)
-    parts = [f"<h1>Stage 9 progress report</h1><p>{escape(student.get('display_name') or 'Student')} &middot; "
+    parts = [f"<h1>CamJr progress report</h1><p>{escape(student.get('display_name') or 'Student')} &middot; "
              f"generated {datetime.now():%d %b %Y %H:%M}</p>",
              "<p><i>These are learning indicators from accepted evidence, not official Cambridge scores or grades. "
              "Evidence still under review is listed separately and does not change the figures.</i></p>"]
@@ -173,7 +173,7 @@ def progress_report_html(db: Database, subject: str | None = None, since: str | 
 
 
 def export_logs(log_dir: Path, dest: Path) -> Path:
-    target = dest if dest.suffix == ".zip" else dest / f"stage9-logs-{datetime.now():%Y%m%d-%H%M}.zip"
+    target = dest if dest.suffix == ".zip" else dest / f"camjr-logs-{datetime.now():%Y%m%d-%H%M}.zip"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
         for f in log_dir.glob("app.log*"):
             z.write(f, f.name)

@@ -15,22 +15,23 @@ from app.ui.widgets import ask, button, card, hrow, info, label, run_responsive,
 
 SETUP_STEPS = """
 <h3>One-time setup in your Google account (about 15 minutes)</h3>
-<p>This gives Kagay Jr its own sign-in key. It is free, and it lives in your Google account.</p>
+<p>This gives CamJr its own sign-in key. It is free, and it lives in your Google account.</p>
 <ol>
 <li>Open <b>console.cloud.google.com</b> signed in with your Google account. Create a project called
-<b>Kagay Jr</b>.</li>
+<b>CamJr</b>.</li>
 <li>Go to <b>APIs &amp; Services &gt; Library</b>, search for <b>Google Drive API</b> and click <b>Enable</b>.</li>
 <li>Go to <b>Google Auth Platform</b> (called <i>OAuth consent screen</i> on older screens):
-  <ul><li><b>Branding</b>: app name <i>Kagay Jr</i>, your email as support and developer contact.</li>
+  <ul><li><b>Branding</b>: app name <i>CamJr</i>, your email as support and developer contact. App home page
+  <code>https://edtonic.com</code>, privacy policy <code>https://edtonic.com/privacy</code>, terms of service
+  <code>https://edtonic.com/terms</code>, authorised domain <code>edtonic.com</code>.</li>
   <li><b>Audience</b>: choose <b>External</b>, then click <b>Publish app</b> so the status is
   <b>In production</b>. (In <i>Testing</i>, Google signs you out every 7 days.)</li>
   <li><b>Data access</b>: add the scope <code>.../auth/drive.file</code> (it is marked non-sensitive).</li></ul></li>
-<li><b>Clients &gt; Create client</b>: application type <b>Desktop app</b>, name <i>Kagay Jr Studio</i>.
+<li><b>Clients &gt; Create client</b>: application type <b>Desktop app</b>, name <i>CamJr Studio</i>.
 Click <b>Create</b>, then <b>Download JSON</b>.</li>
 <li>Back here: <b>Load sign-in key...</b> and choose that file, then <b>Connect Google account</b> and click
-<b>Allow</b> in the browser. If Google says the app is not verified, choose <i>Advanced &gt; Go to Stage 9
-Tutor</i> - it is your own project.</li>
-<li>Click <b>Test connection</b>. The app creates the folder <b>Stage 9 Library</b> in your My Drive and
+<b>Allow</b> in the browser. If Google says the app is not verified, choose <i>Advanced &gt; Go to CamJr</i> - it is your own project.</li>
+<li>Click <b>Test connection</b>. The app creates the folder <b>CamJr Library</b> in your My Drive and
 checks it can write and read there.</li>
 </ol>
 <p>Keep the downloaded key private and do this only on your Studio computers. The app can only see the files
@@ -231,7 +232,7 @@ class GoogleCard:
             info(self.page, "Connection file ready",
                  f"Saved: {path}\n\nChecked: a computer with this file can download content v{newest} with no "
                  "Google account and no Drive app.\n\nCopy the file to the Student computer (USB stick, email...) "
-                 "and open Kagay Jr > Settings > Shared content > Load connection file. Keep it private: "
+                 "and open CamJr > Settings > Shared content > Load connection file. Keep it private: "
                  "whoever has it can read the content.")
         except Exception as exc:  # noqa: BLE001
             warn(self.page, "Connection file saved, but the check failed",
@@ -245,6 +246,6 @@ def save_connection_path(parent, name: str) -> str:
     """The save dialog (a function so tests can answer it)."""
     safe = "".join(ch for ch in name if ch.isalnum() or ch in " -_").strip() or "Family"
     f, _ = QFileDialog.getSaveFileName(parent, "Save the connection file",
-                                       str(Path.home() / "Desktop" / f"Stage 9 connection - {safe}.s9connect"),
-                                       "Stage 9 connection (*.s9connect)")
+                                       str(Path.home() / "Desktop" / f"CamJr connection - {safe}.s9connect"),
+                                       "CamJr connection (*.s9connect)")
     return f

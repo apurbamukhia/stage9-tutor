@@ -1,8 +1,14 @@
-# Stage 9 credits server (Premium)
+# CamJr credits server (Premium)
 
 A small program in your own Cloudflare account. It keeps your OpenRouter key, gives each learner
 computer an account (with the ₹100 starter credit, once per computer), charges each tutor message from
 OpenRouter's own cost × your margin, and stops at zero. Learner apps never see the key.
+
+The server is reached at **https://api.edtonic.com** (a custom domain on the Worker, added in Cloudflare under
+*Workers & Pages > the Worker > Settings > Domains & Routes*). The Worker and its database keep the technical name
+`stage9-credits` on purpose: renaming them would create a new, empty database. The old
+`https://stage9-credits.<account>.workers.dev` address keeps working too, so apps installed before release R
+are not cut off.
 
 Cost: Cloudflare's free plan (100,000 requests a day) and OpenRouter's free plan while testing.
 
@@ -16,7 +22,7 @@ your Cloudflare account and tells you its address.
 2. On the account home page, copy the **Account ID** (right-hand side, or *Workers & Pages* overview).
    That is secret **CLOUDFLARE_ACCOUNT_ID**.
 3. Open *Workers & Pages* once and choose your free **workers.dev** subdomain when asked
-   (e.g. `yourname`). The server's address will be `https://stage9-credits.yourname.workers.dev`.
+   (e.g. `yourname`). The server's first address will be `https://stage9-credits.yourname.workers.dev`; then add your own domain (see above).
 4. *My Profile > API Tokens > Create Token* > template **Edit Cloudflare Workers** > *Use template*.
    Under **Permissions** click *Add more* and add **Account · D1 · Edit**. Continue, create, copy the token.
    That is secret **CLOUDFLARE_API_TOKEN** (shown only once).
@@ -28,29 +34,29 @@ your Cloudflare account and tells you its address.
 
 ### 3. Two keys you make up
 Make two long random passwords (a password manager can generate them):
-- **ADMIN_KEY** – at least 24 characters. Kagay Jr Studio uses it to look after accounts. Keep a copy:
+- **ADMIN_KEY** – at least 24 characters. CamJr Studio uses it to look after accounts. Keep a copy:
   you will type it into Studio.
 - **TOKEN_SECRET** – at least 32 characters. Only the server uses it. Never change it later
   (changing it signs every learner computer out and they reconnect by themselves, but avoid it).
 
 ### 4. Put the five secrets in GitHub
-Repository **stage9-tutor** > *Settings > Secrets and variables > Actions > New repository secret*,
+Your GitHub repository > *Settings > Secrets and variables > Actions > New repository secret*,
 once for each: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `OPENROUTER_KEY`, `ADMIN_KEY`, `TOKEN_SECRET`.
 Secrets are never shown in the logs, even though the repository is public.
 
 ### 5. Deploy
 *Actions > Deploy credits server > Run workflow*. After about two minutes the run's summary shows the
-address, e.g. `https://stage9-credits.yourname.workers.dev`. Open `<address>/v1/health` in a browser: it
+address (the workers.dev one; the custom domain is added in Cloudflare). Open `<address>/v1/health` in a browser: it
 says `"ok": true`.
 
-### 6. Connect Kagay Jr Studio
+### 6. Connect CamJr Studio
 *Settings > Premium credits*: paste the address and the admin key, **Save**, **Test connection**.
 Then **Levels and prices...**: choose one model for each subject (Mathematics, English, Science) in each
 level - Lite, Standard and Premium (**Fill in suggested models** puts in the owner's table) - set what
 learners pay (OpenRouter's cost × the multiplier, 2.5 by default) and, while testing with free models, a
 **test price** so balances still go down.
 
-Learners' computers (Kagay Jr) use the owner's server address built into the app, or the address the Studio
+Learners' computers (CamJr) use the owner's server address built into the app, or the address the Studio
 publishes with its content. *Settings > Premium tutor > Connect / check credits* connects one and shows its
 balance.
 
@@ -77,8 +83,8 @@ Add any of these repository secrets, then run **Deploy credits server** again. E
 
 | Secret | What it turns on |
 |---|---|
-| `RAZORPAY_KEY_ID` + `RAZORPAY_KEY_SECRET` | Learners top up in Kagay Jr (Settings > Premium tutor > Top up with UPI). From Razorpay Dashboard > Account & Settings > API Keys. Razorpay pays the money into your bank account and keeps its fee (about 2% + GST). |
+| `RAZORPAY_KEY_ID` + `RAZORPAY_KEY_SECRET` | Learners top up in CamJr (Settings > Premium tutor > Top up with UPI). From Razorpay Dashboard > Account & Settings > API Keys. Razorpay pays the money into your bank account and keeps its fee (about 2% + GST). |
 | `RAZORPAY_WEBHOOK_SECRET` | Payments confirmed instantly. In Razorpay add a webhook for `payment_link.paid` (and `.expired`, `.cancelled`) to `<server address>/v1/razorpay/webhook` with this secret. Without it, the learner's app confirms by asking every few seconds while its QR window is open. |
 | `OPENROUTER_MGMT_KEY` | Studio > OpenRouter vs learners shows the OpenRouter credit left and roughly when it runs out. An OpenRouter *management* key (not the normal API key). |
 
-Then in Kagay Jr Studio > Settings > Premium tutor > Tutor models and multiplier, tick *Learners can top up*.
+Then in CamJr Studio > Settings > Premium tutor > Tutor models and multiplier, tick *Learners can top up*.

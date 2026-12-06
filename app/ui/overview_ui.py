@@ -1,4 +1,4 @@
-"""v0.16.1: Kagay Jr Studio's start screen - one tile per subject with the state of its content, then one card
+"""v0.16.1: CamJr Studio's start screen - one tile per subject with the state of its content, then one card
 per syllabus point showing which textbook, workbook / worksheet and paper content is linked to it.
 
 Filled from the links the AI step makes while it processes the PDFs; nothing to keep up by hand.

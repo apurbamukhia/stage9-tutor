@@ -6,13 +6,27 @@ charges each message. The app never sees the key.
 
   device.py  the two computer IDs, hashed on this computer before they are sent
   client.py  the learner's side: connect, balance, send a message
-  admin.py   Kagay Jr Studio only: settings, accounts, adding credit (left out of Kagay Jr)
+  admin.py   CamJr Studio only: settings, accounts, adding credit (left out of CamJr)
 """
 from __future__ import annotations
 
-# The owner's credits server (deployed 5 Dec 2026). Not a secret. A Studio can point elsewhere in
-# Settings > Premium credits, and its content packs then carry that address to the learners' computers.
-DEFAULT_SERVER = "https://stage9-credits.kagay.workers.dev"
+import re
+
+# The owner's credits server. Not a secret. Release R (6 Dec 2026): the address is api.edtonic.com, a custom domain
+# on the same Cloudflare Worker (same accounts, same balances). A Studio can point elsewhere in Settings > Premium
+# credits, and its content packs then carry that address to the learners' computers.
+DEFAULT_SERVER = "https://api.edtonic.com"
+
+# Before release R the server was reached at https://stage9-credits.<account>.workers.dev. That address still works
+# (the Worker keeps it), but apps treat it as the same server as DEFAULT_SERVER, so a learner who signed in under
+# the old address stays signed in with the same balance, and old settings and content packs are moved over.
+_LEGACY_SERVER = re.compile(r"^https://stage9-credits\.[a-z0-9-]+\.workers\.dev$", re.I)
+
+
+def canonical_server(url: str | None) -> str:
+    """The server address with no trailing slash; the old workers.dev address of this product becomes the new one."""
+    u = str(url or "").strip().rstrip("/")
+    return DEFAULT_SERVER if _LEGACY_SERVER.match(u) else u
 
 # The three levels learners choose from (owner, 5 Dec 2026), cheapest first.
 LEVELS = (("lite", "Lite"), ("standard", "Standard"), ("premium", "Premium"))

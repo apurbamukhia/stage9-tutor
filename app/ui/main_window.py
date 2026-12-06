@@ -39,7 +39,7 @@ GROUPS = [
     ("settings", "Settings", [("settings", "Settings")]),
 ]
 PAGE_GROUP = {page: g for g, _, pages in GROUPS for page, _ in pages}
-# v0.16.1: Kagay Jr Studio is for content only - no learning screens
+# v0.16.1: CamJr Studio is for content only - no learning screens
 LEARNER_GROUPS = ("home", "learn", "progress", "review")
 
 
@@ -108,7 +108,7 @@ class _WebCentral(QWidget):
 
     def __init__(self, web, legacy, sidebar: int, parent=None, top: int = 0):
         # v0.9.3: created inside the main window. Without a parent, showing the web view here made this holder
-        # appear for a moment as a separate, empty "Kagay Jr" window during start-up.
+        # appear for a moment as a separate, empty "CamJr" window during start-up.
         # v0.16.3: top = height of the Studio command center's header; classic pages open below it.
         super().__init__(parent)
         self.web, self.legacy, self.sidebar, self.zoom, self.top = web, legacy, sidebar, 1.0, top
@@ -165,7 +165,7 @@ class MainWindow(QMainWindow):
         bl = QHBoxLayout(brand)
         bl.setContentsMargins(20, 20, 16, 18)
         bl.setSpacing(10)
-        mark = QLabel("K")
+        mark = QLabel("C")
         mark.setFixedSize(32, 32)
         mark.setAlignment(Qt.AlignCenter)
         pal = theme.palette(bool(ctx.settings.get("high_contrast")))
@@ -307,7 +307,7 @@ class MainWindow(QMainWindow):
     def _setup_web(self):
         from app.ui.webshell import SIDEBAR_WIDTH, STUDIO_HEADER, WebShell
         theme = self.ui_theme()
-        if self.studio_web:              # v0.16.3: Kagay Jr Studio's command center fills the window
+        if self.studio_web:              # v0.16.3: CamJr Studio's command center fills the window
             self.web = WebShell(self, "dark", "studio.html")
             theme = "dark"
         else:
@@ -326,7 +326,7 @@ class MainWindow(QMainWindow):
 
     @property
     def studio_web(self) -> bool:
-        """v0.16.3: Kagay Jr Studio shows the command center (app/web/studio.html) instead of the learner screens."""
+        """v0.16.3: CamJr Studio shows the command center (app/web/studio.html) instead of the learner screens."""
         from app import edition
         return edition.is_studio()
 
@@ -384,7 +384,7 @@ class MainWindow(QMainWindow):
 
     def show_page(self, key: str, args=None):
         if self.learning_hidden() and PAGE_GROUP.get(key) in LEARNER_GROUPS:
-            key, args = "overview", None             # v0.16.1: Kagay Jr Studio has no learning screens
+            key, args = "overview", None             # v0.16.1: CamJr Studio has no learning screens
         if PAGE_GROUP.get(key) == "library" and self.library_hidden():
             # v0.11.1: the curriculum comes with the content pack on a Student computer
             self._open_settings_card()
@@ -480,7 +480,7 @@ class MainWindow(QMainWindow):
         # v0.11.1: no Library at all on a Student computer (books and sources stay on the Studio)
         no_library = self.library_hidden()
         self.navs["library"].setVisible(not no_library)
-        for gkey in LEARNER_GROUPS:                  # v0.16.1: none in Kagay Jr Studio
+        for gkey in LEARNER_GROUPS:                  # v0.16.1: none in CamJr Studio
             self.navs[gkey].setVisible(not self.learning_hidden())
         if no_library and self.current in PAGE_GROUP and PAGE_GROUP[self.current] == "library":
             self.show_page("home")
@@ -617,7 +617,7 @@ class MainWindow(QMainWindow):
         if old is not None:
             old.deleteLater()
         self.mode_menu = menu
-        # v0.11.1: Kagay Jr and Kagay Jr Studio each have a fixed mode - no mode/data button
+        # v0.11.1: CamJr and CamJr Studio each have a fixed mode - no mode/data button
         # (demo data stays in Settings > Data).
         self.mode_btn.setVisible(not edition.fixed_role())
 

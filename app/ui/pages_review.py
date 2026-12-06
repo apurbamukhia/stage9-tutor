@@ -1526,7 +1526,7 @@ class CurriculumPage(Page):
                     continue
 
     def _tmpl(self):
-        path, _ = QFileDialog.getSaveFileName(self, "Save template", "stage9_curriculum_template.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, "Save template", "camjr_curriculum_template.csv", "CSV (*.csv)")
         if path:
             Path(path).write_text("subject_code,topic_name,topic_code,lo_code,lo_text,page,required,checkpoint_assessed,source_ref\n"
                                   "MATH,<strand - sub-strand>,,<exact code>,<exact wording>,,1,,<framework title and version>\n",

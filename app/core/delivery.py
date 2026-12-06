@@ -1,9 +1,9 @@
 """Content packs delivered through Google Drive without the Drive app (v0.13.0, decision 2B of 29 Nov 2026).
 
-The Studio encrypts each content pack and uploads it to its own Drive folder ("Stage 9 Library/Delivery"),
+The Studio encrypts each content pack and uploads it to its own Drive folder ("CamJr Library/Delivery"),
 shared as "anyone with the link". A small encrypted *channel* file in the same folder keeps the same link for
 good and always lists the newest packs. A *connection file* made on the Studio carries the channel's link and
-the key. Kagay Jr loads it once; from then on it downloads with no Google account, no sign-in and no
+the key. CamJr loads it once; from then on it downloads with no Google account, no sign-in and no
 Drive app. Without the key the files in Drive are unreadable.
 
 This module is in both apps: encryption, the connection file, the channel, and the public download.
@@ -66,7 +66,7 @@ def encrypt(key: bytes, data: bytes, kind: str) -> bytes:
 def decrypt(key: bytes, blob: bytes, kind: str) -> bytes:
     from cryptography.exceptions import InvalidTag
     if not blob.startswith(MAGIC) or len(blob) < len(MAGIC) + 12 + 16:
-        raise DeliveryError("This is not a Stage 9 content file.")
+        raise DeliveryError("This is not a CamJr content file.")
     nonce = blob[4:16]
     try:
         return _aes(key).decrypt(nonce, blob[16:], MAGIC + kind.encode())
@@ -85,7 +85,7 @@ def unb64(text: str) -> bytes:
 
 # ------------------------------------------------------------------ connection file
 def make_connection(channel_id: str, key: bytes, name: str) -> dict:
-    return {"kind": CONNECTION_KIND, "format": FORMAT, "name": name.strip() or "Stage 9 Library",
+    return {"kind": CONNECTION_KIND, "format": FORMAT, "name": name.strip() or "CamJr Library",
             "channel": channel_id, "key": b64(key), "created_at": datetime.now().isoformat(timespec="seconds")}
 
 
@@ -94,9 +94,9 @@ def parse_connection(text: str) -> dict:
     try:
         d = json.loads(text)
     except (ValueError, TypeError):
-        raise DeliveryError("This is not a Stage 9 connection file.")
+        raise DeliveryError("This is not a CamJr connection file.")
     if not isinstance(d, dict) or d.get("kind") != CONNECTION_KIND:
-        raise DeliveryError("This is not a Stage 9 connection file.")
+        raise DeliveryError("This is not a CamJr connection file.")
     if int(d.get("format") or 0) > FORMAT:
         raise DeliveryError("This connection file needs a newer version of the app. Update the app first.")
     channel = str(d.get("channel") or "")
@@ -108,7 +108,7 @@ def parse_connection(text: str) -> dict:
         key = b""
     if len(key) != 32:
         raise DeliveryError("The connection file is damaged (no valid key).")
-    return {"name": str(d.get("name") or "Stage 9 Library"), "channel": channel, "key": key,
+    return {"name": str(d.get("name") or "CamJr Library"), "channel": channel, "key": key,
             "created_at": d.get("created_at")}
 
 
@@ -147,7 +147,7 @@ def read_channel(key: bytes, blob: bytes) -> list[RemotePack]:
 
 # ------------------------------------------------------------------ public download (no sign-in)
 def _open(url: str):
-    req = urllib.request.Request(url, headers={"User-Agent": "Stage9Tutor", "Cache-Control": "no-cache"})
+    req = urllib.request.Request(url, headers={"User-Agent": "CamJr", "Cache-Control": "no-cache"})
     return urllib.request.urlopen(req, timeout=TIMEOUT)
 
 
@@ -177,7 +177,7 @@ def _confirm_url(html: str, file_id: str) -> str | None:
 
 
 def download_public(file_id: str, progress=None, size_hint: int = 0, opener=None) -> bytes:
-    """Download a file shared as 'anyone with the link'. Only Stage 9 content files are accepted."""
+    """Download a file shared as 'anyone with the link'. Only CamJr content files are accepted."""
     if not ID_RE.match(file_id or ""):
         raise DeliveryError("Not a valid Google Drive link.")
     opener = opener or _open

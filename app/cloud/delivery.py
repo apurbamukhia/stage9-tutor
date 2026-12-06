@@ -60,7 +60,7 @@ def upload(store, key: bytes, st: dict, pack_path: Path, manifest: dict, progres
         progress(f"Encrypting content v{version}")
     blob = d.encrypt(key, data, "pack")
     path = f"{d.FOLDER}/{d.PACK_NAME.format(version=version)}"
-    with tempfile.TemporaryDirectory(prefix="stage9-upload-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="camjr-upload-") as tmp:
         f = Path(tmp) / "pack.s9p"
         f.write_bytes(blob)
         if progress:

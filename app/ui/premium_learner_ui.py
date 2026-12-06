@@ -1,4 +1,4 @@
-"""Settings > Premium tutor on a learner's computer (Kagay Jr; 5 Dec 2026).
+"""Settings > Premium tutor on a learner's computer (CamJr; 5 Dec 2026).
 
 Shows whether this computer is connected to the credits server, its account and balance, and which
 subjects each level (Lite / Standard / Premium) is ready for. "Connect / check credits" connects the
@@ -82,7 +82,7 @@ class LearnerPremiumCard:
                                "no credit yet, so the free copy-paste tutor is used.")
         if a.blocked:
             self.state.setText(f"Connected as <b>{a.account}</b>. Balance <b>{rupees(a.balance_paise)}</b> - this account "
-                               "is paused. Ask the person who runs Kagay Jr.")
+                               "is paused. Ask the person who runs CamJr.")
         self.levels.setText(levels_text(a.levels))
         self.account = a
         self.topup_btn.setVisible(a.topup.enabled and not a.blocked)

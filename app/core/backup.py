@@ -28,6 +28,10 @@ from app.logging_setup import get_logger
 KINDS = ("auto", "manual", "pre-restore", "pre-migration", "pre-delete", "pre-update", "pre-content")
 
 
+# Release R renamed the backup files from stage9-backup-... to camjr-backup-...; older ones are still listed and kept.
+PREFIX = "camjr-backup-"
+LEGACY_PREFIX = "stage9-backup-"
+
 class BackupError(Exception):
     pass
 
@@ -80,7 +84,7 @@ def create_backup(db: Database, paths: Paths, settings: Settings, kind: str = "m
     if not dest_dir.exists():
         raise BackupError(f"The backup folder {dest_dir} is not available.")
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    name = f"stage9-backup-{stamp}-{kind}{'-demo' if db.demo else ''}.zip"
+    name = f"{PREFIX}{stamp}-{kind}{'-demo' if db.demo else ''}.zip"
     target = dest_dir / name
     n = 1
     while target.exists():
@@ -170,7 +174,7 @@ def list_backups(paths: Paths, settings: Settings, verify: bool = False) -> list
     for d in dirs:
         if not d.exists():
             continue
-        for f in sorted(d.glob("stage9-backup-*.zip"), reverse=True):
+        for f in sorted([*d.glob(PREFIX + "*.zip"), *d.glob(LEGACY_PREFIX + "*.zip")], reverse=True):
             try:
                 m = read_manifest(f)
                 info = BackupInfo(f, m.get("kind", "?"), m.get("created_at", ""), bool(m.get("demo")))
@@ -187,7 +191,7 @@ def apply_retention(paths: Paths, settings: Settings, demo: bool, dest_dir: Path
     keep = int((settings.get("backup") or {}).get("retain_auto", 14))
     d = dest_dir or paths.backups
     autos = []
-    for f in d.glob("stage9-backup-*-auto*.zip"):
+    for f in [*d.glob(PREFIX + "*-auto*.zip"), *d.glob(LEGACY_PREFIX + "*-auto*.zip")]:
         try:
             m = read_manifest(f)
         except Exception:

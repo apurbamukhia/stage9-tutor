@@ -1,5 +1,5 @@
 """Starts the real app, closes it after a moment, and lets the caller time the exit.
-Usage: python tests/shutdown_check.py normal|error|lock   (STAGE9_DATA_DIR must be set)"""
+Usage: python tests/shutdown_check.py normal|error|lock   (CAMJR_DATA_DIR must be set)"""
 import os
 import sqlite3
 import sys
@@ -42,7 +42,7 @@ def _act():
     for key in list(win.pages):          # visit every screen first, like a real session
         win.show_page(key)
     if scenario == "lock":               # another program holding the database open
-        other = sqlite3.connect(os.path.join(os.environ["STAGE9_DATA_DIR"], "demo_student.db"))
+        other = sqlite3.connect(os.path.join(os.environ["CAMJR_DATA_DIR"], "demo_student.db"))
         other.execute("BEGIN")
         other.execute("SELECT count(*) FROM learning_sessions").fetchone()
         keep.append(other)

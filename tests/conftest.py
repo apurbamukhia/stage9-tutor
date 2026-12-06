@@ -2,7 +2,7 @@ import os
 import sys
 from pathlib import Path
 
-os.environ.setdefault("STAGE9_CLASSIC_UI", "1")   # the web screens have their own test (tests/test_web.py)
+os.environ.setdefault("CAMJR_CLASSIC_UI", "1")   # the web screens have their own test (tests/test_web.py)
 
 import pytest
 
@@ -15,7 +15,7 @@ from app.db.connection import Database  # noqa: E402
 
 @pytest.fixture
 def env(tmp_path, monkeypatch):
-    monkeypatch.setenv("STAGE9_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CAMJR_DATA_DIR", str(tmp_path))
     paths = Paths(tmp_path)
     paths.ensure()
     settings = Settings(paths.settings)

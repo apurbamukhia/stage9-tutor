@@ -44,7 +44,7 @@ def test_sorted_and_removed_only_when_asked(env):
     repository.import_file(db, paths, settings, full, {"title": "Real paper"})
     docs = {d["title"]: d["kind"] for d in cleanup.empty_documents(db, paths, settings)}
     assert docs == {"names only.txt": "no_file", "Interpreting Data Mark Scheme.txt": "scan", "Read scan.txt": "read"}
-    n = cleanup.remove(db, paths, [gone["source_id"]], "backup.zip", "Apurba")
+    n = cleanup.remove(db, paths, [gone["source_id"]], "backup.zip", "Owner")
     assert n == 1
     titles = {s["title"] for s in repository.list_sources(db)}
     assert titles == {"Interpreting Data Mark Scheme.txt", "Read scan.txt", "Real paper"}
