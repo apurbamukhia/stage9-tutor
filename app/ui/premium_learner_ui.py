@@ -1,9 +1,9 @@
 """Settings > Premium tutor on a learner's computer (CamJr; 5 Dec 2026).
 
-Shows whether this computer is connected to the credits server, its account and balance, and which
-subjects each level (Lite / Standard / Premium) is ready for. "Connect / check credits" connects the
-computer the first time (the server gives the starter credit once per computer) and reads the balance.
-Nothing here holds a key: the learner's app only ever has its own account token.
+Shows which child this computer is linked to, the balance, and which subjects each level (Lite / Standard /
+Premium) is ready for. 0.17.0 (item G): a computer has no account of its own - a parent signs in with Google and
+links it to their child (app/ui/account_ui.py); "Account..." opens that, for adding a child, removing computers or
+taking consent back. Nothing here holds a key: the learner's app only ever has its own account token.
 
 0.16.8 (owner, 5 Dec 2026): "Top up with UPI" when the owner has switched top-ups on. The server makes a
 Razorpay payment link for the chosen amount; this window shows it as a QR code (scan with the phone's camera)
@@ -46,11 +46,12 @@ class LearnerPremiumCard:
         self.levels = label("", "Small")
         self.levels.setWordWrap(True)
         lay.addWidget(self.levels)
-        self.btn = button("Connect / check credits", "Primary", self.check)
+        self.btn = button("Check credits", "Primary", self.check)
         self.topup_btn = button("Top up with UPI...", None, self.topup)
         self.topup_btn.setVisible(False)
+        self.account_btn = button("Account...", None, self.open_account, "Add a child, remove a computer, or take consent back (a parent signs in with Google)")
         self.account = None
-        lay.addLayout(hrow(None, self.topup_btn, self.btn))
+        lay.addLayout(hrow(self.account_btn, None, self.topup_btn, self.btn))
 
     def refresh(self):
         from app.core import content
@@ -61,28 +62,41 @@ class LearnerPremiumCard:
         c = client_for(self.ctx)
         acc = c.saved_account()
         if acc:
-            self.state.setText(f"Connected as <b>{acc}</b>. Click <b>Connect / check credits</b> to see the balance.")
+            who = c.student_name()
+            self.state.setText(f"Linked to <b>{who or acc}</b>. Click <b>Check credits</b> to see the balance.")
         else:
-            self.state.setText("Not connected yet. Click <b>Connect / check credits</b> (needs the internet).")
+            self.state.setText("This computer is not linked to a CamJr account yet. Click <b>Account...</b> - a parent or "
+                               "guardian signs in with Google to set it up.")
         self.levels.setText("")
+
+    def open_account(self):
+        from app.ui.account_ui import AccountDialog, open_gate
+        AccountDialog(self.page, self.ctx, gate=False).exec()
+        if not client_for(self.ctx).is_linked():
+            open_gate(self.page.window(), self.ctx)          # this computer was removed: CamJr locks until it is linked again
+        self.refresh()
 
     def check(self):
         c = client_for(self.ctx)
         try:
             a = run_responsive(c.account, busy_text="Checking credits...", parent=self.page)
         except PremiumError as exc:
-            self.state.setText(f"<b>Could not connect:</b> {exc}")
+            if exc.code in ("needs_sign_in", "consent_needed"):
+                self.state.setText(f"<b>{exc}</b> Click <b>Account...</b>.")
+            else:
+                self.state.setText(f"<b>Could not connect:</b> {exc}")
             self.levels.setText("")
             return None
-        if a.premium:
-            self.state.setText(f"Connected as <b>{a.account}</b>. Balance <b>{rupees(a.balance_paise)}</b> - "
+        who = a.student or a.account
+        if a.blocked:
+            self.state.setText(f"Linked to <b>{who}</b>. Balance <b>{rupees(a.balance_paise)}</b> - this account "
+                               "is paused. Ask the person who runs CamJr.")
+        elif a.premium:
+            self.state.setText(f"Linked to <b>{who}</b>. Balance <b>{rupees(a.balance_paise)}</b> - "
                                "the Premium tutor is on.")
         else:
-            self.state.setText(f"Connected as <b>{a.account}</b>. Balance <b>{rupees(a.balance_paise)}</b> - "
+            self.state.setText(f"Linked to <b>{who}</b>. Balance <b>{rupees(a.balance_paise)}</b> - "
                                "no credit yet, so the free copy-paste tutor is used.")
-        if a.blocked:
-            self.state.setText(f"Connected as <b>{a.account}</b>. Balance <b>{rupees(a.balance_paise)}</b> - this account "
-                               "is paused. Ask the person who runs CamJr.")
         self.levels.setText(levels_text(a.levels))
         self.account = a
         self.topup_btn.setVisible(a.topup.enabled and not a.blocked)

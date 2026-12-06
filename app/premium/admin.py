@@ -101,3 +101,17 @@ class AdminClient(PremiumClient):
 
     def openrouter(self) -> dict:
         return self._admin("GET", "/v1/admin/openrouter")
+
+    # 0.17.0: parents, consent and linked computers
+    def computers(self, account: str) -> list[dict]:
+        from urllib.parse import quote
+        return list(self._admin("GET", f"/v1/admin/computers?account={quote(account)}").get("computers") or [])
+
+    def unlink(self, account: str | None = None, link: str | None = None) -> int:
+        """Remove one computer (link id) or all of a child's computers (account)."""
+        body = {"link": link} if link else {"account": account}
+        return int(self._admin("POST", "/v1/admin/unlink", body).get("removed") or 0)
+
+    def activate_consent(self, account: str) -> None:
+        """Switch consent on by hand, once the parent has agreed (for example a payment made outside the app)."""
+        self._admin("POST", "/v1/admin/consent", {"account": account})

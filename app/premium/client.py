@@ -1,17 +1,21 @@
 """The learner's side of Premium: connect this computer, read the balance, send a tutor message.
 
-The connection (account + token) is kept in premium.json in the data folder, the token protected with
-Windows' data protection like the other secrets. If the token stops working (say the file was copied to
-another computer), the client connects again by itself - the server recognises the computer, so the
-balance is the same.
+0.17.0 (item G): a computer no longer makes an account by itself. A parent signs in with Google (in the browser;
+the server does the Google part), agrees to the consent notice, pays a small UPI amount and links this computer to
+their child. The link (child's account + token) is kept in premium.json in the data folder, the token protected with
+Windows' data protection like the other secrets. If the token stops working (say the file was copied to another
+computer, or the data folder was reinstalled), the client asks the server again - it recognises a linked computer -
+and otherwise the app asks for a parent's sign-in. The parent's own sign-in is held in memory only, for an hour.
 
 Errors come back as PremiumError with a short code the screens can act on:
-  offline, no_server, no_credits, level_not_ready, bad_subject, no_pictures, slow_down, ai_unavailable, ...
+  offline, no_server, needs_sign_in, consent_needed, parent_signed_out, no_credits, level_not_ready, bad_subject,
+  no_pictures, slow_down, ai_unavailable, ...
 """
 from __future__ import annotations
 
 import base64
 import json
+import secrets
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -62,11 +66,40 @@ class Account:
     recent: list[dict] = field(default_factory=list)
     topup: Topup = field(default_factory=Topup)
     blocked: bool = False
+    linked: bool = True
+    student: str = ""          # the child's first name
+    consent: str = "active"    # none, agreed, active, withdrawn
 
     @property
     def premium(self) -> bool:
         """Premium is on while there is credit; at zero the app goes back to Free."""
         return self.balance_paise > 0
+
+
+@dataclass
+class Hello:
+    """What the server says about this computer at start-up."""
+    state: str                         # "linked" or "needs_sign_in"
+    account: str = ""
+    balance_paise: int = 0
+    student: str = ""
+    consent: str = "none"
+    levels: list[Level] = field(default_factory=list)
+    legacy_balance_paise: int = 0      # credit from before accounts, offered to the parent
+    notice_version: str = ""
+    moved_paise: int = 0               # after linking: how much of that credit moved to the child
+
+    @property
+    def linked(self) -> bool:
+        return self.state == "linked"
+
+
+@dataclass
+class SignIn:
+    """A Google sign-in in progress: open `url` in the browser, then ask `sign_in_poll` until it says done."""
+    id: str
+    url: str
+    poll_key: str
 
 
 @dataclass
@@ -117,26 +150,44 @@ class PremiumClient:
             return {}
         return st
 
-    def _save(self, account: str, token: str) -> None:
+    def _save(self, account: str, token: str, student: str = "") -> None:
         blob = base64.b64encode(protect.protect(token.encode("utf-8"), "CamJr Premium")).decode("ascii")
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.state_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"server": self.server, "account": account, "token": blob}, indent=1), encoding="utf-8")
+        tmp.write_text(json.dumps({"server": self.server, "account": account, "token": blob, "linked": True,
+                                   "student": student}, indent=1), encoding="utf-8")
         tmp.replace(self.state_file)
 
+    def forget(self) -> None:
+        """This computer is no longer linked (a parent removed it, or took consent back): drop the saved link."""
+        try:
+            self.state_file.unlink()
+        except OSError:
+            pass
+
     def saved_account(self) -> str | None:
-        return self._load().get("account")
+        st = self._load()
+        return st.get("account") if st.get("linked") else None
+
+    def is_linked(self) -> bool:
+        """Linked as far as this computer knows (it works offline); the server is asked at every start."""
+        st = self._load()
+        return bool(st.get("linked") and st.get("token"))
+
+    def student_name(self) -> str:
+        return str(self._load().get("student") or "")
 
     # ------------------------------------------------------------ http
-    def _call(self, method: str, path: str, body: dict | None = None, token: str | None = None) -> dict:
+    def _call(self, method: str, path: str, body: dict | None = None, token: str | None = None,
+              headers: dict | None = None) -> dict:
         if not self.server:
             raise PremiumError("no_server", "Premium is not set up on this computer.")
         data = None if body is None else json.dumps(body).encode("utf-8")
-        headers = {"Content-Type": "application/json", "Accept": "application/json",
-                   "User-Agent": f"CamJr/{self.app_version or 'dev'}"}
+        hdrs = {"Content-Type": "application/json", "Accept": "application/json",
+                "User-Agent": f"CamJr/{self.app_version or 'dev'}", **(headers or {})}
         if token:
-            headers["Authorization"] = f"Bearer {token}"
-        req = urllib.request.Request(self.server + path, data=data, headers=headers, method=method)
+            hdrs["Authorization"] = f"Bearer {token}"
+        req = urllib.request.Request(self.server + path, data=data, headers=hdrs, method=method)
         try:
             with self._open(req, timeout=TIMEOUT) as r:
                 return json.loads(r.read().decode("utf-8") or "{}")
@@ -154,26 +205,43 @@ class PremiumClient:
             raise PremiumError("bad_reply", "The credits server sent something unexpected.") from exc
 
     def _authed(self, method: str, path: str, body: dict | None = None) -> dict:
-        st = self._load()
-        if not st.get("token"):
-            self.hello()
-            st = self._load()
+        if not self.is_linked():
+            # Not linked as far as this computer knows. The server may still recognise it (the app was reinstalled).
+            if not self.hello().linked:
+                raise PremiumError("needs_sign_in", "This computer is not linked to a CamJr account yet. "
+                                   "A parent or guardian needs to sign in with Google.")
         try:
-            return self._call(method, path, body, st.get("token"))
+            return self._call(method, path, body, self._load().get("token"))
         except PremiumError as e:
             if e.code != "signed_out":
                 raise
-            self.hello()                                   # the server knows this computer: same account
+            if not self.hello().linked:             # removed by a parent, or consent was taken back
+                raise PremiumError("needs_sign_in", "This computer is no longer linked to a CamJr account. "
+                                   "A parent or guardian needs to sign in with Google.") from None
             return self._call(method, path, body, self._load().get("token"))
 
     # ------------------------------------------------------------ what the app uses
-    def hello(self) -> Account:
+    def _device(self) -> dict:
         hashes = self._hashes if self._hashes is not None else device.device_hashes()
         if not hashes:
             raise PremiumError("no_device", "This computer's ID could not be read, so Premium can't start here.")
-        d = self._call("POST", "/v1/hello", {**hashes, "app_version": self.app_version})
-        self._save(d["account"], d["token"])
-        return Account(d["account"], int(d.get("balance_paise") or 0), _levels(d.get("levels")), bool(d.get("new_account")))
+        return dict(hashes)
+
+    def hello(self) -> Hello:
+        """Ask the server about this computer. Linked: the link is saved (and works offline later). Not linked: the
+        saved link, if any, is dropped, and the answer says how much old credit a parent could move to a child."""
+        d = self._call("POST", "/v1/hello", {**self._device(), "app_version": self.app_version})
+        return self._hello_from(d)
+
+    def _hello_from(self, d: dict) -> Hello:
+        if d.get("state") == "linked":
+            name = str((d.get("student") or {}).get("first_name") or "")
+            self._save(d["account"], d["token"], name)
+            return Hello("linked", d["account"], int(d.get("balance_paise") or 0), name, str(d.get("consent") or "active"),
+                         _levels(d.get("levels")), moved_paise=int(d.get("moved_paise") or 0))
+        self.forget()
+        return Hello("needs_sign_in", legacy_balance_paise=int(d.get("legacy_balance_paise") or 0),
+                     notice_version=str(d.get("notice_version") or ""))
 
     def account(self) -> Account:
         d = self._authed("GET", "/v1/me")
@@ -181,7 +249,8 @@ class PremiumClient:
         topup = Topup(bool(t.get("enabled")), tuple(int(a) for a in (t.get("amounts_paise") or [])),
                       int(t.get("min_paise") or 0), int(t.get("max_paise") or 0))
         return Account(d["account"], int(d.get("balance_paise") or 0), _levels(d.get("levels")), False,
-                       list(d.get("recent") or []), topup, bool(d.get("blocked")))
+                       list(d.get("recent") or []), topup, bool(d.get("blocked")), bool(d.get("linked", True)),
+                       str((d.get("student") or {}).get("first_name") or ""), str(d.get("consent") or "active"))
 
     def start_topup(self, amount_paise: int) -> dict:
         """Ask the server for a payment link: {id, url, amount_paise, status, expires_at}."""
@@ -191,6 +260,56 @@ class PremiumClient:
         """{id, status: created / paid / expired / cancelled, amount_paise, balance_paise}."""
         from urllib.parse import quote
         return self._authed("GET", f"/v1/topup/{quote(topup_id)}")
+
+    # ------------------------------------------------------------ the parent (0.17.0)
+    def notice(self) -> dict:
+        """The consent notice the parent reads: {version, title, intro, points, consent_paise}."""
+        return self._call("GET", "/v1/consent-notice")
+
+    def sign_in_start(self) -> SignIn:
+        """Ask for a Google sign-in. Open the returned url in the browser, then call sign_in_poll."""
+        key = secrets.token_urlsafe(32)
+        d = self._call("POST", "/v1/auth/start", {"poll_key": key})
+        return SignIn(str(d["id"]), str(d["url"]), key)
+
+    def sign_in_poll(self, s: SignIn) -> dict:
+        """{status: pending|expired|failed|used|done}; done also has parent_token, email, name (handed over once)."""
+        return self._call("GET", f"/v1/auth/poll/{s.id}", headers={"X-Poll-Key": s.poll_key})
+
+    def parent_me(self, ptoken: str) -> dict:
+        """{parent, notice_version, consent_paise, max_computers, students: [{account, first_name, birth_year, adult,
+        consent, balance_paise, computers: [{id, label, linked_at, last_seen}]}]}"""
+        return self._call("GET", "/v1/parent/me", token=ptoken)
+
+    def parent_add_child(self, ptoken: str, first_name: str, birth_year: int, adult: bool = False) -> dict:
+        return self._call("POST", "/v1/parent/students", {"first_name": first_name, "birth_year": int(birth_year),
+                                                           "adult": bool(adult)}, token=ptoken)
+
+    def parent_consent(self, ptoken: str, student: str, notice_version: str) -> dict:
+        """Agree to the notice and get the payment link: {status, id, url, amount_paise, expires_at}."""
+        return self._call("POST", "/v1/parent/consent", {"student": student, "agree": True,
+                                                         "notice_version": notice_version}, token=ptoken)
+
+    def parent_consent_status(self, ptoken: str, student: str) -> dict:
+        """{status: none|agreed|active|withdrawn, payment: created|paid|expired|..., balance_paise}"""
+        from urllib.parse import quote
+        return self._call("GET", f"/v1/parent/consent/{quote(student)}", token=ptoken)
+
+    def parent_link(self, ptoken: str, student: str, label: str = "", claim_legacy: bool = False) -> Hello:
+        """Link THIS computer to the child (and move old credit if asked). Saved: the app is now linked."""
+        d = self._call("POST", "/v1/parent/link", {"student": student, "label": label, "claim_legacy": bool(claim_legacy),
+                                                   **self._device()}, token=ptoken)
+        return self._hello_from(d)
+
+    def parent_unlink(self, ptoken: str, link_id: str) -> dict:
+        return self._call("POST", "/v1/parent/unlink", {"link": link_id}, token=ptoken)
+
+    def parent_withdraw(self, ptoken: str, student: str) -> dict:
+        """Take consent back: the child's profile and computer links are deleted on the server."""
+        d = self._call("POST", "/v1/parent/withdraw", {"student": student}, token=ptoken)
+        if self.saved_account() == student:
+            self.forget()
+        return d
 
     def send(self, level: str, subject: str, messages: list[dict], max_tokens: int | None = None) -> Reply:
         """level: lite / standard / premium. subject: MATH / ENG / SCI - each has its own model."""

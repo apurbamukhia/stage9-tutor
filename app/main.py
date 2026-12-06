@@ -390,7 +390,13 @@ def main() -> int:
             return
         show_error(win, "An unexpected problem occurred.", ev)
     sys.excepthook = excepthook
-    reveal(win, splash, lambda: upgraded and QTimer.singleShot(400, lambda: show_upgrade_notice(win, upgraded)))
+    def after_start():
+        # The update notice first (if any), then item G's gate: CamJr stays closed until a parent has linked this computer.
+        if upgraded:
+            show_upgrade_notice(win, upgraded)
+        from app.ui.account_ui import ensure_linked
+        ensure_linked(win, ctx)
+    reveal(win, splash, lambda: QTimer.singleShot(400, after_start))
     if os.environ.get("CAMJR_SELFTEST_WEB"):
         _web_self_test(win, os.environ["CAMJR_SELFTEST_WEB"])
     QTimer.singleShot(1500, win.maybe_backup)

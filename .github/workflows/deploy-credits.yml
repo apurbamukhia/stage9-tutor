@@ -10,6 +10,7 @@ name: Deploy credits server
 #   OPENROUTER_MGMT_KEY      - an OpenRouter management key: the Studio then shows the credit left at OpenRouter
 #   RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET - learners top up with UPI (both needed)
 #   RAZORPAY_WEBHOOK_SECRET  - Razorpay tells the server the moment a payment is made
+#   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET - parents sign in with Google (0.17.0; both needed). Without them nobody can set CamJr up.
 
 on:
   workflow_dispatch:
@@ -80,14 +81,19 @@ jobs:
           RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
           RAZORPAY_KEY_SECRET: ${{ secrets.RAZORPAY_KEY_SECRET }}
           RAZORPAY_WEBHOOK_SECRET: ${{ secrets.RAZORPAY_WEBHOOK_SECRET }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: |
           umask 077
           if [ -n "$RAZORPAY_KEY_ID" ] && [ -z "$RAZORPAY_KEY_SECRET" ]; then echo "::error::RAZORPAY_KEY_SECRET is missing"; exit 1; fi
           if [ -z "$RAZORPAY_KEY_ID" ] && [ -n "$RAZORPAY_KEY_SECRET" ]; then echo "::error::RAZORPAY_KEY_ID is missing"; exit 1; fi
+          if [ -n "$GOOGLE_CLIENT_ID" ] && [ -z "$GOOGLE_CLIENT_SECRET" ]; then echo "::error::GOOGLE_CLIENT_SECRET is missing"; exit 1; fi
+          if [ -z "$GOOGLE_CLIENT_ID" ] && [ -n "$GOOGLE_CLIENT_SECRET" ]; then echo "::error::GOOGLE_CLIENT_ID is missing"; exit 1; fi
           jq -n --arg a "$OPENROUTER_KEY" --arg b "$ADMIN_KEY" --arg c "$TOKEN_SECRET" \
             --arg d "$OPENROUTER_MGMT_KEY" --arg e "$RAZORPAY_KEY_ID" --arg f "$RAZORPAY_KEY_SECRET" --arg g "$RAZORPAY_WEBHOOK_SECRET" \
+            --arg h "$GOOGLE_CLIENT_ID" --arg i "$GOOGLE_CLIENT_SECRET" \
             '{OPENROUTER_KEY:$a, ADMIN_KEY:$b, TOKEN_SECRET:$c, OPENROUTER_MGMT_KEY:$d, RAZORPAY_KEY_ID:$e,
-              RAZORPAY_KEY_SECRET:$f, RAZORPAY_WEBHOOK_SECRET:$g} | with_entries(select(.value != ""))' > "$RUNNER_TEMP/s9secrets.json"
+              RAZORPAY_KEY_SECRET:$f, RAZORPAY_WEBHOOK_SECRET:$g, GOOGLE_CLIENT_ID:$h, GOOGLE_CLIENT_SECRET:$i} | with_entries(select(.value != ""))' > "$RUNNER_TEMP/s9secrets.json"
           npx wrangler secret bulk "$RUNNER_TEMP/s9secrets.json"
           rm -f "$RUNNER_TEMP/s9secrets.json"
 

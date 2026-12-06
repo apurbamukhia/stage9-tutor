@@ -129,17 +129,75 @@ def _admin(server, tmp_path) -> AdminClient:
     return a
 
 
-def test_learner_gets_starter_once_and_keeps_the_account_after_a_reinstall(server, tmp_path):
-    c = PremiumClient(server["url"], tmp_path / "a" / "premium.json", "0.16.0", hashes=_hashes("pc-1"))
-    acc = c.hello()
-    assert acc.new_account and acc.balance_paise == 10000 and acc.premium
-    assert c.saved_account() == acc.account
-    assert "token" in (tmp_path / "a" / "premium.json").read_text(encoding="utf-8")
-    # "Reinstall": a fresh data folder on the same computer.
-    again = PremiumClient(server["url"], tmp_path / "b" / "premium.json", "0.16.0", hashes=_hashes("pc-1")).hello()
-    assert again.account == acc.account and not again.new_account and again.balance_paise == 10000
+def _browser(sign_in, email):
+    """Play the parent's browser for a sign-in: follow begin to the (fake) Google address, then come back with a code."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    opener = urllib.request.build_opener(NoRedirect)
+    try:
+        opener.open(sign_in.url, timeout=10)
+        raise AssertionError("expected a redirect to Google")
+    except urllib.error.HTTPError as e:
+        loc = urllib.parse.urlparse(e.headers["location"])
+    q = urllib.parse.parse_qs(loc.query)
+    assert loc.netloc == "accounts.google.com" and q["scope"] == ["openid email profile"]
+    back = urllib.parse.urlparse(q["redirect_uri"][0])
+    url = f"{back.scheme}://{back.netloc}{back.path}?" + urllib.parse.urlencode({"code": f"ok:{email}:{q['nonce'][0]}", "state": q["state"][0]})
+    return urllib.request.urlopen(url, timeout=10).read().decode()
+
+
+def _parent_token(server, email, client=None, tmp_path=None):
+    """A parent signs in with (fake) Google through the client; returns the parent token."""
+    c = client or PremiumClient(server["url"], tmp_path / "parent-only.json", "0.17.0", hashes=_hashes("parent-pc"))
+    si = c.sign_in_start()
+    assert c.sign_in_poll(si)["status"] == "pending"
+    assert email in _browser(si, email)
+    done = c.sign_in_poll(si)
+    assert done["status"] == "done" and done["email"] == email
+    return done["parent_token"]
+
+
+def _family(server, tmp_path, name, child="Asha", email=None, adm=None, state_file=None):
+    """What a family does, end to end: parent signs in, adds the child, agrees, pays, links this computer.
+    Returns (client, Hello, parent_token, child account)."""
+    adm = adm or _admin(server, tmp_path)
+    c = PremiumClient(server["url"], state_file or tmp_path / name / "premium.json", "0.17.0", hashes=_hashes(name))
+    email = email or f"{name}@example.com"
+    pt = _parent_token(server, email, c)
+    kid = c.parent_add_child(pt, child, 2012)["students"][-1]["account"]
+    notice = c.notice()
+    link = c.parent_consent(pt, kid, notice["version"])
+    _pay(server, link["id"])
+    assert c.parent_consent_status(pt, kid)["status"] == "active"
+    h = c.parent_link(pt, kid, label=name)
+    assert h.linked
+    return c, h, pt, kid
+
+
+def test_a_computer_needs_a_parent_then_keeps_its_link_after_a_reinstall(server, tmp_path):
+    c = PremiumClient(server["url"], tmp_path / "a" / "premium.json", "0.17.0", hashes=_hashes("pc-1"))
+    h = c.hello()
+    assert not h.linked and h.state == "needs_sign_in" and not c.is_linked()
+    with pytest.raises(PremiumError) as e:                 # no account is made by itself any more
+        c.account()
+    assert e.value.code == "needs_sign_in"
+    c, h, pt, kid = _family(server, tmp_path, "pc-1", child="Asha")
+    assert h.linked and h.student == "Asha" and h.consent == "active" and c.is_linked() and c.student_name() == "Asha"
+    # starter credit 10000 (set by the fixture) + the parent's consent payment of ₹10 becomes the child's credit
+    assert h.balance_paise == 11000 and c.account().premium and c.saved_account() == kid
+    assert "token" in (tmp_path / "pc-1" / "premium.json").read_text(encoding="utf-8")
+    # "Reinstall": a fresh data folder on the same computer is recognised, no parent needed.
+    again = PremiumClient(server["url"], tmp_path / "b" / "premium.json", "0.17.0", hashes=_hashes("pc-1"))
+    assert not again.is_linked()
+    assert again.account().account == kid                  # the first call asks the server and finds the link
+    assert again.is_linked()
     other = PremiumClient(server["url"], tmp_path / "c" / "premium.json", hashes=_hashes("pc-2")).hello()
-    assert other.account != acc.account
+    assert not other.linked
 
 
 def test_admin_sets_levels_then_messages_are_charged_and_stop_at_zero(server, tmp_path):
@@ -150,8 +208,8 @@ def test_admin_sets_levels_then_messages_are_charged_and_stop_at_zero(server, tm
     s["test_price_paise"] = 2500
     adm.save_settings(s)
 
-    c = PremiumClient(server["url"], tmp_path / "premium.json", hashes=_hashes("pc-3"))
-    acc = c.account()                               # connects by itself the first time
+    c, h, pt, kid = _family(server, tmp_path, "pc-3")
+    acc = c.account()
     assert all(lv.ready for lv in acc.levels)
     assert [lv.name for lv in acc.levels] == ["Lite", "Standard", "Premium"]
     assert all(lv.serves("MATH") and lv.serves("ENG") and lv.serves("SCI") for lv in acc.levels)
@@ -160,7 +218,7 @@ def test_admin_sets_levels_then_messages_are_charged_and_stop_at_zero(server, tm
     r2 = c.send("standard", "ENG", [{"role": "user", "content": "What is a noun?"}])
     assert "test/standard-eng" in r2.text
     # fake AI cost 0.001 USD x 90 x 100 x 2.5 = 22.5 -> 23 paise
-    assert r.charge_paise == 23 and r2.balance_paise == 10000 - 46
+    assert r.charge_paise == 23 and r2.balance_paise == 11000 - 46
     # A free model's message is charged the test price, never more than what is left.
     total = r2.balance_paise
     while total > 0:
@@ -186,8 +244,8 @@ def test_admin_sets_levels_then_messages_are_charged_and_stop_at_zero(server, tm
 
 def test_a_broken_token_reconnects_to_the_same_account(server, tmp_path):
     f = tmp_path / "premium.json"
-    c = PremiumClient(server["url"], f, hashes=_hashes("pc-4"))
-    first = c.hello().account
+    c, h, pt, kid = _family(server, tmp_path, "pc-4", state_file=f)
+    first = h.account
     st = json.loads(f.read_text(encoding="utf-8"))
     import base64
     from app.core import protect
@@ -199,7 +257,7 @@ def test_a_broken_token_reconnects_to_the_same_account(server, tmp_path):
 def test_pictures_only_on_levels_that_see_them(server, tmp_path):
     adm = _admin(server, tmp_path)
     adm.save_settings(_models(adm.settings()))
-    c = PremiumClient(server["url"], tmp_path / "premium.json", hashes=_hashes("pc-5"))
+    c, *_ = _family(server, tmp_path, "pc-5")
     pic = [{"role": "user", "content": [{"type": "text", "text": "Look"},
                                         {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}}]}]
     with pytest.raises(PremiumError) as e:
@@ -213,7 +271,7 @@ def test_a_subject_without_a_model_is_not_offered(server, tmp_path):
     s = _models(adm.settings())
     s["levels"][2]["models"]["SCI"] = ""
     adm.save_settings(s)
-    c = PremiumClient(server["url"], tmp_path / "premium.json", hashes=_hashes("pc-6"))
+    c, *_ = _family(server, tmp_path, "pc-6")
     prem = next(lv for lv in c.account().levels if lv.id == "premium")
     assert prem.subjects == ("MATH", "ENG") and not prem.serves("SCI")
     with pytest.raises(PremiumError) as e:
@@ -345,15 +403,14 @@ def test_studio_settings_card_connects_and_adds_credit(server, tmp_path, monkeyp
         assert "× 2.5" in cardw.summary.text() and "9 of 9" in cardw.summary.text()
 
         # A learner computer connects; the owner adds ₹25 to it.
-        learner = PremiumClient(server["url"], tmp_path / "mary" / "premium.json", hashes=_hashes("mary-pc"))
-        acc = learner.hello().account
+        learner, h, pt, acc = _family(server, tmp_path, "mary-pc")
         d = premium_ui.AccountsDialog(page, premium_ui._client(win.ctx))
         row = next(r for r in range(d.table.rowCount()) if d.table.item(r, 0).text() == acc)
         d.table.selectRow(row)
         monkeypatch.setattr(QInputDialog, "getDouble", staticmethod(lambda *a, **k: (25.0, True)))
         monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("Paid in cash", True)))
         d._credit()
-        assert "₹125.00" in said[-1][1]
+        assert "₹135.00" in said[-1][1]               # ₹100 starter + ₹10 consent payment + ₹25 from the owner
         assert "computers" in d.summary.text()
         if os.environ.get("CAMJR_SHOTS"):
             page.premium_card.frame.grab().save(os.path.join(os.environ["CAMJR_SHOTS"], "premium_card.png"))
@@ -404,15 +461,19 @@ def test_learner_settings_card_connects_and_shows_the_levels(server, tmp_path, m
         assert page.premium_card is None                    # no admin card on a learner's app
         cardw = page.learner_premium_card
         assert cardw is not None and not cardw.frame.isHidden()
-        assert "Not connected" in cardw.state.text()
+        assert "not linked" in cardw.state.text()
+        assert cardw.check() is None and "Account..." in cardw.state.text()        # nothing to read until a parent links it
+        _family(server, tmp_path, "mary-card", child="Mary", state_file=paths.root / "premium.json")
+        page.refresh()
+        assert "Linked to <b>Mary</b>" in cardw.state.text()
         a = cardw.check()
-        assert a is not None and a.balance_paise == 10000
-        assert "₹100.00" in cardw.state.text() and "Premium tutor is on" in cardw.state.text()
+        assert a is not None and a.balance_paise == 11000 and a.student == "Mary"
+        assert "₹110.00" in cardw.state.text() and "Premium tutor is on" in cardw.state.text()
         text = cardw.levels.text()
         assert "<b>Lite</b>: Mathematics, Science" in text
         assert "<b>Premium</b>: Mathematics, English, Science" in text
         page.refresh()
-        assert a.account in cardw.state.text()
+        assert "Mary" in cardw.state.text()
         if os.environ.get("CAMJR_SHOTS"):
             cardw.check()
             cardw.frame.grab().save(os.path.join(os.environ["CAMJR_SHOTS"], "premium_learner_card.png"))
@@ -432,8 +493,8 @@ def _pay(server, link_id):
 def test_learner_tops_up_with_upi_and_the_credit_is_added_once(server, tmp_path):
     adm = _admin(server, tmp_path)
     st = adm.settings()
-    c = PremiumClient(server["url"], tmp_path / "t" / "premium.json", "0.16.8", hashes=_hashes("topup-pc"))
-    start = c.hello().balance_paise
+    c, h, pt, kid = _family(server, tmp_path, "topup-pc")
+    start = h.balance_paise
     assert c.account().topup.enabled is False
     with pytest.raises(PremiumError) as e:
         c.start_topup(10000)
@@ -452,7 +513,9 @@ def test_learner_tops_up_with_upi_and_the_credit_is_added_once(server, tmp_path)
         tops = adm.topups()
         assert tops["enabled"] and any(t["id"] == link["id"] and t["status"] == "paid" for t in tops["topups"])
         rows = adm.ledger(a.account)
-        assert [r["kind"] for r in rows].count("topup") == 1
+        # The parent's ₹10 consent payment and this one top-up - each added exactly once.
+        assert [r["kind"] for r in rows].count("topup") == 2
+        assert sorted(r["reason"].split(" pay_")[0] for r in rows if r["kind"] == "topup") == ["Parent consent payment", "UPI top-up"]
         # Paused accounts cannot top up.
         adm.block(a.account, True, "test")
         assert c.account().blocked
@@ -474,8 +537,7 @@ def test_learner_topup_window_shows_a_qr_and_notices_the_payment(server, tmp_pat
     st = adm.settings()
     adm.save_settings({**st, "topup_enabled": True, "topup_amounts_paise": [10000, 25000]})
     try:
-        c = PremiumClient(server["url"], tmp_path / "w" / "premium.json", "0.16.8", hashes=_hashes("topup-win"))
-        c.hello()
+        c, *_ = _family(server, tmp_path, "topup-win")
         acc = c.account()
         d = ui.TopupDialog(None, c, acc)
         opened = []
@@ -511,8 +573,7 @@ def test_studio_money_and_learner_dialogs(server, tmp_path, monkeypatch):
     monkeypatch.setattr(premium_ui, "warn", lambda *a: (_ for _ in ()).throw(AssertionError(a[-1])))
     adm = _admin(server, tmp_path)
     adm.save_settings(_models(adm.settings()))
-    learner = PremiumClient(server["url"], tmp_path / "m" / "premium.json", hashes=_hashes("money-pc"))
-    acc = learner.hello().account
+    learner, h, pt, acc = _family(server, tmp_path, "money-pc")
     learner.send("lite", "MATH", [{"role": "user", "content": "What is 2+2?"}])
     m = premium_ui.MoneyDialog(None, adm)
     assert m.or_table.rowCount() == 3
@@ -546,3 +607,199 @@ def test_studio_money_and_learner_dialogs(server, tmp_path, monkeypatch):
     d._history()
     assert shown and acc in shown[0]
     d.deleteLater()
+
+
+# ---------------------------------------------------------------- item G: the parent's window (0.17.0)
+def _qt():
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+def _spin(app, dlg, until, rounds=200):
+    import time
+    for _ in range(rounds):
+        dlg._tick()
+        app.processEvents()
+        if until():
+            return True
+        time.sleep(0.03)
+    return False
+
+
+def _gate_setup(server, tmp_path, monkeypatch, name):
+    """An AccountDialog on a 'computer' called name, with the browser and the message boxes played by the test."""
+    from types import SimpleNamespace
+
+    from app.config import Paths, Settings
+    from app.ui import account_ui as ui
+    paths = Paths(tmp_path / name)
+    paths.ensure()
+    settings = Settings(paths.settings)
+    settings.data["premium"] = {"server": server["url"]}
+    ctx = SimpleNamespace(settings=settings, paths=paths)
+    client = PremiumClient(server["url"], paths.root / "premium.json", "0.17.0", hashes=_hashes(name))
+    monkeypatch.setattr(ui, "client_for", lambda c: client)
+    opened, said = [], []
+    monkeypatch.setattr(ui.QDesktopServices, "openUrl", lambda u: opened.append(u.toString()))
+    monkeypatch.setattr(ui, "info", lambda p, t, m: said.append(("info", m)))
+    monkeypatch.setattr(ui, "warn", lambda p, t, m: said.append(("warn", m)))
+    answers = {"ask": True}
+    monkeypatch.setattr(ui, "ask", lambda *a, **k: answers["ask"])
+    return ui, ctx, client, opened, said, answers
+
+
+def test_the_gate_walks_a_parent_from_sign_in_to_a_linked_computer(server, tmp_path, monkeypatch):
+    app = _qt()
+    from PySide6.QtWidgets import QDialog
+    ui, ctx, client, opened, said, answers = _gate_setup(server, tmp_path, monkeypatch, "gate-pc")
+    dlg = ui.AccountDialog(None, ctx, gate=True)
+    assert dlg.stack.currentWidget() is dlg.p_sign
+    assert "Google account" in dlg.sign_intro.text()
+    dlg.start_sign_in()
+    assert opened and opened[-1] == dlg.signin.url
+    assert _browser(dlg.signin, "mum.gate@example.com")                   # the parent finishes in the browser
+    assert _spin(app, dlg, lambda: dlg.ptoken is not None)
+    assert dlg.stack.currentWidget() is dlg.p_kids and "mum.gate@example.com" in dlg.kids_head.text()
+    # Add the child: the notice is shown and the button waits for the tick.
+    dlg.show_add()
+    dlg.name_edit.setText("Tara")
+    dlg.add_child()
+    assert dlg.stack.currentWidget() is dlg.p_consent
+    assert dlg.agree_btn.text() == "Agree and pay ₹10.00" and not dlg.agree_btn.isEnabled()
+    shown = " ".join(w.text() for w in dlg.p_consent.findChildren(__import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel))
+    assert "For Tara." in shown and "not stored on our server" in shown and "privacy@edtonic.com" in shown
+    dlg.agree_box.setChecked(True)
+    assert dlg.agree_btn.isEnabled()
+    dlg.agree()
+    assert dlg.stack.currentWidget() is dlg.p_pay and "₹10.00" in dlg.pay_how.text()
+    assert dlg.qr.pixmap() is not None and not dlg.qr.pixmap().isNull()
+    dlg._open_pay()
+    assert opened[-1] == dlg.pay["url"]
+    _pay(server, dlg.pay["id"])
+    assert _spin(app, dlg, lambda: "Paid" in dlg.pay_status.text())
+    dlg.load_kids()
+    kid = dlg.me["students"][0]
+    assert kid["consent"] == "active" and kid["balance_paise"] == 11000 and not client.is_linked()
+    # Link this computer: the gate closes and the app is linked.
+    dlg.link_here(kid)
+    assert dlg.result() == QDialog.Accepted and client.is_linked() and client.student_name() == "Tara"
+    assert any("now linked to Tara" in m for _, m in said)
+    dlg.deleteLater()
+
+    # Settings > Account on the same computer: the child is shown as linked here; removing this computer locks it.
+    mng = ui.AccountDialog(None, ctx, gate=False)
+    mng.start_sign_in()
+    _browser(mng.signin, "mum.gate@example.com")
+    assert _spin(app, mng, lambda: mng.ptoken is not None)
+    texts = " ".join(w.text() for w in mng.p_kids.findChildren(__import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel))
+    assert "This computer is linked to Tara" in texts
+    kid = mng.me["students"][0]
+    mng.unlink(kid, kid["computers"][0])
+    assert not client.is_linked() and mng.result() == QDialog.Accepted
+    assert any("no longer linked" in m for _, m in said)
+    mng.deleteLater()
+
+
+def test_gate_quit_and_the_withdraw_button(server, tmp_path, monkeypatch):
+    app = _qt()
+    from PySide6.QtWidgets import QDialog
+    ui, ctx, client, opened, said, answers = _gate_setup(server, tmp_path, monkeypatch, "gate-pc2")
+    dlg = ui.AccountDialog(None, ctx, gate=True)
+    answers["ask"] = False
+    dlg.reject()                                              # "Stay"
+    assert not dlg.quit_requested                              # "Stay" keeps the gate
+    answers["ask"] = True
+    dlg.reject()
+    assert dlg.quit_requested
+    dlg.deleteLater()
+    # A parent takes consent back from Settings > Account: the child is deleted and this computer locks.
+    c, h, pt, kid = _family(server, tmp_path, "gate-pc2", child="Ravi", email="dad.gate@example.com",
+                            state_file=ctx.paths.root / "premium.json")
+    assert client.is_linked()
+    mng = ui.AccountDialog(None, ctx, gate=False)
+    mng.start_sign_in()
+    _browser(mng.signin, "dad.gate@example.com")
+    assert _spin(app, mng, lambda: mng.ptoken is not None)
+    mng.withdraw(mng.me["students"][0])
+    assert not client.is_linked() and mng.result() == QDialog.Accepted
+    assert _admin(server, tmp_path).accounts()   # the account row and its ledger stay
+    row = next(a for a in _admin(server, tmp_path).accounts() if a["id"] == kid)
+    assert row["consent"] == "withdrawn" and row["computers"] == 0
+    mng.deleteLater()
+
+
+def test_start_up_check_locks_the_app_until_a_parent_links_it(server, tmp_path, monkeypatch):
+    app = _qt()
+    import time
+
+    from PySide6.QtWidgets import QWidget
+    ui, ctx, client, opened, said, answers = _gate_setup(server, tmp_path, monkeypatch, "boot-pc")
+    gates = []
+    monkeypatch.setattr(ui, "open_gate", lambda win, c: gates.append(win))
+    monkeypatch.setenv("CAMJR_REQUIRE_ACCOUNT", "1")
+    win = QWidget()
+    # Not linked and no parent yet: the gate opens.
+    ui.ensure_linked(win, ctx)
+    assert gates == [win]
+    # Linked: nothing opens, even while the server is asked quietly.
+    _family(server, tmp_path, "boot-pc", email="boot@example.com", state_file=ctx.paths.root / "premium.json")
+    win2 = QWidget()
+    ui.ensure_linked(win2, ctx)
+    for _ in range(40):
+        app.processEvents()
+        time.sleep(0.02)
+    assert gates == [win]
+    # A parent removes the computer: the quiet check at the next start opens the gate.
+    pt = _parent_token(server, "boot@example.com", client)
+    kid = client.parent_me(pt)["students"][0]
+    client.parent_unlink(pt, kid["computers"][0]["id"])
+    assert client.is_linked()                                  # this computer does not know yet
+    win3 = QWidget()
+    ui.ensure_linked(win3, ctx)
+    for _ in range(100):
+        app.processEvents()
+        time.sleep(0.02)
+        if win3 in gates:
+            break
+    assert win3 in gates and not client.is_linked()
+    # The gate is off in the Studio and in packaged build checks.
+    monkeypatch.delenv("CAMJR_REQUIRE_ACCOUNT")
+    assert not ui.gate_enabled()
+    monkeypatch.setenv("CAMJR_REQUIRE_ACCOUNT", "1")
+    monkeypatch.setenv("CAMJR_SELFTEST_WEB", "x")
+    assert not ui.gate_enabled()
+
+
+def test_parent_flow_rules_through_the_client(server, tmp_path):
+    adm = _admin(server, tmp_path)
+    c, h, pt, kid = _family(server, tmp_path, "rules-pc", child="Kai", email="rules@example.com", adm=adm)
+    me = c.parent_me(pt)
+    assert me["students"][0]["computers"][0]["label"] == "rules-pc" and me["max_computers"] == 3
+    # A second child, and a third computer for Kai, need no new consent for the computers but each child needs their own.
+    kid2 = c.parent_add_child(pt, "Mia", 2013)["students"][1]["account"]
+    with pytest.raises(PremiumError) as e:
+        c.parent_link(pt, kid2, "x")
+    assert e.value.code == "consent_needed"
+    with pytest.raises(PremiumError) as e:
+        c.parent_consent(pt, kid2, "an-old-notice")
+    assert e.value.code == "not_agreed"
+    # A parent token that was changed, or has run out, is refused with a code the window understands.
+    with pytest.raises(PremiumError) as e:
+        c.parent_me(pt[:-2] + "xx")
+    assert e.value.code == "parent_signed_out"
+    # The owner's view: parent, child, consent, computers.
+    row = next(a for a in adm.accounts() if a["id"] == kid)
+    assert row["parent_email"] == "rules@example.com" and row["student_name"] == "Kai" and row["consent"] == "active"
+    assert row["computers"] == 1
+    assert len(adm.computers(kid)) == 1
+    assert adm.unlink(kid) == 1
+    with pytest.raises(PremiumError) as e:                    # removed by the owner: the next call says sign in again
+        c.account()
+    assert e.value.code == "needs_sign_in" and not c.is_linked()
+    # The owner can switch consent on by hand for a parent who agreed but whose payment is not recorded.
+    link = c.parent_consent(pt, kid2, c.notice()["version"])
+    assert link["status"] == "agreed"
+    adm.activate_consent(kid2)
+    assert c.parent_link(pt, kid2, "again").linked and c.account().student == "Mia"

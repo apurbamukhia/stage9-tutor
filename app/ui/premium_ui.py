@@ -22,7 +22,7 @@ from app.config import APP_VERSION
 from app.premium import rupees
 from app.premium.admin import AdminClient
 from app.premium.client import PremiumError
-from app.ui.widgets import button, card, hrow, info, label, run_responsive, warn
+from app.ui.widgets import ask, button, card, hrow, info, label, run_responsive, warn
 
 SETUP_STEPS = """
 <h3>Premium credits: one-time setup</h3>
@@ -51,7 +51,9 @@ secret <code>OPENROUTER_MGMT_KEY</code>, then run Deploy credits server again.</
 
 def _client(ctx) -> AdminClient:
     s = (ctx.settings.data.get("premium") or {})
-    return AdminClient(str(s.get("server") or ""), ctx.paths.root / "premium_admin.json", APP_VERSION)
+    from app.premium import canonical_server
+    # An old saved workers.dev address is the same server as api.edtonic.com (and no longer answers): use the new one.
+    return AdminClient(canonical_server(s.get("server")), ctx.paths.root / "premium_admin.json", APP_VERSION)
 
 
 class PremiumCard:
@@ -356,8 +358,9 @@ class LevelsDialog(QDialog):
 
 
 class AccountsDialog(QDialog):
-    COLS = ["Account", "Name / note", "Status", "Balance", "Topped up (UPI)", "Given by you", "Spent", "Messages",
-            "Last seen", "App"]
+    COLS = ["Account", "Name / note", "Status", "Child", "Parent (Google)", "Consent", "Computers", "Balance",
+            "Topped up (UPI)", "Given by you", "Spent", "Messages", "Last seen", "App"]
+    CONSENT = {"none": "Not given", "agreed": "Agreed, unpaid", "active": "Given", "withdrawn": "Taken back"}
 
     def __init__(self, parent, client: AdminClient):
         super().__init__(parent)
@@ -383,6 +386,9 @@ class AccountsDialog(QDialog):
         v.addWidget(self.table)
         v.addLayout(hrow(button("Refresh", None, self.load), None, button("History...", None, self._history),
                          button("Write name / note...", None, self._note), button("Pause / unpause", None, self._pause),
+                         button("Remove computers...", None, self._unlink, "Unlink every computer of the chosen child"),
+                         button("Switch consent on...", None, self._consent,
+                                "For a parent who has agreed but whose payment went through outside the app"),
                          button("Add credit...", "Primary", self._credit)))
         self.load()
 
@@ -412,11 +418,17 @@ class AccountsDialog(QDialog):
     def _fill(self):
         import datetime as dt
         q = self.find.text().strip().lower()
-        rows = [a for a in self.rows if not q or q in a["id"].lower() or q in (a.get("note") or "").lower()]
+        rows = [a for a in self.rows if not q or q in a["id"].lower() or q in (a.get("note") or "").lower()
+                or q in (a.get("student_name") or "").lower() or q in (a.get("parent_email") or "").lower()]
         self.table.setRowCount(len(rows))
         for r, a in enumerate(rows):
             seen = dt.datetime.fromtimestamp(a["last_seen"]).strftime("%d %b %Y %H:%M") if a.get("last_seen") else ""
-            vals = [a["id"], a.get("note") or "", "Paused" if a.get("blocked") else "Active", rupees(a["balance"]),
+            if a.get("withdrawn_at"):
+                consent = self.CONSENT["withdrawn"]
+            else:
+                consent = self.CONSENT.get(a.get("consent") or "", "Old computer, no parent" if not a.get("parent_email") else "Not given")
+            vals = [a["id"], a.get("note") or "", "Paused" if a.get("blocked") else "Active", a.get("student_name") or "",
+                    a.get("parent_email") or "", consent, str(a.get("computers") or 0), rupees(a["balance"]),
                     rupees(a.get("topups")), rupees(a.get("given")), rupees(a.get("spent")), str(a.get("messages", 0)),
                     seen, a.get("app_version") or ""]
             for c, val in enumerate(vals):
@@ -433,6 +445,42 @@ class AccountsDialog(QDialog):
             return None
         acc = self.table.item(r, 0).text()
         return next((a for a in self.rows if a["id"] == acc), {"id": acc})
+
+    def _unlink(self):
+        a = self._selected()
+        if not a:
+            return
+        if not a.get("computers"):
+            info(self, "Learners", f"{a['id']} has no linked computers.")
+            return
+        if not ask(self, "Remove computers", f"Unlink all {a['computers']} computer(s) of {a.get('student_name') or a['id']}? CamJr on "
+                   "them will ask for a parent's sign-in again.", yes="Remove them", no="Cancel"):
+            return
+        try:
+            n = run_responsive(self.client.unlink, a["id"], None, parent=self)
+        except PremiumError as exc:
+            warn(self, "Remove computers", str(exc))
+            return
+        info(self, "Remove computers", f"{n} computer(s) unlinked.")
+        self.load()
+
+    def _consent(self):
+        a = self._selected()
+        if not a:
+            return
+        if a.get("consent") != "agreed":
+            info(self, "Consent", "Consent can be switched on by hand only after the parent has agreed to the notice "
+                 "and before the payment has gone through.")
+            return
+        if not ask(self, "Switch consent on", f"The parent of {a.get('student_name') or a['id']} ({a.get('parent_email')}) agreed to the notice but "
+                   "the payment is not recorded. Switch consent on anyway?", yes="Switch on", no="Cancel"):
+            return
+        try:
+            run_responsive(self.client.activate_consent, a["id"], parent=self)
+        except PremiumError as exc:
+            warn(self, "Consent", str(exc))
+            return
+        self.load()
 
     def _credit(self):
         a = self._selected()
