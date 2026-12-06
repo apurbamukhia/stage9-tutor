@@ -363,9 +363,8 @@ def test_no_old_names_left_in_the_user_facing_code():
     """The old product name and the owner's personal name must not appear in the repository (the rename's rule)."""
     bad = re.compile(r"kagay|apurba|mukhia|Kagay Jr", re.I)
     allowed_files = {"tests/test_rename_release.py"}          # these tests have to spell the old addresses
-    # Two lines must still hold an old name: the installer deletes the old Start menu entries by their old names, and
-    # GITHUB_REPO is the repository's address until the owner renames it on GitHub (then it is changed - redirects work meanwhile).
-    allowed_lines = ('#define PrevName "Kagay Jr', 'GITHUB_REPO = "apurbamukhia/stage9-tutor"')
+    # Two lines must still hold an old name: the installer deletes the old Start menu entries by their old names.
+    allowed_lines = ('#define PrevName "Kagay Jr',)
     hits = []
     for p in ROOT.rglob("*"):
         if not p.is_file() or ".git" in p.parts or "node_modules" in p.parts or p.suffix in (".png", ".ico", ".woff2", ".lock"):

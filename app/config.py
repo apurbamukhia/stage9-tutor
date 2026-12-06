@@ -20,7 +20,7 @@ APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
 APP_VERSION = "0.16.9"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
-GITHUB_REPO = "apurbamukhia/stage9-tutor"
+GITHUB_REPO = "edtonic-app/camjr"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
