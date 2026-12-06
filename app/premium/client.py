@@ -320,6 +320,14 @@ class PremiumClient:
         return Reply(str(d.get("reply") or ""), int(d.get("charge_paise") or 0), int(d.get("balance_paise") or 0),
                      d.get("finish"))
 
+    def lesson(self, body: dict, max_tokens: int | None = None) -> Reply:
+        """0.18.0: one message of a lesson. The server builds the teaching brief from the published lesson; this
+        computer only says which lesson (objective codes, session type, plan), what the student's own records say
+        about those objectives (body["snapshot"]) and the chat so far."""
+        d = self._authed("POST", "/v1/lesson", {**body, **({"max_tokens": int(max_tokens)} if max_tokens else {})})
+        return Reply(str(d.get("reply") or ""), int(d.get("charge_paise") or 0), int(d.get("balance_paise") or 0),
+                     d.get("finish"))
+
 
 def client_for(ctx) -> PremiumClient:
     """The client for this app: server from Settings, connection file in the data folder."""

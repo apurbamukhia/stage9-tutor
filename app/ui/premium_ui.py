@@ -81,6 +81,7 @@ class PremiumCard:
         lay.addLayout(hrow(button("Tutor models and multiplier...", "Primary", self._levels),
                            button("Learners and credit...", "Primary", self._accounts),
                            button("OpenRouter vs learners...", "Primary", self._money), None))
+        lay.addLayout(hrow(button("Lessons on the server...", "Primary", self._lessons), None))
 
     def refresh(self):
         from app.core import content
@@ -179,6 +180,153 @@ class PremiumCard:
 
     def _money(self):
         MoneyDialog(self.page, _client(self.ctx)).exec()
+
+    def _lessons(self):
+        LessonsDialog(self.page, self.ctx, _client(self.ctx)).exec()
+
+
+class LessonsDialog(QDialog):
+    """0.18.0: the lessons the credits server teaches from. Drive stays the master; this sends a copy of the lesson
+    content (text only) and the tutor charter to the server. Nothing here touches a learner's computer."""
+
+    def __init__(self, parent, ctx, client: AdminClient):
+        super().__init__(parent)
+        self.ctx, self.client = ctx, client
+        self.setWindowTitle("Lessons on the server")
+        self.resize(640, 460)
+        v = QVBoxLayout(self)
+        intro = label("The tutor in CamJr is taught by the credits server. <b>Publish to server</b> sends it the tutor "
+                      "charter (your teaching rules, kept in the Drive master folder as <code>charter.json</code>) and "
+                      "the text of each objective's example questions, mark schemes and book pages. Original files, "
+                      "page texts and student records are never sent.")
+        intro.setWordWrap(True)
+        v.addWidget(intro)
+        self.state = QTextBrowser()
+        self.state.setOpenLinks(False)
+        v.addWidget(self.state, 1)
+        v.addLayout(hrow(button("Create the charter", None, self._create, "Writes charter.json in the master folder, once, "
+                                "from the wording built into this version. Never overwrites your file."),
+                         button("Publish to server", "Primary", self._publish),
+                         button("Preview a lesson brief...", None, self._preview), None))
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self.refresh()
+
+    def _folder(self) -> str:
+        from app.core import content
+        return content.config(self.ctx.settings).get("folder") or ""
+
+    def refresh(self):
+        from app.core import charter, content
+        lines = []
+        folder = self._folder()
+        problem = content.folder_problem(folder)
+        if problem:
+            lines.append(f"<p><b>Master folder:</b> {problem}</p>")
+        else:
+            try:
+                charter.load(folder)
+                lines.append(f"<p><b>Charter:</b> <code>{charter.charter_path(folder)}</code> - complete.</p>")
+            except charter.CharterError as exc:
+                lines.append(f"<p><b>Charter:</b> {exc}</p>")
+        try:
+            st = run_responsive(self.client.lessons_status, busy_text="Asking the server...", parent=self)
+            pub = st.get("published")
+            if not st.get("ready"):
+                lines.append("<p><b>Server:</b> lessons are not set up yet. Run <i>Deploy credits server</i> in GitHub Actions "
+                             "once more (it creates the lessons database).</p>")
+            elif not pub:
+                lines.append("<p><b>Server:</b> nothing published yet.</p>")
+            else:
+                from datetime import datetime
+                when = datetime.fromtimestamp(int(pub["published_at"])).strftime("%d %b %Y %H:%M")
+                c = pub.get("counts") or {}
+                lines.append(f"<p><b>Server:</b> lesson set <b>v{pub['version']}</b> published {when}: {pub['objectives']} objectives, "
+                             f"{c.get('examples', '?')} example questions, {c.get('scope_items', '?')} book pages "
+                             f"(wording {pub.get('template_version') or '-'}).</p>")
+            lines.append(f"<p><b>Pictures store (R2):</b> {'ready' if st.get('pictures_store') else 'not switched on (not needed until pictures reach the tutor)'}.</p>")
+        except PremiumError as exc:
+            lines.append(f"<p><b>Server:</b> {exc}</p>")
+        mine = ((self.ctx.settings.data.get("premium") or {}).get("lessons") or {})
+        if mine.get("fingerprint") and mine["fingerprint"] != content.fingerprint(self.ctx.db):
+            lines.append("<p><b>The repository changed since you last published to the server.</b> Publish again to send the changes.</p>")
+        self.state.setHtml("".join(lines))
+
+    def _create(self):
+        from app.core import charter
+        try:
+            p = charter.create_file(self._folder())
+        except charter.CharterError as exc:
+            warn(self, "Tutor charter", str(exc))
+            return
+        info(self, "Tutor charter", f"Created {p}.\n\nThis file is yours to edit; the app never overwrites it. Keep it in the "
+             "private Drive folder, not in the repository.")
+        self.refresh()
+
+    def _publish(self):
+        from app.core import charter, content, lesson_export
+        try:
+            ch = charter.load(self._folder())
+        except charter.CharterError as exc:
+            warn(self, "Publish to server", str(exc))
+            return
+        from PySide6.QtWidgets import QApplication
+        QApplication.setOverrideCursor(Qt.BusyCursor)
+        try:
+            exp = lesson_export.build_export(self.ctx.db, self.ctx.settings)
+        finally:
+            QApplication.restoreOverrideCursor()
+        c = exp["counts"]
+        gaps = len(c["without_examples"])
+        msg = (f"Send {c['objectives']} objectives to the server?\n\n{c['examples']} example questions ({c['mark_scheme_rows']} "
+               f"mark-scheme rows), {c['scope_items']} book pages, {c['excerpts']} other excerpts.")
+        if gaps:
+            msg += f"\n\n{gaps} objectives have no example question yet (the tutor then writes its own in the Checkpoint style)."
+        if c["questions_without_mark_scheme"]:
+            msg += f"\n{c['questions_without_mark_scheme']} example questions have no mark scheme."
+        msg += "\n\nThe new set only goes live when it has all arrived."
+        if not ask(self, "Publish to server", msg, "Publish", "Cancel"):
+            return
+        try:
+            done = run_responsive(self.client.publish_lessons, ch, exp["objectives"], lesson_export.short_counts(c),
+                                  busy_text="Publishing to the server...", parent=self, with_progress=True)
+        except PremiumError as exc:
+            warn(self, "Publish to server", f"Nothing was changed on the server. {exc}")
+            return
+        prem = dict(self.ctx.settings.data.get("premium") or {})
+        prem["lessons"] = {"version": done["version"], "fingerprint": content.fingerprint(self.ctx.db)}
+        self.ctx.settings.data["premium"] = prem
+        self.ctx.settings.save()
+        info(self, "Publish to server", f"Done. Lesson set v{done['version']} is live: {done['objectives']} objectives.")
+        self.refresh()
+
+    def _preview(self):
+        code, ok = QInputDialog.getText(self, "Preview a lesson brief", "Objective code (for example the first one in the list):")
+        if not ok or not code.strip():
+            return
+        from app.core import curriculum
+        o = curriculum.objective(self.ctx.db, lo_code=code.strip())
+        if not o:
+            warn(self, "Preview", f"There is no objective {code.strip()} in this library.")
+            return
+        body = {"subject": o["subject_code"], "lo_codes": [o["lo_code"]], "session_type": "tutoring", "session_ref": "PREVIEW"}
+        try:
+            r = run_responsive(self.client.lessons_preview, body, busy_text="Building the brief on the server...", parent=self)
+        except PremiumError as exc:
+            warn(self, "Preview", str(exc))
+            return
+        d = QDialog(self)
+        d.setWindowTitle(f"Brief for {o['lo_code']} - {r['chars']:,} characters, {r['examples']} examples, {r['scope']} book pages")
+        d.resize(820, 620)
+        lay = QVBoxLayout(d)
+        t = QTextBrowser()
+        t.setPlainText(r["text"])
+        lay.addWidget(t)
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        bb.rejected.connect(d.reject)
+        lay.addWidget(bb)
+        d.exec()
 
 
 # Owner's table, 5 Dec 2026 (model IDs checked on OpenRouter that day). Capability first, with a clear step up

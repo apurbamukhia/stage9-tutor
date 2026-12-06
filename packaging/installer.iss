@@ -31,7 +31,7 @@
   #define AppGuidPlain "6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21"
   #define AppGuid "{{6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21}"
 #endif
-#define AppVersion "0.17.0"
+#define AppVersion "0.18.0"
 #define AppExe AppKey + ".exe"
 
 [Setup]

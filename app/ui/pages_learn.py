@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
 from app.config import PROVIDERS, SUBJECT_NAMES, SUBJECTS
 from app.core import chapters, curriculum, demo, pathway, planner, repository, scoring, sessions
 from app.core.prompts import ENGLISH_SPEC_DEFAULT, SESSION_TYPES, default_plan
+from app.premium.lesson import LESSON_PROVIDER, lesson_mode
 from app.ui import theme
 from app.ui.guided_form import GuidedReportDialog
 from app.ui.widgets import (AppContext, ChoiceCard, Page, ProgressRing, SegmentBar, SlideArea, Table, empty_state,
@@ -589,19 +590,23 @@ class ObjectiveDialog(QDialog):
 
 # ================================================================= SESSION
 STEPS = ["1  Choose", "2  Plan", "3  Prompt", "4  Report", "5  Summary"]
+STEPS_LESSON = ["1  Choose", "2  Plan", "3  Lesson", "4  Check", "5  Summary"]      # 0.18.0: the tutor is inside CamJr
+LESSON_PAGE = 5                                                                    # stack index of the lesson screen
 
 
 class SessionPage(Page):
     def __init__(self, ctx: AppContext):
-        super().__init__(ctx, "Session", "Choose what to learn, work with your AI tutor, then paste the report back here.",
+        super().__init__(ctx, "Session", ("Choose what to learn, then work through it with your tutor." if lesson_mode() else
+                                          "Choose what to learn, work with your AI tutor, then paste the report back here."),
                          scroll=True)
+        self.lessons = lesson_mode()
         self.session_id: int | None = None
         self.recs: list[dict] = []
         self.build: object = None
         self.excluded: set[str] = set()
         self.steps = QHBoxLayout()
         self.step_labels = []
-        for s in STEPS:
+        for s in (STEPS_LESSON if self.lessons else STEPS):
             lab = QLabel(s)
             lab.setObjectName("Muted")
             self.step_labels.append(lab)
@@ -616,6 +621,11 @@ class SessionPage(Page):
         self._build_prompt()
         self._build_report()
         self._build_summary()
+        if self.lessons:                       # 0.18.0: the lesson screen is the 6th stacked page (index LESSON_PAGE)
+            from app.ui.lesson_ui import LessonPanel
+            self.lesson = LessonPanel(self)
+            self.lesson.finished.connect(self._lesson_finished)
+            self.stack.addWidget(self.lesson)
         self.autosave = QTimer(self)
         self.autosave.setInterval(4000)
         self.autosave.timeout.connect(self._autosave)
@@ -625,9 +635,10 @@ class SessionPage(Page):
     # ----------------------------------------------------------- navigation
     def go(self, i: int):
         self.stack.setCurrentIndex(i)
+        shown = 2 if i == LESSON_PAGE else i            # the lesson screen is step 3
         for n, lab in enumerate(self.step_labels):
-            lab.setStyleSheet("font-weight:700;" if n == i else "")
-            lab.setObjectName("H2" if n == i else "Muted")
+            lab.setStyleSheet("font-weight:700;" if n == shown else "")
+            lab.setObjectName("H2" if n == shown else "Muted")
             lab.style().unpolish(lab)
             lab.style().polish(lab)
 
@@ -708,6 +719,8 @@ class SessionPage(Page):
         form.addRow("Objective", self.lo_combo)
         form.addRow("Session type", self.type_combo)
         form.addRow("AI tutor", self.provider)
+        if lesson_mode():
+            form.setRowVisible(self.provider, False)       # CamJr's own tutor: nothing to choose
         form.addRow("Reason for change", self.skip_reason)
         lay.addLayout(form)
         self.gap_box = QVBoxLayout()
@@ -1001,7 +1014,8 @@ class SessionPage(Page):
         spec = dict(ENGLISH_SPEC_DEFAULT) if subject == "ENG" else None
         reason = rec["reason"] if rec else "Chosen by the student."
         try:
-            self.session_id = sessions.create_session(db, subject, stype, [lo_id], self.provider.currentData(), plan,
+            self.session_id = sessions.create_session(db, subject, stype, [lo_id],
+                                                      LESSON_PROVIDER if self.lessons else self.provider.currentData(), plan,
                                                       spec, reason, recommended=bool(top and top["lo_id"] == lo_id))
             pathway.record_choice(db, curriculum.get_student(db)["student_id"], subject, top, lo_id,
                                   self.skip_reason.text().strip() or "No reason given")
@@ -1107,8 +1121,28 @@ class SessionPage(Page):
     def _to_prompt(self):
         spec = {k: e.text() for k, e in self.eng_fields.items()} if self.eng_box.isVisible() else None
         sessions.update_plan(self.ctx.db, self.session_id, self.plan, spec)
+        if self.lessons:
+            self._open_lesson()
+            return
         self._regen()
         self.go(2)
+
+    # ---------------------------------------------------------- 0.18.0: the lesson screen (CamJr, paid)
+    def _open_lesson(self):
+        sessions.mark_started(self.ctx.db, self.session_id)
+        self.go(LESSON_PAGE)
+        self.lesson.open(self.session_id)
+        self.ctx.notify("session")
+
+    def _lesson_finished(self, res):
+        """The tutor wrote the report and the app's checker has answered: summary when accepted, otherwise the report
+        step shows what needs fixing (and the provisional route once the retries are used up)."""
+        draft = sessions.get_draft(self.ctx.db, self.session_id)        # an accepted report clears its draft
+        self.report_text.setPlainText((draft or {}).get("report_text") or "")
+        self._handle(res)
+        if not res.accepted and not res.already:
+            self._prep_report()
+            self.go(3)
 
     # ------------------------------------------------------------- step 3
     def _build_prompt(self):
@@ -1503,6 +1537,12 @@ class SessionPage(Page):
         self.subj.setCurrentIndex(max(0, self.subj.findData(s["subject_code"])))
         self.subj.blockSignals(False)
         self._fill_plan()
+        if self.lessons:
+            if sessions.get_draft(self.ctx.db, session_id) and s["status"] != "prepared":
+                self._open_lesson()
+            else:
+                self.go(1)
+            return
         p = sessions.latest_prompt(self.ctx.db, session_id)
         if not p:
             self.go(1)

@@ -88,3 +88,35 @@ Add any of these repository secrets, then run **Deploy credits server** again. E
 | `OPENROUTER_MGMT_KEY` | Studio > OpenRouter vs learners shows the OpenRouter credit left and roughly when it runs out. An OpenRouter *management* key (not the normal API key). |
 
 Then in CamJr Studio > Settings > Premium tutor > Tutor models and multiplier, tick *Learners can top up*.
+
+## Lessons (0.18.0): the tutor's brief is built on the server
+
+The learner's app does **not** hold the teaching rules or the question and mark-scheme content. It sends the server
+only *which lesson* (subject, objective code, session type, plan), the student's own records for that objective and
+its direct prerequisites, and the chat. The server builds the brief (`src/brief.js`), puts the safety prompt in
+front, and asks the model (`POST /v1/lesson`, charged exactly like `/v1/chat`).
+
+- **Second database.** *Deploy credits server* creates a separate D1 database `camjr-lessons` (binding `LESSONS`,
+  tables in `lessons_schema.sql`). It holds no student data. Run the workflow again after updating the repository
+  and it is created and filled in for you.
+- **What is in it.** The tutor *charter* (the teaching wording, kept by the owner as `charter.json` in the Drive
+  master folder) and, per objective, the lesson content text. CamJr Studio sends both: *Settings > Premium tutor >
+  Lessons on the server... > Publish to server*. A publish is staged under a new version and becomes live only when
+  every part has arrived, so a failed upload changes nothing. *Preview a lesson brief* shows exactly what the server
+  would send the model for an objective.
+- **Free-plan limits.** D1 free: 5 GB in total, 500 MB per database, 5 million row reads a day. A lesson message reads
+  one objective (a few rows, cached per Worker instance). Workers free: 100,000 requests a day. The free plan *stops*
+  at its limits rather than billing; move to Workers Paid ($5 a month) once real students pay.
+
+### Pictures (R2) - prepared, not switched on
+
+Nothing sends pictures to the tutor yet (item 3), so no R2 bucket is needed now. When you want it:
+
+1. Cloudflare dashboard > *R2 object storage* > turn it on (Cloudflare may ask for a payment method even for the free
+   allowance of 10 GB-month; this is the one step to check when you get there).
+2. Create a bucket called `camjr-pictures`.
+3. Add *Account · Workers R2 Storage · Edit* to your Cloudflare API token (the GitHub secret `CLOUDFLARE_API_TOKEN`).
+4. In `wrangler.toml` remove the `#` marks from the `[[r2_buckets]]` block and run *Deploy credits server* again.
+
+`GET /v1/health` then shows `"pictures": true`, and the Studio's *Lessons on the server* screen says the store is ready.
+Until then `PUT /v1/admin/lessons/image` answers `no_pictures_store` and everything else works.

@@ -21,6 +21,8 @@
 // Optional (0.16.8): OPENROUTER_MGMT_KEY (lets the Studio see the OpenRouter balance left),
 // RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET (learners top up with UPI), RAZORPAY_WEBHOOK_SECRET (instant confirmation).
 
+import { BriefError, buildBrief, charterProblem, cleanRequest, lessonProblem } from './brief.js';
+
 const DEFAULTS = {
   margin: 2.5,             // learners pay OpenRouter's cost x this (owner, 5 Dec 2026: 2.5; changed in the Studio any time)
   inr_per_usd: 90,         // the owner keeps this near the real rate
@@ -440,9 +442,9 @@ async function razorpayWebhook(request, env) {
 }
 
 // ------------------------------------------------------------------ the tutor
-function checkMessages(messages, level) {
-  if (!Array.isArray(messages) || messages.length < 1 || messages.length > 60) {
-    throw new HttpError(400, 'bad_messages', 'Send 1 to 60 messages.');
+function checkMessages(messages, level, most = 60) {
+  if (!Array.isArray(messages) || messages.length < 1 || messages.length > most) {
+    throw new HttpError(400, 'bad_messages', `Send 1 to ${most} messages.`);
   }
   let pictures = 0;
   for (const m of messages) {
@@ -470,7 +472,7 @@ function chargeFor(costUsd, settings) {
   return settings.test_price_paise;
 }
 
-async function chat(request, env) {
+async function chat(request, env, lessonHook = null) {
   const acc = await accountFromRequest(request, env);
   const body = await readJson(request);
   const settings = await loadSettings(env.DB);
@@ -479,8 +481,14 @@ async function chat(request, env) {
   if (!SUBJECTS.includes(body.subject)) throw new HttpError(400, 'bad_subject', 'Say which subject this is (MATH, ENG or SCI).');
   const model = modelFor(level, body.subject);
   if (!model) throw new HttpError(503, 'level_not_ready', `${level.name} is not set up for this subject yet.`);
-  checkMessages(body.messages, level);
+  checkMessages(body.messages, level, lessonHook ? 200 : 60);   // a lesson is a long conversation
   await requireActive(env.DB, acc);
+  // 0.18.0: a lesson message. The server builds the teaching brief; the app can only choose a published lesson.
+  let brief = '';
+  if (lessonHook) {
+    if (body.messages.some((m) => m.role === 'system')) throw new HttpError(400, 'bad_messages', 'Only the server sets the lesson instructions.');
+    brief = await lessonHook(body);
+  }
 
   const t = now();
   const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM ledger WHERE account_id = ? AND kind = 'chat' AND at > ?")
@@ -519,7 +527,7 @@ async function chat(request, env) {
       },
       body: JSON.stringify({
         model,
-        messages: [{ role: 'system', content: SAFETY_PROMPT }, ...body.messages],
+        messages: [{ role: 'system', content: brief ? `${SAFETY_PROMPT}\n\n${brief}` : SAFETY_PROMPT }, ...body.messages],
         max_tokens: maxTokens,
         reasoning: level.thinking === 'off' ? { enabled: false } : { effort: level.thinking, exclude: true },
         user: acc.id,
@@ -559,6 +567,164 @@ async function chat(request, env) {
     charge_paise: charge,
     balance_paise: after.balance,
   });
+}
+
+// ------------------------------------------------------------------ lessons (0.18.0)
+// A second D1 database (binding LESSONS), separate from the accounts. The Studio publishes into it ("Publish to
+// server"); the files are chunked so no single value is large. Pictures (R2, binding IMAGES) are optional.
+const CHUNK = 25000;
+const lessonCache = new Map();          // `${version}:${kind}:${name}` -> parsed JSON (per Worker instance)
+
+function needLessons(env) {
+  if (!env.LESSONS) throw new HttpError(503, 'lessons_not_set_up', 'Lessons are not set up on the server yet. Run "Deploy credits server" again.');
+  return env.LESSONS;
+}
+
+async function lessonMeta(db) {
+  return db.prepare('SELECT version, published_at, objectives, template_version, counts FROM lesson_meta WHERE id = 1').first();
+}
+
+async function putBlob(db, version, kind, name, value) {
+  const text = JSON.stringify(value);
+  const stmts = [db.prepare('DELETE FROM lesson_blob WHERE version = ? AND kind = ? AND name = ?').bind(version, kind, name)];
+  for (let i = 0, n = 0; i < text.length || n === 0; i += CHUNK, n += 1) {
+    stmts.push(db.prepare('INSERT INTO lesson_blob (version, kind, name, seq, part) VALUES (?, ?, ?, ?, ?)')
+      .bind(version, kind, name, n, text.slice(i, i + CHUNK)));
+  }
+  await db.batch(stmts);
+}
+
+async function getBlob(db, version, kind, name) {
+  const key = `${version}:${kind}:${name}`;
+  if (lessonCache.has(key)) return lessonCache.get(key);
+  const rows = await db.prepare('SELECT part FROM lesson_blob WHERE version = ? AND kind = ? AND name = ? ORDER BY seq')
+    .bind(version, kind, name).all();
+  if (!rows.results.length) return null;
+  const value = JSON.parse(rows.results.map((r) => r.part).join(''));
+  if (lessonCache.size > 200) lessonCache.clear();
+  lessonCache.set(key, value);
+  return value;
+}
+
+async function loadLesson(env, codes) {
+  const db = needLessons(env);
+  const meta = await lessonMeta(db);
+  if (!meta) throw new HttpError(503, 'lessons_empty', 'No lessons have been published to the server yet.');
+  const charter = await getBlob(db, meta.version, 'charter', 'charter');
+  if (!charter) throw new HttpError(503, 'lessons_empty', 'The lesson wording has not been published yet.');
+  const lessons = {};
+  for (const c of codes) lessons[c] = await getBlob(db, meta.version, 'objective', c);
+  return { meta, charter, lessons };
+}
+
+function briefFailure(e) {
+  if (e instanceof BriefError) return new HttpError(e.code === 'lesson_missing' ? 404 : 400, e.code, e.message);
+  return e;
+}
+
+/** What the lesson route gives chat(): builds the brief for the lesson this message belongs to. */
+function lessonHook(env) {
+  return async (body) => {
+    try {
+      const codes = Array.isArray(body.lo_codes) ? body.lo_codes.slice(0, 3).map(String) : [];
+      const { charter, lessons } = await loadLesson(env, codes);
+      return buildBrief(charter, lessons, cleanRequest(body, charter)).text;
+    } catch (e) { throw briefFailure(e); }
+  };
+}
+
+async function lessonChat(request, env) {
+  needLessons(env);
+  return chat(request, env, lessonHook(env));
+}
+
+async function lessonAdmin(request, env, path) {
+  const db = env.LESSONS;
+  const m = request.method;
+  if (path === '/v1/admin/lessons' && m === 'GET') {
+    const meta = db ? await lessonMeta(db) : null;
+    return reply({ ready: !!db, pictures_store: !!env.IMAGES, published: meta ? {
+      version: meta.version, published_at: meta.published_at, objectives: meta.objectives,
+      template_version: meta.template_version, counts: JSON.parse(meta.counts || '{}') } : null });
+  }
+  needLessons(env);
+  if (path === '/v1/admin/lessons/begin' && m === 'POST') {
+    await db.prepare('DELETE FROM lesson_staging WHERE started_at < ?').bind(now() - 86400).run();
+    const a = await db.prepare('SELECT COALESCE(MAX(version), 0) AS v FROM lesson_meta').first();
+    const b = await db.prepare('SELECT COALESCE(MAX(version), 0) AS v FROM lesson_staging').first();
+    const version = Math.max(a.v, b.v) + 1;
+    await db.prepare('INSERT INTO lesson_staging (version, started_at) VALUES (?, ?)').bind(version, now()).run();
+    return reply({ version });
+  }
+  const staged = async (v) => {
+    const row = Number.isInteger(v) ? await db.prepare('SELECT version FROM lesson_staging WHERE version = ?').bind(v).first() : null;
+    if (!row) throw new HttpError(409, 'not_started', 'Start a new publish first.');
+    return v;
+  };
+  if (path === '/v1/admin/lessons/charter' && m === 'PUT') {
+    const body = await readJson(request);
+    const version = await staged(body.version);
+    const problem = charterProblem(body.charter);
+    if (problem) throw new HttpError(400, 'bad_charter', problem);
+    await putBlob(db, version, 'charter', 'charter', body.charter);
+    return reply({ ok: true });
+  }
+  if (path === '/v1/admin/lessons/objectives' && m === 'POST') {
+    const body = await readJson(request);
+    const version = await staged(body.version);
+    const list = Array.isArray(body.objectives) ? body.objectives : [];
+    if (!list.length || list.length > 25) throw new HttpError(400, 'bad_objectives', 'Send 1 to 25 objectives at a time.');
+    for (const o of list) {
+      const problem = lessonProblem(o);
+      if (problem) throw new HttpError(400, 'bad_objectives', problem);
+    }
+    for (const o of list) {
+      await putBlob(db, version, 'objective', o.lo_code, o);
+      await db.prepare('INSERT OR REPLACE INTO lesson_index (version, lo_code, subject) VALUES (?, ?, ?)').bind(version, o.lo_code, o.subject).run();
+    }
+    return reply({ ok: true, stored: list.length });
+  }
+  if (path === '/v1/admin/lessons/commit' && m === 'POST') {
+    const body = await readJson(request);
+    const version = await staged(body.version);
+    const ch = await db.prepare("SELECT 1 AS x FROM lesson_blob WHERE version = ? AND kind = 'charter'").bind(version).first();
+    if (!ch) throw new HttpError(409, 'no_charter', 'The lesson wording (charter) was not uploaded.');
+    const n = (await db.prepare('SELECT COUNT(*) AS n FROM lesson_index WHERE version = ?').bind(version).first()).n;
+    if (n < 1) throw new HttpError(409, 'no_objectives', 'No objectives were uploaded.');
+    if (Number.isInteger(body.expect) && body.expect !== n) throw new HttpError(409, 'count_mismatch', `The server holds ${n} objectives, the Studio sent ${body.expect}. Nothing was switched.`);
+    const charter = await getBlob(db, version, 'charter', 'charter');
+    await db.batch([
+      db.prepare(`INSERT INTO lesson_meta (id, version, published_at, objectives, template_version, counts) VALUES (1, ?1, ?2, ?3, ?4, ?5)
+        ON CONFLICT(id) DO UPDATE SET version = ?1, published_at = ?2, objectives = ?3, template_version = ?4, counts = ?5`)
+        .bind(version, now(), n, String(charter.template_version || ''), JSON.stringify(body.counts && typeof body.counts === 'object' ? body.counts : {})),
+      db.prepare('DELETE FROM lesson_blob WHERE version != ?').bind(version),
+      db.prepare('DELETE FROM lesson_index WHERE version != ?').bind(version),
+      db.prepare('DELETE FROM lesson_staging WHERE version <= ?').bind(version),
+    ]);
+    lessonCache.clear();
+    return reply({ ok: true, version, objectives: n });
+  }
+  if (path === '/v1/admin/lessons/preview' && m === 'POST') {
+    // Builds one brief exactly as a learner's message would, so the owner can read it. Charges nothing.
+    const body = await readJson(request);
+    try {
+      const codes = Array.isArray(body.lo_codes) ? body.lo_codes.slice(0, 3).map(String) : [];
+      const { meta, charter, lessons } = await loadLesson(env, codes);
+      const built = buildBrief(charter, lessons, cleanRequest(body, charter));
+      return reply({ version: meta.version, chars: built.chars, examples: built.examples, scope: built.scope,
+        omitted: built.omitted, template_version: built.template_version, text: built.text });
+    } catch (e) { throw briefFailure(e); }
+  }
+  if (path === '/v1/admin/lessons/image' && m === 'PUT') {
+    if (!env.IMAGES) throw new HttpError(503, 'no_pictures_store', 'Pictures are not set up on the server yet (no R2 bucket).');
+    const name = new URL(request.url).searchParams.get('name') || '';
+    if (!/^[A-Za-z0-9._-]{1,120}$/.test(name)) throw new HttpError(400, 'bad_name', 'Bad picture name.');
+    const bytes = await request.arrayBuffer();
+    if (bytes.byteLength < 1 || bytes.byteLength > 8 * 1024 * 1024) throw new HttpError(400, 'bad_picture', 'A picture must be 1 byte to 8 MB.');
+    await env.IMAGES.put(`lesson/${name}`, bytes, { httpMetadata: { contentType: request.headers.get('content-type') || 'image/png' } });
+    return reply({ ok: true, name, bytes: bytes.byteLength });
+  }
+  throw new HttpError(404, 'not_found', 'Unknown admin request.');
 }
 
 // ------------------------------------------------------------------ parents: Google sign-in, children, consent (0.17.0)
@@ -969,6 +1135,7 @@ function requireAdmin(request, env) {
 async function admin(request, env, path) {
   requireAdmin(request, env);
   const db = env.DB;
+  if (path === '/v1/admin/lessons' || path.startsWith('/v1/admin/lessons/')) return await lessonAdmin(request, env, path);
   if (path === '/v1/admin/settings' && request.method === 'GET') return reply(await loadSettings(db));
   if (path === '/v1/admin/settings' && request.method === 'PUT') {
     const s = { ...DEFAULTS, ...(await readJson(request)) };
@@ -1095,9 +1262,9 @@ export default {
     try {
       if (!env.TOKEN_SECRET || env.TOKEN_SECRET.length < 32) return fail(503, 'not_set_up', 'TOKEN_SECRET is not set on the server.');
       if (path === '/' || path === '/v1/health') {
-        return reply({ ok: true, service: 'stage9-credits', version: 4, subjects: SUBJECTS,
+        return reply({ ok: true, service: 'stage9-credits', version: 5, subjects: SUBJECTS,
           features: { topup: razorpayReady(env), webhook: !!env.RAZORPAY_WEBHOOK_SECRET, openrouter_balance: !!env.OPENROUTER_MGMT_KEY,
-            google: googleReady(env) } });
+            google: googleReady(env), lessons: !!env.LESSONS, pictures: !!env.IMAGES } });
       }
       if (path === '/v1/razorpay/webhook' && request.method === 'POST') return await razorpayWebhook(request, env);
       if (path === '/v1/hello' && request.method === 'POST') return await hello(request, env);
@@ -1109,6 +1276,7 @@ export default {
       if (path.startsWith('/v1/parent/')) return await parentRoutes(request, env, path);
       if (path === '/v1/me' && request.method === 'GET') return await me(request, env);
       if (path === '/v1/chat' && request.method === 'POST') return await chat(request, env);
+      if (path === '/v1/lesson' && request.method === 'POST') return await lessonChat(request, env);
       if (path === '/v1/topup' && request.method === 'POST') return await topupCreate(request, env);
       if (path.startsWith('/v1/topup/') && request.method === 'GET') return await topupStatus(request, env, decodeURIComponent(path.slice(10)));
       if (path.startsWith('/v1/admin/')) return await admin(request, env, path);

@@ -69,6 +69,18 @@ jobs:
           sed -i "s/REPLACE-WITH-YOUR-DATABASE-ID/$id/" wrangler.toml
           npx wrangler d1 execute stage9-credits --remote --file=schema.sql
 
+      # 0.18.0: the lessons database (separate from the accounts). Created once; its tables are only added when missing.
+      - name: Create the lessons database if it is missing
+        run: |
+          lid=$(npx wrangler d1 list --json | jq -r '.[] | select(.name=="camjr-lessons") | .uuid')
+          if [ -z "$lid" ]; then
+            npx wrangler d1 create camjr-lessons
+            lid=$(npx wrangler d1 list --json | jq -r '.[] | select(.name=="camjr-lessons") | .uuid')
+          fi
+          [ -n "$lid" ] || { echo "::error::Could not create or find the lessons database"; exit 1; }
+          sed -i "s/REPLACE-WITH-LESSONS-DATABASE-ID/$lid/" wrangler.toml
+          npx wrangler d1 execute camjr-lessons --remote --file=lessons_schema.sql
+
       - name: Deploy
         run: npx wrangler deploy | tee deploy.log
 

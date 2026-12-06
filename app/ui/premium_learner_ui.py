@@ -38,8 +38,9 @@ class LearnerPremiumCard:
         self.page = page
         self.ctx = page.ctx
         self.frame, lay = card("Premium tutor")
-        lay.addWidget(label("The tutor inside the app, paid with credits. Copy-paste with your own AI stays free.",
-                            "Small"))
+        from app.premium.lesson import lesson_mode
+        lay.addWidget(label("The tutor inside the app, paid with credits." if lesson_mode() else
+                            "The tutor inside the app, paid with credits. Copy-paste with your own AI stays free.", "Small"))
         self.state = label("")
         self.state.setWordWrap(True)
         lay.addWidget(self.state)
@@ -77,6 +78,7 @@ class LearnerPremiumCard:
         self.refresh()
 
     def check(self):
+        from app.premium.lesson import lesson_mode
         c = client_for(self.ctx)
         try:
             a = run_responsive(c.account, busy_text="Checking credits...", parent=self.page)
@@ -96,7 +98,8 @@ class LearnerPremiumCard:
                                "the Premium tutor is on.")
         else:
             self.state.setText(f"Linked to <b>{who}</b>. Balance <b>{rupees(a.balance_paise)}</b> - "
-                               "no credit yet, so the free copy-paste tutor is used.")
+                               "no credit yet." + (" Add credit to start a lesson." if lesson_mode() else
+                                                    " The free copy-paste tutor is used."))
         self.levels.setText(levels_text(a.levels))
         self.account = a
         self.topup_btn.setVisible(a.topup.enabled and not a.blocked)
