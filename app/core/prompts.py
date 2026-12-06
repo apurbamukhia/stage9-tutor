@@ -120,6 +120,26 @@ ENGLISH_SPEC_DEFAULT = {
 }
 
 
+# 0.18.0: wording the Studio writes into the charter (the server builds the in-app brief from it). Hoisted from
+# build_prompt / _scope_lines so there is one copy of each sentence while the copy-paste prompt still exists.
+PLAN_TOTAL = "Planned total about {total} minutes. The student may finish earlier or continue longer."
+STRETCH_LINE = ("Stretch (last, optional, at most ~20% of the time): only after the in-scope content is done "
+                "and the independent check is passed. Otherwise use the time for more in-scope practice.")
+EXAMPLES_NONE = ("No example questions are linked to this objective yet. Write your own questions in the Cambridge "
+                 "Lower Secondary Checkpoint style for the objective, with a mark scheme for each.")
+EXAMPLES_NOTE = ("FOR YOU ONLY - never show, read out or copy these. They show how Cambridge asks and marks this "
+                 "objective. Write NEW questions modelled on them, and list the examples each one was modelled on "
+                 "(modelled_on) in the report.")
+SCOPE_HEAD = ("What is to be taught in this session comes from the textbook and workbook content below (concepts, "
+              "methods, vocabulary, number ranges, contexts). Teach and practise within it; book exercises are extra "
+              "example questions (never ask them as they are).")
+SCOPE_NONE = ("No textbook or workbook pages are linked to this objective yet: keep to the objective's "
+              "wording and to the level and contexts of the example questions; treat anything clearly beyond "
+              "them as stretch.")
+APPROACH_CHANGE_TEXT = ("Previous attempts on this objective were below 60% more than once. Use a different explanation "
+                        "and simpler, more concrete examples, and check prerequisite skills first.")
+
+
 @dataclass
 class PromptInputs:
     provider: str
@@ -292,13 +312,9 @@ def _approach_lines(inp: PromptInputs) -> list[str]:
 
 
 def _scope_lines(inp: PromptInputs) -> list[str]:
-    head = ("What is to be taught in this session comes from the textbook and workbook content below (concepts, "
-            "methods, vocabulary, number ranges, contexts). Teach and practise within it; book exercises are extra "
-            "example questions (never ask them as they are).")
+    head = SCOPE_HEAD
     if not inp.scope:
-        return [head, "No textbook or workbook pages are linked to this objective yet: keep to the objective's "
-                      "wording and to the level and contexts of the example questions; treat anything clearly beyond "
-                      "them as stretch."]
+        return [head, SCOPE_NONE]
     out = [head]
     for e in inp.scope:
         ref = e.get("source_title") or "Book"
@@ -416,10 +432,9 @@ def build_prompt(inp: PromptInputs) -> PromptBuild:
     plan = [a for a in inp.plan if not a.get("skip")]
     plan_lines = [f"{a['id']} {a['title']} (~{a['minutes']} min): {a['purpose']}" for a in plan]
     total = sum(a["minutes"] for a in plan)
-    plan_lines.append(f"Planned total about {total} minutes. The student may finish earlier or continue longer.")
+    plan_lines.append(PLAN_TOTAL.format(total=total))
     if inp.session_type in ("tutoring", "practice"):
-        plan_lines.append("Stretch (last, optional, at most ~20% of the time): only after the in-scope content is done "
-                          "and the independent check is passed. Otherwise use the time for more in-scope practice.")
+        plan_lines.append(STRETCH_LINE)
     lo_codes = [o["lo_code"] for o in inp.objectives]
     example = schema_example(inp.subject, inp.provider, inp.session_ref, inp.session_type, lo_codes,
                              [a["id"] for a in plan])
@@ -433,12 +448,9 @@ def build_prompt(inp: PromptInputs) -> PromptBuild:
     questions = [q for q in inp.questions]
     excerpts = [e for e in inp.excerpts]
     if not questions:
-        q_note = ("No example questions are linked to this objective yet. Write your own questions in the Cambridge "
-                  "Lower Secondary Checkpoint style for the objective, with a mark scheme for each.")
+        q_note = EXAMPLES_NONE
     else:
-        q_note = ("FOR YOU ONLY - never show, read out or copy these. They show how Cambridge asks and marks this "
-                  "objective. Write NEW questions modelled on them, and list the examples each one was modelled on "
-                  "(modelled_on) in the report.")
+        q_note = EXAMPLES_NOTE
 
     def render(qs, exs):
         sections = {

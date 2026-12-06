@@ -115,3 +115,66 @@ class AdminClient(PremiumClient):
     def activate_consent(self, account: str) -> None:
         """Switch consent on by hand, once the parent has agreed (for example a payment made outside the app)."""
         self._admin("POST", "/v1/admin/consent", {"account": account})
+
+    # 0.18.0: lessons on the server ("Publish to server"). The charter and the lesson content go up in stages and
+    # only become the live version when the server has them all (commit), so a failed upload changes nothing.
+    def lessons_status(self) -> dict:
+        return self._admin("GET", "/v1/admin/lessons")
+
+    def lessons_preview(self, body: dict) -> dict:
+        return self._admin("POST", "/v1/admin/lessons/preview", body)
+
+    def lessons_image(self, name: str, data: bytes, content_type: str = "image/png") -> dict:
+        """Put one picture in the server's R2 store (0.18.0 has the store ready; nothing sends pictures yet)."""
+        import urllib.error
+        import urllib.request
+        from urllib.parse import quote
+        key = self._key()
+        if not key or not self.server:
+            raise PremiumError("no_key", "Enter the server address and the admin key first.")
+        req = urllib.request.Request(f"{self.server}/v1/admin/lessons/image?name={quote(name)}", data=data, method="PUT",
+                                     headers={"Content-Type": content_type, "X-Admin-Key": key,
+                                              "User-Agent": f"CamJrStudio/{self.app_version or 'dev'}"})
+        try:
+            with self._open(req, timeout=120) as r:
+                return json.loads(r.read().decode("utf-8") or "{}")
+        except urllib.error.HTTPError as exc:
+            try:
+                payload = json.loads(exc.read().decode("utf-8") or "{}")
+            except ValueError:
+                payload = {}
+            raise PremiumError(str(payload.get("error") or f"http_{exc.code}"),
+                               str(payload.get("message") or f"The credits server answered {exc.code}."), exc.code) from None
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise PremiumError("offline", "Can't reach the credits server.") from exc
+
+    def publish_lessons(self, charter: dict, objectives: list[dict], counts: dict, progress=None) -> dict:
+        """Charter + every objective -> the server, then switch over. Background thread (no database)."""
+        say = progress or (lambda text: None)
+        say("Starting")
+        version = int(self._admin("POST", "/v1/admin/lessons/begin", {})["version"])
+        say("Sending the tutor charter")
+        self._admin("PUT", "/v1/admin/lessons/charter", {"version": version, "charter": charter})
+        batch: list[dict] = []
+        size = 0
+        sent = 0
+
+        def flush():
+            nonlocal batch, size, sent
+            if batch:
+                self._admin("POST", "/v1/admin/lessons/objectives", {"version": version, "objectives": batch})
+                sent += len(batch)
+                say(f"Sent {sent} of {len(objectives)} objectives")
+                batch, size = [], 0
+
+        for o in objectives:
+            n = len(json.dumps(o, ensure_ascii=False))
+            if batch and (size + n > 1_500_000 or len(batch) >= 25):
+                flush()
+            batch.append(o)
+            size += n
+        flush()
+        say("Switching to the new lessons")
+        done = self._admin("POST", "/v1/admin/lessons/commit", {"version": version, "expect": len(objectives), "counts": counts})
+        return {"version": int(done.get("version") or version), "objectives": int(done.get("objectives") or len(objectives))}
+

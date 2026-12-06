@@ -11,5 +11,17 @@ binding = "DB"
 database_name = "stage9-credits"
 database_id = "REPLACE-WITH-YOUR-DATABASE-ID"
 
+# 0.18.0: lesson content for the tutor (separate from the accounts). The deploy workflow creates it and fills in the id.
+[[d1_databases]]
+binding = "LESSONS"
+database_name = "camjr-lessons"
+database_id = "REPLACE-WITH-LESSONS-DATABASE-ID"
+
+# Pictures (R2) are NOT bound yet: nothing sends pictures to the tutor until item 3. When you turn R2 on, add:
+#   [[r2_buckets]]
+#   binding = "IMAGES"
+#   bucket_name = "camjr-pictures"
+# (server/README.md, "Pictures"). The server works without it.
+
 [observability]
 enabled = true

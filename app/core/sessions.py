@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from app.config import (CURRICULUM_EDITION, PARSER_VERSION, PROMPT_TEMPLATE_VERSION, REPORT_SCHEMA_VERSION,
                         Settings)
 from app.core import curriculum, repository, scoring
-from app.core.prompts import PromptBuild, PromptInputs, build_prompt
+from app.core.prompts import APPROACH_CHANGE_TEXT, PromptBuild, PromptInputs, build_prompt
 from app.core.reports import (ReportParseError, SessionContext, ValidationResult, correction_prompt, extract_json,
                               validate)
 from app.db.connection import Database, now_iso
@@ -136,6 +136,13 @@ def _last_session(db: Database, lo_id: int) -> dict:
     return {k: rep.get(k) for k in ("gaps", "next_step") if rep.get(k)}
 
 
+def open_errors_for(db: Database, lo_id: int) -> list[dict]:
+    """The student's open or monitored difficulties on an objective (most repeated first, at most 5)."""
+    return [dict(e) for e in db.student.execute(
+        "SELECT e.*, lo.lo_code FROM student_error_log e JOIN learning_objectives lo ON lo.lo_id=e.lo_id "
+        "WHERE e.lo_id=? AND e.status IN ('open','monitoring') ORDER BY e.recurrence_count DESC LIMIT 5", (lo_id,))]
+
+
 def gather_prompt_inputs(db: Database, settings: Settings, session_id: int,
                          excluded_refs: set[str] | None = None, char_limit: int | None = None) -> PromptInputs:
     """v0.16.6 (Engine v2): the repository is CONTEXT for the tutor - example questions with their complete mark
@@ -157,17 +164,12 @@ def gather_prompt_inputs(db: Database, settings: Settings, session_id: int,
         if ls:
             last[o["lo_code"]] = ls
         if (prog.get("consecutive_low") or 0) >= 2:
-            approach = ("Previous attempts on this objective were below 60% more than once. Use a different explanation "
-                        "and simpler, more concrete examples, and check prerequisite skills first.")
+            approach = APPROACH_CHANGE_TEXT
         for p in repository.prerequisites_for(db, o["lo_code"], verified_only=True):
             po = curriculum.objective(db, lo_code=p["prerequisite_lo_code"])
             if po:
                 prereqs.append({"lo_code": po["lo_code"], "lo_text": po["lo_text"], "status": po.get("status") or "not_started"})
-        for e in db.student.execute(
-                "SELECT e.*, lo.lo_code FROM student_error_log e JOIN learning_objectives lo ON lo.lo_id=e.lo_id "
-                "WHERE e.lo_id=? AND e.status IN ('open','monitoring') ORDER BY e.recurrence_count DESC LIMIT 5",
-                (o["lo_id"],)):
-            errors.append(dict(e))
+        errors += open_errors_for(db, o["lo_id"])
         if s["session_type"] in ("reassessment", "retrieval"):
             used += used_question_keys(db, o["lo_id"])
         # example questions: how Cambridge asks and marks this objective (never asked as they are)
@@ -250,6 +252,13 @@ def mark_started(db: Database, session_id: int) -> None:
 
 
 def save_draft(db: Database, session_id: int, state: dict | None = None, report_text: str | None = None) -> None:
+    if state is not None:        # 0.18.0: keys are merged, so the step being saved never wipes a lesson's saved chat
+        old = db.student.execute("SELECT state_json FROM session_drafts WHERE session_id=?", (session_id,)).fetchone()
+        try:
+            prior = json.loads(old[0]) if old and old[0] else {}
+        except (TypeError, ValueError):
+            prior = {}
+        state = {**(prior if isinstance(prior, dict) else {}), **state}
     db.student.execute(
         "INSERT INTO session_drafts(session_id, state_json, report_text, updated_at) VALUES (?,?,?,?) "
         "ON CONFLICT(session_id) DO UPDATE SET state_json=COALESCE(excluded.state_json, state_json), "

@@ -18,12 +18,23 @@ from app import edition as _edition
 # v0.11.0: two products from one code base; v0.16.0 names: CamJr (Student) and CamJr Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.17.0"
+APP_VERSION = "0.18.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "edtonic-app/camjr"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.18.0": [
+        "The tutor is now inside CamJr. Pick what to learn, press Start and have the lesson as a chat in the app - no more "
+        "copying a prompt into another website. Lessons are paid with your credit; the screen shows the credit left after "
+        "every message.",
+        "When the lesson ends the tutor writes the session report and CamJr records your progress, exactly as before. If you "
+        "close the app part-way, the chat is kept on this computer and comes back from Home > Unfinished sessions.",
+        "The teaching instructions and the question and mark-scheme material now stay on Edtonic's server. Only what is needed "
+        "for your lesson is used; your own records and your chat stay on this computer.",
+        "CamJr Studio: Settings > Premium tutor > Lessons on the server... sends the tutor charter and the lesson content "
+        "to the server (Publish to server), and can show the exact brief the server builds for any objective.",
+    ],
     "0.17.0": [
         "CamJr now has accounts. A parent or guardian signs in with Google, adds their child, reads and agrees to how "
         "CamJr looks after the child's information (required before anyone under 18 can use it), pays a small amount by UPI "

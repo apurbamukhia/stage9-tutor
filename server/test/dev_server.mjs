@@ -56,9 +56,10 @@ await new Promise((r) => ai.listen(0, '127.0.0.1', r));
 const port = await new Promise((resolve) => { const t = net.createServer(); t.listen(0, '127.0.0.1', () => { const p = t.address().port; t.close(() => resolve(p)); }); });
 const mf = new Miniflare({
   modules: true,
+  modulesRules: [{ type: 'ESModule', include: ['**/*.js'] }],
   scriptPath: new URL('../src/index.js', import.meta.url).pathname,
   compatibilityDate: '2026-08-01',
-  d1Databases: ['DB'],
+  d1Databases: ['DB', 'LESSONS'],
   host: '127.0.0.1',
   port,
   bindings: { ADMIN_KEY, TOKEN_SECRET: 'local-token-secret-0123456789abcdef0123', OPENROUTER_KEY: 'sk-or-local',
@@ -69,8 +70,11 @@ const mf = new Miniflare({
     GOOGLE_TOKEN_URL: `http://127.0.0.1:${ai.address().port}/google/token`, PUBLIC_URL: `http://127.0.0.1:${port}` },
 });
 const db = await mf.getD1Database('DB');
+const lessonsSchema = readFileSync(new URL('../lessons_schema.sql', import.meta.url), 'utf8').replace(/--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
 const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8').replace(/--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
 for (const stmt of schema) await db.prepare(stmt).run();
+const ldb = await mf.getD1Database('LESSONS');
+for (const stmt of lessonsSchema) await ldb.prepare(stmt).run();
 const url = (await mf.ready).toString().replace(/\/$/, '');
 process.stdout.write(JSON.stringify({ url, admin_key: ADMIN_KEY, fake: `http://127.0.0.1:${ai.address().port}` }) + '\n');
 
