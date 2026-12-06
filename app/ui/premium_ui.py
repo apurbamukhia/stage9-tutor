@@ -51,7 +51,9 @@ secret <code>OPENROUTER_MGMT_KEY</code>, then run Deploy credits server again.</
 
 def _client(ctx) -> AdminClient:
     s = (ctx.settings.data.get("premium") or {})
-    return AdminClient(str(s.get("server") or ""), ctx.paths.root / "premium_admin.json", APP_VERSION)
+    from app.premium import canonical_server
+    # An old saved workers.dev address is the same server as api.edtonic.com (and no longer answers): use the new one.
+    return AdminClient(canonical_server(s.get("server")), ctx.paths.root / "premium_admin.json", APP_VERSION)
 
 
 class PremiumCard:
