@@ -18,12 +18,23 @@ from app import edition as _edition
 # v0.11.0: two products from one code base; v0.16.0 names: CamJr (Student) and CamJr Studio (app/edition.py)
 APP_NAME = _edition.app_name()
 APP_ID = _edition.app_id()
-APP_VERSION = "0.16.9"
+APP_VERSION = "0.17.0"
 # Updates are published as GitHub Releases of this public repository (no account or key needed).
 GITHUB_REPO = "edtonic-app/camjr"
 
 # Shown once after an upgrade and in Settings > About.
 WHATS_NEW = {
+    "0.17.0": [
+        "CamJr now has accounts. A parent or guardian signs in with Google, adds their child, reads and agrees to how "
+        "CamJr looks after the child's information (required before anyone under 18 can use it), pays a small amount by UPI "
+        "that becomes the child's credit, and links the computer. The child does not need a Google account.",
+        "A child's account can be used on up to 3 computers. Settings > Premium tutor > Account lets a parent add a child, "
+        "remove a computer, or take consent back (this deletes the child's profile and unlinks their computers).",
+        "CamJr stays closed until a computer is linked. Once linked it works without the internet.",
+        "Credit that a computer had before accounts moves to the child when the parent links it.",
+        "CamJr Studio: Learners and credit now shows each child, the parent's email, consent and linked computers, and lets "
+        "you remove computers or switch consent on by hand.",
+    ],
     "0.16.9": [
         "New names. The company is Edtonic (edtonic.com); the learner's app is CamJr and the content tool is CamJr Studio. "
         "The program, its window titles, installers, shortcuts, reports and messages all use the new names.",

@@ -271,7 +271,7 @@ def test_a_learner_signed_in_under_the_old_address_stays_signed_in(tmp_path):
     state = tmp_path / "premium.json"
     token = protect.protect(b"S9-AAAA-AAAA.signature")
     state.write_text(json.dumps({"server": "https://stage9-credits.kagay.workers.dev", "account": "S9-AAAA-AAAA",
-                                 "token": base64.b64encode(token).decode("ascii")}))
+                                 "token": base64.b64encode(token).decode("ascii"), "linked": True}))
     # Settings that still hold the old address are read as the new one ...
     new = server_url({"premium": {"server": "https://stage9-credits.kagay.workers.dev"}})
     assert new == "https://api.edtonic.com"
@@ -280,6 +280,10 @@ def test_a_learner_signed_in_under_the_old_address_stays_signed_in(tmp_path):
     assert c.saved_account() == "S9-AAAA-AAAA"
     # an unrelated server does not inherit it
     assert PremiumClient("https://credits.example.dev", state).saved_account() is None
+    # 0.17.0: a login saved before accounts existed (no "linked" flag) is not a link - a parent has to link the computer
+    state.write_text(json.dumps({"server": "https://api.edtonic.com", "account": "S9-AAAA-AAAA",
+                                 "token": base64.b64encode(token).decode("ascii")}))
+    assert PremiumClient(new, state).saved_account() is None and not PremiumClient(new, state).is_linked()
 
 
 def test_packs_carry_and_adopt_the_new_address(tmp_path):

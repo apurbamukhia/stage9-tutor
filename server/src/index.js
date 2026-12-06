@@ -9,8 +9,15 @@
 //   * lets the owner (CamJr Studio, with the admin key) add credits, see accounts and set the levels
 //     (Lite / Standard / Premium, each with its own OpenRouter model for Mathematics, English and Science).
 //
+// 0.17.0 (item G, owner 6 Dec 2026): a computer no longer gets an account by itself. A parent signs in with Google
+// (done here, so the Google secret never reaches the app), agrees to the consent notice, pays a small UPI amount
+// (it becomes the child's credit) and links the child's computer (up to 3). The credit account is the child's.
+// Chat and top-ups are refused until consent is active. Old computer accounts are offered to the parent once.
+//
 // Only the default export is allowed: Workers treat every named export as a handler.
 // Secrets (set with `wrangler secret put`, never in files): OPENROUTER_KEY, ADMIN_KEY, TOKEN_SECRET.
+// Google sign-in (0.17.0): GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET (a "Web application" OAuth client whose
+// redirect address is https://api.edtonic.com/v1/auth/google/callback; env PUBLIC_URL changes the base address).
 // Optional (0.16.8): OPENROUTER_MGMT_KEY (lets the Studio see the OpenRouter balance left),
 // RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET (learners top up with UPI), RAZORPAY_WEBHOOK_SECRET (instant confirmation).
 
@@ -26,6 +33,8 @@ const DEFAULTS = {
   topup_min_paise: 5000,
   topup_max_paise: 500000,
   topup_upi_only: false,   // true = Razorpay "UPI Payment Link" (live keys only); false = standard link (UPI, cards...)
+  // 0.17.0 (owner, 6 Dec 2026): the parent pays this once to give consent; it becomes the child's credit.
+  consent_paise: 1000,     // ₹10
   // Owner, 5 Dec 2026: three levels named Lite / Standard / Premium, and one model per subject in each level.
   // max_tokens counts the model's thinking too; thinking is sent to OpenRouter as reasoning.effort.
   levels: [
@@ -155,6 +164,7 @@ function checkSettings(s) {
   if (typeof s.topup_enabled !== 'boolean' || typeof s.topup_upi_only !== 'boolean') return 'topup_enabled and topup_upi_only must be true or false';
   if (!Number.isInteger(s.topup_min_paise) || !num(s.topup_min_paise, 100, 1000000)) return 'topup_min_paise must be 100 to 1000000';
   if (!Number.isInteger(s.topup_max_paise) || !num(s.topup_max_paise, s.topup_min_paise, 1000000)) return 'topup_max_paise must be at least the minimum, at most 1000000';
+  if (!Number.isInteger(s.consent_paise) || !num(s.consent_paise, 100, 100000)) return 'consent_paise must be 100 to 100000 (₹1 to ₹1000)';
   if (!Array.isArray(s.topup_amounts_paise) || s.topup_amounts_paise.length > 6
       || !s.topup_amounts_paise.every((a) => Number.isInteger(a) && a >= s.topup_min_paise && a <= s.topup_max_paise)) {
     return 'topup_amounts_paise must be up to 6 whole amounts between the minimum and the maximum';
@@ -179,85 +189,114 @@ function checkSettings(s) {
 }
 
 // ------------------------------------------------------------------ accounts
-async function tokenFor(env, id) {
-  return `${id}.${await hmac(env.TOKEN_SECRET, 'account:' + id)}`;
+async function linkTokenFor(env, id) {
+  return `${id}.${await hmac(env.TOKEN_SECRET, 'link:' + id)}`;
 }
 
+const signedOut = () => new HttpError(401, 'signed_out', 'This computer is not connected yet.');
+
+// A learner's computer: its token is made from its link (L...), so removing the link ends it at once.
+// Tokens made before 0.17.0 (S9-...) still identify the old account, but cannot chat or top up (see requireActive).
 async function accountFromRequest(request, env) {
   const auth = request.headers.get('authorization') || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   const dot = token.lastIndexOf('.');
-  if (dot < 1) throw new HttpError(401, 'signed_out', 'This computer is not connected yet.');
+  if (dot < 1) throw signedOut();
   const id = token.slice(0, dot);
-  if (!sameText(token.slice(dot + 1), await hmac(env.TOKEN_SECRET, 'account:' + id))) {
-    throw new HttpError(401, 'signed_out', 'This computer is not connected yet.');
+  const isLink = id.startsWith('L');
+  if (!sameText(token.slice(dot + 1), await hmac(env.TOKEN_SECRET, (isLink ? 'link:' : 'account:') + id))) throw signedOut();
+  if (isLink) {
+    const row = await env.DB.prepare(
+      'SELECT a.*, l.id AS link_id FROM links l JOIN accounts a ON a.id = l.account_id WHERE l.id = ? AND l.removed_at IS NULL').bind(id).first();
+    if (!row) throw new HttpError(401, 'signed_out', 'This computer is no longer linked to a CamJr account. A parent needs to sign in again.');
+    return row;
   }
   const acc = await env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(id).first();
   if (!acc) throw new HttpError(401, 'signed_out', 'This account no longer exists.');
   return acc;
 }
 
-async function hello(request, env) {
-  const body = await readJson(request);
-  const ids = [];
+// What the account's student and consent look like: consent is none, agreed, active or withdrawn.
+async function studentState(db, accountId) {
+  const s = await db.prepare(`SELECT s.first_name, s.withdrawn_at,
+      (SELECT status FROM consents c WHERE c.account_id = s.account_id ORDER BY c.id DESC LIMIT 1) AS consent
+      FROM students s WHERE s.account_id = ?`).bind(accountId).first();
+  if (!s) return { student: null, consent: 'none' };
+  return { student: s.withdrawn_at ? null : { first_name: s.first_name }, consent: s.withdrawn_at ? 'withdrawn' : (s.consent || 'none') };
+}
+
+// Chat and top-ups need a linked computer and active parent consent.
+async function requireActive(db, acc) {
+  if (!acc.link_id) throw new HttpError(403, 'needs_sign_in', 'A parent needs to sign in with Google on this computer first.');
+  const st = await studentState(db, acc.id);
+  if (st.consent !== 'active') throw new HttpError(403, 'consent_needed', 'A parent needs to finish the consent step first.');
+}
+
+const hashDevices = async (env, body) => {
+  const ids = {};
   for (const kind of ['win', 'board']) {
     const v = body[kind];
     if (v === undefined || v === null || v === '') continue;
     if (typeof v !== 'string' || !HEX64.test(v)) throw new HttpError(400, 'bad_device', `${kind} must be a 64-character hex hash`);
-    ids.push({ kind, hash: await sha256hex(`${env.TOKEN_SECRET}|${kind}|${v}`) });
+    ids[kind] = await sha256hex(`${env.TOKEN_SECRET}|${kind}|${v}`);
   }
-  if (!ids.length) throw new HttpError(400, 'bad_device', 'No computer ID was sent.');
-  const version = typeof body.app_version === 'string' ? body.app_version.slice(0, 20) : null;
-  const settings = await loadSettings(env.DB);
+  if (!Object.keys(ids).length) throw new HttpError(400, 'bad_device', 'No computer ID was sent.');
+  return ids;
+};
 
-  for (let attempt = 0; attempt < 3; attempt++) {
-    // Seen before? The Windows ID wins over the board ID when both match different accounts.
-    let accountId = null;
-    for (const d of ids) {
-      const row = await env.DB.prepare('SELECT account_id FROM devices WHERE kind = ? AND hash = ?').bind(d.kind, d.hash).first();
-      if (row) { accountId = row.account_id; break; }
-    }
-    const t = now();
-    if (accountId) {
-      const stmts = ids.map((d) => env.DB.prepare(
-        'INSERT OR IGNORE INTO devices (kind, hash, account_id, first_seen) VALUES (?, ?, ?, ?)').bind(d.kind, d.hash, accountId, t));
-      stmts.push(env.DB.prepare('UPDATE accounts SET last_seen = ?, app_version = ? WHERE id = ?').bind(t, version, accountId));
-      await env.DB.batch(stmts);
-      const acc = await env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(accountId).first();
-      return reply({ account: acc.id, token: await tokenFor(env, acc.id), balance_paise: acc.balance,
-        levels: publicLevels(settings), new_account: false });
-    }
-    // New computer: account, its IDs and the starter credit together, or nothing (a batch is one transaction).
-    const id = newAccountId();
-    const starter = settings.starter_paise;
-    const stmts = [env.DB.prepare('INSERT INTO accounts (id, created_at, balance, last_seen, app_version) VALUES (?, ?, ?, ?, ?)')
-      .bind(id, t, starter, t, version)];
-    for (const d of ids) {
-      stmts.push(env.DB.prepare('INSERT INTO devices (kind, hash, account_id, first_seen) VALUES (?, ?, ?, ?)').bind(d.kind, d.hash, id, t));
-    }
-    if (starter > 0) {
-      stmts.push(env.DB.prepare("INSERT INTO ledger (account_id, at, kind, amount, reason) VALUES (?, ?, 'starter', ?, 'Welcome credit')")
-        .bind(id, t, starter));
-    }
-    try {
-      await env.DB.batch(stmts);
-      return reply({ account: id, token: await tokenFor(env, id), balance_paise: starter, levels: publicLevels(settings), new_account: true });
-    } catch (e) {
-      // Another start of the same computer got there first: look again.
-      if (attempt === 2) throw e;
-    }
+// An old computer account (from before 0.17.0) that still has credit and was never claimed.
+async function legacyFor(db, ids) {
+  for (const kind of ['win', 'board']) {
+    if (!ids[kind]) continue;
+    const row = await db.prepare(`SELECT a.id, a.balance FROM devices d JOIN accounts a ON a.id = d.account_id
+        WHERE d.kind = ? AND d.hash = ? AND a.balance > 0
+        AND NOT EXISTS (SELECT 1 FROM students s WHERE s.account_id = a.id)
+        AND NOT EXISTS (SELECT 1 FROM claims c WHERE c.legacy_id = a.id)`).bind(kind, ids[kind]).first();
+    if (row) return row;
   }
-  throw new HttpError(500, 'busy', 'Please try again.');
+  return null;
+}
+
+async function linkFor(db, ids) {
+  const parts = [], binds = [];
+  if (ids.win) { parts.push('win_hash = ?'); binds.push(ids.win); }
+  if (ids.board) { parts.push('board_hash = ?'); binds.push(ids.board); }
+  return db.prepare(`SELECT * FROM links WHERE removed_at IS NULL AND (${parts.join(' OR ')}) ORDER BY linked_at DESC LIMIT 1`).bind(...binds).first();
+}
+
+// The app asks this at every start: is this computer linked to a student? There is no account to make any more.
+async function hello(request, env) {
+  const body = await readJson(request);
+  const ids = await hashDevices(env, body);
+  const settings = await loadSettings(env.DB);
+  const t = now();
+  const link = await linkFor(env.DB, ids);
+  if (link) {
+    // Keep both IDs on the row (a Windows reinstall changes one of them).
+    await env.DB.prepare('UPDATE links SET win_hash = COALESCE(?1, win_hash), board_hash = COALESCE(?2, board_hash), last_seen = ?3 WHERE id = ?4')
+      .bind(ids.win || null, ids.board || null, t, link.id).run();
+    const acc = await env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(link.account_id).first();
+    await env.DB.prepare('UPDATE accounts SET last_seen = ?, app_version = ? WHERE id = ?')
+      .bind(t, typeof body.app_version === 'string' ? body.app_version.slice(0, 20) : null, acc.id).run();
+    const st = await studentState(env.DB, acc.id);
+    return reply({ state: 'linked', account: acc.id, token: await linkTokenFor(env, link.id), balance_paise: acc.balance,
+      student: st.student, consent: st.consent, levels: publicLevels(settings) });
+  }
+  const legacy = await legacyFor(env.DB, ids);
+  return reply({ state: 'needs_sign_in', legacy_balance_paise: legacy ? legacy.balance : 0, notice_version: NOTICE_VERSION });
 }
 
 async function me(request, env) {
   const acc = await accountFromRequest(request, env);
   const settings = await loadSettings(env.DB);
+  if (acc.link_id) await env.DB.prepare('UPDATE links SET last_seen = ? WHERE id = ?').bind(now(), acc.link_id).run();
   const recent = await env.DB.prepare(
     "SELECT at, kind, amount, level FROM ledger WHERE account_id = ? AND status != 'released' ORDER BY id DESC LIMIT 20")
     .bind(acc.id).all();
+  const st = await studentState(env.DB, acc.id);
   return reply({ account: acc.id, balance_paise: acc.balance, levels: publicLevels(settings), recent: recent.results,
-    blocked: await isBlocked(env.DB, acc.id), topup: topupInfo(settings, env) });
+    blocked: await isBlocked(env.DB, acc.id), topup: topupInfo(settings, env),
+    linked: !!acc.link_id, student: st.student, consent: st.consent });
 }
 
 async function isBlocked(db, id) {
@@ -292,13 +331,18 @@ async function razorpay(env, method, path, body) {
 async function creditTopup(db, id, paymentId) {
   const t = now();
   const open = "EXISTS (SELECT 1 FROM topups WHERE id = ?1 AND status = 'created')";
+  const isConsent = !!(await db.prepare('SELECT 1 AS c FROM consents WHERE link_id = ?').bind(id).first());
   const res = await db.batch([
     db.prepare(`UPDATE accounts SET balance = balance + (SELECT amount FROM topups WHERE id = ?1)
         WHERE id = (SELECT account_id FROM topups WHERE id = ?1) AND ${open}`).bind(id),
     db.prepare(`INSERT INTO ledger (account_id, at, kind, amount, reason)
-        SELECT account_id, ?2, 'topup', amount, ?3 FROM topups WHERE id = ?1 AND status = 'created'`).bind(id, t, `UPI top-up ${paymentId || id}`),
+        SELECT account_id, ?2, 'topup', amount, ?3 FROM topups WHERE id = ?1 AND status = 'created'`)
+      .bind(id, t, `${isConsent ? 'Parent consent payment' : 'UPI top-up'} ${paymentId || id}`),
     db.prepare("UPDATE topups SET status = 'paid', paid_at = ?2, payment_id = ?3 WHERE id = ?1 AND status = 'created'")
       .bind(id, t, paymentId || null),
+    // A consent payment turns the consent on, in the same transaction as the credit (only once the row is paid).
+    db.prepare(`UPDATE consents SET status = 'active', activated_at = ?2 WHERE link_id = ?1 AND status = 'agreed'
+        AND (SELECT status FROM topups WHERE id = ?1) = 'paid'`).bind(id, t),
   ]);
   return res[2].meta.changes === 1;
 }
@@ -320,10 +364,33 @@ async function applyLink(db, link, paymentId) {
   return db.prepare('SELECT * FROM topups WHERE id = ?').bind(link.id).first();
 }
 
+// One Razorpay payment link for an account (top-up or consent payment), saved as a topups row.
+async function makePaymentLink(env, settings, accountId, amount, what, notes = {}) {
+  const t = now();
+  const rand = [...crypto.getRandomValues(new Uint8Array(3))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const link = await razorpay(env, 'POST', '/payment_links', {
+    amount, currency: 'INR', accept_partial: false,
+    description: `CamJr ${what} for ${accountId}`,
+    reference_id: `${accountId}-${t}-${rand}`,
+    expire_by: t + 60 * 60,
+    reminder_enable: false,
+    notify: { sms: false, email: false },
+    notes: { account: accountId, app: 'CamJr', ...notes },
+    ...(settings.topup_upi_only ? { upi_link: true } : {}),
+  });
+  if (typeof link.id !== 'string' || typeof link.short_url !== 'string') {
+    throw new HttpError(502, 'payment_unavailable', 'Payments are not available right now.');
+  }
+  await env.DB.prepare('INSERT INTO topups (id, account_id, amount, status, created_at, url) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(link.id, accountId, amount, 'created', t, link.short_url).run();
+  return { id: link.id, url: link.short_url, amount_paise: amount, status: 'created', expires_at: t + 3600 };
+}
+
 async function topupCreate(request, env) {
   const acc = await accountFromRequest(request, env);
   const settings = await loadSettings(env.DB);
   if (!topupInfo(settings, env).enabled) throw new HttpError(503, 'topup_off', 'Topping up in the app is not switched on yet.');
+  await requireActive(env.DB, acc);
   if (await isBlocked(env.DB, acc.id)) throw new HttpError(403, 'blocked', 'This account is paused. Ask the person who runs CamJr.');
   const body = await readJson(request);
   const amount = body.amount_paise;
@@ -333,23 +400,7 @@ async function topupCreate(request, env) {
   const t = now();
   const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM topups WHERE account_id = ? AND created_at > ?').bind(acc.id, t - 3600).first();
   if (recent.n >= 10) throw new HttpError(429, 'slow_down', 'Too many payment links in an hour. Try again later.');
-  const rand = [...crypto.getRandomValues(new Uint8Array(3))].map((b) => b.toString(16).padStart(2, '0')).join('');
-  const link = await razorpay(env, 'POST', '/payment_links', {
-    amount, currency: 'INR', accept_partial: false,
-    description: `CamJr credits for ${acc.id}`,
-    reference_id: `${acc.id}-${t}-${rand}`,
-    expire_by: t + 60 * 60,
-    reminder_enable: false,
-    notify: { sms: false, email: false },
-    notes: { account: acc.id, app: 'CamJr' },
-    ...(settings.topup_upi_only ? { upi_link: true } : {}),
-  });
-  if (typeof link.id !== 'string' || typeof link.short_url !== 'string') {
-    throw new HttpError(502, 'payment_unavailable', 'Payments are not available right now.');
-  }
-  await env.DB.prepare('INSERT INTO topups (id, account_id, amount, status, created_at, url) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(link.id, acc.id, amount, 'created', t, link.short_url).run();
-  return reply({ id: link.id, url: link.short_url, amount_paise: amount, status: 'created', expires_at: t + 3600 });
+  return reply(await makePaymentLink(env, settings, acc.id, amount, 'credits'));
 }
 
 async function topupStatus(request, env, id) {
@@ -429,6 +480,7 @@ async function chat(request, env) {
   const model = modelFor(level, body.subject);
   if (!model) throw new HttpError(503, 'level_not_ready', `${level.name} is not set up for this subject yet.`);
   checkMessages(body.messages, level);
+  await requireActive(env.DB, acc);
 
   const t = now();
   const recent = await env.DB.prepare("SELECT COUNT(*) AS n FROM ledger WHERE account_id = ? AND kind = 'chat' AND at > ?")
@@ -507,6 +559,342 @@ async function chat(request, env) {
     charge_paise: charge,
     balance_paise: after.balance,
   });
+}
+
+// ------------------------------------------------------------------ parents: Google sign-in, children, consent (0.17.0)
+const NOTICE_VERSION = '2026-12-a';
+const MAX_COMPUTERS = 3;
+const MAX_STUDENTS = 5;
+const PARENT_TOKEN_SECONDS = 60 * 60;       // a parent's sign-in on a child's computer lasts an hour, then is forgotten
+
+const randomHex = (n = 8) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const publicBase = (env) => String(env.PUBLIC_URL || 'https://api.edtonic.com').replace(/\/+$/, '');
+const googleReady = (env) => !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+
+// The plain-language notice the parent reads and agrees to. The app shows exactly this; the version is stored
+// with the consent. Change the wording => change NOTICE_VERSION, so every consent says which text it was for.
+function consentNotice(settings) {
+  const pay = `₹${settings.consent_paise / 100}`;
+  return {
+    version: NOTICE_VERSION,
+    title: 'Parent or guardian consent for CamJr',
+    intro: 'CamJr is a study app for school children, made by Edtonic. Because your child is under 18, the law (India\'s DPDP Act) '
+      + 'needs your permission before we set up an account. Please read this, then agree.',
+    points: [
+      'What we keep about your child: first name, birth year, the credit balance and a record of top-ups and tutor charges (date, amount, amount of AI used). '
+        + 'We keep your Google name and email address, so we can tell you about the account and show that you gave consent.',
+      'What we do not keep: the questions your child types and the tutor\'s replies are not stored on our server. Schoolwork and progress stay on your child\'s own computer.',
+      'The tutor\'s answers come from an AI service (OpenRouter and the model company behind it). Your child\'s messages are sent to it so it can answer. We do not show ads, '
+        + 'we do not track or profile your child, and we do not sell data. Payments are handled by Razorpay.',
+      `To confirm that a parent or guardian is giving consent, you pay ${pay} by UPI now. It is added to your child's credit for the tutor.`,
+      'Credits never expire, cannot be cashed out and cannot be transferred. A failed or double payment is refunded or credited.',
+      'You can take back your consent at any time in CamJr (Settings, Account, signed in with the same Google account). We then delete your child\'s profile and '
+        + 'computer links. We keep payment and credit records, and a record that consent was given and taken back, because the law and our accounts need them.',
+      'Questions or complaints: privacy@edtonic.com.',
+    ],
+    consent_paise: settings.consent_paise,
+  };
+}
+
+function page(status, title, text) {
+  const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`
+    + `<title>${esc(title)}</title><style>body{font:16px/1.5 system-ui,sans-serif;max-width:30rem;margin:12vh auto;padding:0 1.2rem;color:#141a2b}`
+    + `h1{font-size:1.4rem}p{color:#444}</style></head><body><h1>${esc(title)}</h1><p>${esc(text)}</p></body></html>`;
+  return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+}
+
+function decodeJwtPayload(jwt) {
+  const part = String(jwt).split('.')[1] || '';
+  const bin = atob(part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '='));
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+}
+
+// The app asks for a sign-in: we remember a hash of its secret poll key, it opens the address we give in the browser.
+async function authStart(request, env) {
+  if (!googleReady(env)) throw new HttpError(503, 'google_off', 'Google sign-in is not set up on the server yet.');
+  const body = await readJson(request);
+  if (typeof body.poll_key !== 'string' || body.poll_key.length < 32 || body.poll_key.length > 200) {
+    throw new HttpError(400, 'bad_key', 'The sign-in could not start.');
+  }
+  const t = now();
+  await env.DB.prepare('DELETE FROM signins WHERE created_at < ?').bind(t - 86400).run();
+  const recent = await env.DB.prepare('SELECT COUNT(*) AS n FROM signins WHERE created_at > ?').bind(t - 600).first();
+  if (recent.n > 300) throw new HttpError(429, 'slow_down', 'Too many sign-ins just now. Try again in a few minutes.');
+  const id = randomHex(16);
+  await env.DB.prepare('INSERT INTO signins (id, key_hash, nonce, status, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(id, await sha256hex(body.poll_key), randomHex(16), 'pending', t).run();
+  return reply({ id, url: `${publicBase(env)}/v1/auth/google/begin?s=${id}`, expires_in: 600 });
+}
+
+async function googleBegin(request, env) {
+  if (!googleReady(env)) return page(503, 'Sign-in is not ready', 'Google sign-in is not set up yet. Please try again later.');
+  const id = new URL(request.url).searchParams.get('s') || '';
+  const row = await env.DB.prepare('SELECT * FROM signins WHERE id = ?').bind(id).first();
+  if (!row || row.status !== 'pending' || row.created_at < now() - 600) {
+    return page(400, 'This sign-in has expired', 'Go back to CamJr and click Sign in with Google again.');
+  }
+  const u = new URL(env.GOOGLE_AUTH_URL || 'https://accounts.google.com/o/oauth2/v2/auth');
+  u.search = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID, redirect_uri: `${publicBase(env)}/v1/auth/google/callback`, response_type: 'code',
+    scope: 'openid email profile', state: id, nonce: row.nonce, prompt: 'select_account',
+  }).toString();
+  return new Response(null, { status: 302, headers: { location: u.toString(), 'cache-control': 'no-store' } });
+}
+
+async function googleCallback(request, env) {
+  const url = new URL(request.url);
+  const id = url.searchParams.get('state') || '';
+  const row = await env.DB.prepare('SELECT * FROM signins WHERE id = ?').bind(id).first();
+  if (!row || row.status !== 'pending' || row.created_at < now() - 600) {
+    return page(400, 'This sign-in has expired', 'Go back to CamJr and click Sign in with Google again.');
+  }
+  const failed = async (why) => {
+    await env.DB.prepare("UPDATE signins SET status = 'failed', error = ? WHERE id = ? AND status = 'pending'").bind(why, id).run();
+    return page(400, 'Sign-in did not work', 'Go back to CamJr and try again.');
+  };
+  const code = url.searchParams.get('code');
+  if (url.searchParams.get('error') || !code) return failed('cancelled');
+  let claims;
+  try {
+    const res = await fetch(env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET,
+        redirect_uri: `${publicBase(env)}/v1/auth/google/callback`, grant_type: 'authorization_code' }).toString(),
+      signal: AbortSignal.timeout(20000),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || typeof data.id_token !== 'string') return failed('google_rejected');
+    // The token came straight from Google's own address over TLS in answer to our code and secret, so (as OpenID
+    // Connect allows) it is not signature-checked again; what it says is checked below.
+    claims = decodeJwtPayload(data.id_token);
+  } catch (e) {
+    return failed('google_unreachable');
+  }
+  const issOk = claims.iss === 'https://accounts.google.com' || claims.iss === 'accounts.google.com';
+  const emailOk = typeof claims.email === 'string' && claims.email.length <= 254 && (claims.email_verified === true || claims.email_verified === 'true');
+  if (!issOk || claims.aud !== env.GOOGLE_CLIENT_ID || claims.nonce !== row.nonce || !(Number(claims.exp) > now() - 60)
+      || typeof claims.sub !== 'string' || !claims.sub || !emailOk) return failed('bad_token');
+  const t = now();
+  const name = typeof claims.name === 'string' ? claims.name.slice(0, 100) : null;
+  await env.DB.prepare(`INSERT INTO parents (id, google_sub, email, name, created_at, last_login) VALUES (?1, ?2, ?3, ?4, ?5, ?5)
+      ON CONFLICT(google_sub) DO UPDATE SET email = excluded.email, name = excluded.name, last_login = excluded.last_login`)
+    .bind('p' + randomHex(8), claims.sub, claims.email, name, t).run();
+  const parent = await env.DB.prepare('SELECT id FROM parents WHERE google_sub = ?').bind(claims.sub).first();
+  await env.DB.prepare("UPDATE signins SET status = 'done', parent_id = ? WHERE id = ? AND status = 'pending'").bind(parent.id, id).run();
+  return page(200, 'You are signed in', `Signed in as ${claims.email}. You can close this tab and go back to CamJr. `
+    + 'If you did not start this on your own computer just now, close this tab and do nothing.');
+}
+
+async function parentToken(env, id) {
+  const exp = now() + PARENT_TOKEN_SECONDS;
+  return `P.${id}.${exp}.${await hmac(env.TOKEN_SECRET, `parent:${id}:${exp}`)}`;
+}
+
+async function parentFromRequest(request, env) {
+  const auth = request.headers.get('authorization') || '';
+  const parts = (auth.startsWith('Bearer ') ? auth.slice(7).trim() : '').split('.');
+  const expired = () => new HttpError(401, 'parent_signed_out', 'Please sign in with Google again.');
+  if (parts.length !== 4 || parts[0] !== 'P') throw expired();
+  const [, id, exp, sig] = parts;
+  if (!sameText(sig, await hmac(env.TOKEN_SECRET, `parent:${id}:${exp}`)) || !(Number(exp) > now())) throw expired();
+  const parent = await env.DB.prepare('SELECT * FROM parents WHERE id = ?').bind(id).first();
+  if (!parent) throw expired();
+  return parent;
+}
+
+async function authPoll(request, env, id) {
+  const row = await env.DB.prepare('SELECT * FROM signins WHERE id = ?').bind(id).first();
+  const key = request.headers.get('x-poll-key') || '';
+  if (!row || !key || !sameText(await sha256hex(key), row.key_hash)) throw new HttpError(404, 'no_signin', 'No such sign-in.');
+  if (row.status === 'failed') return reply({ status: 'failed', error: row.error || 'failed' });
+  if (row.status === 'used') return reply({ status: 'used' });
+  if (row.status === 'pending') return reply({ status: row.created_at < now() - 600 ? 'expired' : 'pending' });
+  // done: hand the token over once.
+  const taken = await env.DB.prepare("UPDATE signins SET status = 'used' WHERE id = ? AND status = 'done'").bind(id).run();
+  if (!taken.meta.changes) return reply({ status: 'used' });
+  const parent = await env.DB.prepare('SELECT email, name FROM parents WHERE id = ?').bind(row.parent_id).first();
+  return reply({ status: 'done', parent_token: await parentToken(env, row.parent_id), email: parent.email, name: parent.name,
+    expires_in: PARENT_TOKEN_SECONDS });
+}
+
+// One parent's view: children, consent, computers.
+async function parentView(env, parent) {
+  const settings = await loadSettings(env.DB);
+  const kids = await env.DB.prepare(`SELECT s.account_id, s.first_name, s.birth_year, s.grade, s.guardian_self, a.balance,
+      (SELECT status FROM consents c WHERE c.account_id = s.account_id ORDER BY c.id DESC LIMIT 1) AS consent
+      FROM students s JOIN accounts a ON a.id = s.account_id WHERE s.parent_id = ? AND s.withdrawn_at IS NULL ORDER BY s.created_at`).bind(parent.id).all();
+  const students = [];
+  for (const k of kids.results) {
+    const comps = await env.DB.prepare('SELECT id, label, linked_at, last_seen FROM links WHERE account_id = ? AND removed_at IS NULL ORDER BY linked_at')
+      .bind(k.account_id).all();
+    students.push({ account: k.account_id, first_name: k.first_name, birth_year: k.birth_year, grade: k.grade, adult: !!k.guardian_self,
+      consent: k.consent || 'none', balance_paise: k.balance, computers: comps.results });
+  }
+  return { parent: { email: parent.email, name: parent.name }, notice_version: NOTICE_VERSION, consent_paise: settings.consent_paise,
+    max_computers: MAX_COMPUTERS, students };
+}
+
+async function ownStudent(env, parent, account) {
+  const row = typeof account === 'string'
+    ? await env.DB.prepare('SELECT * FROM students WHERE account_id = ? AND parent_id = ? AND withdrawn_at IS NULL').bind(account, parent.id).first()
+    : null;
+  if (!row) throw new HttpError(404, 'no_student', 'No such child on your account.');
+  return row;
+}
+
+async function parentStudentCreate(request, env, parent) {
+  const body = await readJson(request);
+  const name = typeof body.first_name === 'string' ? body.first_name.trim() : '';
+  if (!name || name.length > 30 || /[\u0000-\u001f<>]/.test(name)) throw new HttpError(400, 'bad_name', 'Enter the child\'s first name (up to 30 letters).');
+  const year = new Date().getUTCFullYear();
+  if (!Number.isInteger(body.birth_year) || body.birth_year < year - 80 || body.birth_year > year - 8) {
+    throw new HttpError(400, 'bad_birth_year', 'Enter the year the child was born.');
+  }
+  const adult = body.adult === true;
+  if (adult && year - body.birth_year < 19) throw new HttpError(400, 'not_adult', 'Only a learner who is 18 or older can be their own guardian.');
+  const grade = typeof body.grade === 'string' ? body.grade.trim().slice(0, 20) : null;
+  const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM students WHERE parent_id = ? AND withdrawn_at IS NULL').bind(parent.id).first();
+  if (count.n >= MAX_STUDENTS) throw new HttpError(400, 'too_many', `One parent account can have up to ${MAX_STUDENTS} children.`);
+  const settings = await loadSettings(env.DB);
+  const t = now(), id = newAccountId(), starter = settings.starter_paise;
+  const stmts = [
+    env.DB.prepare('INSERT INTO accounts (id, created_at, balance, last_seen) VALUES (?, ?, ?, ?)').bind(id, t, starter, t),
+    env.DB.prepare('INSERT INTO students (account_id, parent_id, first_name, birth_year, grade, guardian_self, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .bind(id, parent.id, name, body.birth_year, grade, adult ? 1 : 0, t),
+  ];
+  if (starter > 0) {
+    stmts.push(env.DB.prepare("INSERT INTO ledger (account_id, at, kind, amount, reason) VALUES (?, ?, 'starter', ?, 'Welcome credit')").bind(id, t, starter));
+  }
+  await env.DB.batch(stmts);
+  return reply(await parentView(env, parent), 201);
+}
+
+// Agree to the notice (once) and get the payment link. Asking again after a link expired gives a fresh link.
+async function parentConsent(request, env, parent) {
+  const body = await readJson(request);
+  const stu = await ownStudent(env, parent, body.student);
+  const settings = await loadSettings(env.DB);
+  if (body.agree !== true || body.notice_version !== NOTICE_VERSION) {
+    throw new HttpError(400, 'not_agreed', 'Please read and agree to the notice first.');
+  }
+  let consent = await env.DB.prepare('SELECT * FROM consents WHERE account_id = ? ORDER BY id DESC LIMIT 1').bind(stu.account_id).first();
+  if (consent && consent.status === 'active') return reply({ status: 'active' });
+  if (!razorpayReady(env)) throw new HttpError(503, 'payment_unavailable', 'Payments are not available right now. Please try again later.');
+  if (!consent || consent.status !== 'agreed') {
+    await env.DB.prepare("INSERT INTO consents (account_id, parent_id, notice_version, status, agreed_at) VALUES (?, ?, ?, 'agreed', ?)")
+      .bind(stu.account_id, parent.id, NOTICE_VERSION, now()).run();
+    consent = await env.DB.prepare('SELECT * FROM consents WHERE account_id = ? ORDER BY id DESC LIMIT 1').bind(stu.account_id).first();
+  }
+  const t = now();
+  const open = consent.link_id
+    ? await env.DB.prepare("SELECT * FROM topups WHERE id = ? AND status = 'created' AND created_at > ?").bind(consent.link_id, t - 3300).first() : null;
+  if (open) return reply({ status: 'agreed', payment: 'created', id: open.id, url: open.url, amount_paise: open.amount, expires_at: open.created_at + 3600 });
+  const made = await makePaymentLink(env, settings, stu.account_id, settings.consent_paise, 'consent payment', { purpose: 'consent' });
+  await env.DB.prepare('UPDATE consents SET link_id = ? WHERE id = ?').bind(made.id, consent.id).run();
+  return reply({ ...made, status: 'agreed', payment: made.status });
+}
+
+async function parentConsentStatus(request, env, parent, account) {
+  const stu = await ownStudent(env, parent, account);
+  let consent = await env.DB.prepare('SELECT * FROM consents WHERE account_id = ? ORDER BY id DESC LIMIT 1').bind(stu.account_id).first();
+  if (consent && consent.status === 'agreed' && consent.link_id && razorpayReady(env)) {
+    try {
+      await applyLink(env.DB, await razorpay(env, 'GET', `/payment_links/${encodeURIComponent(consent.link_id)}`), null);
+    } catch (e) {
+      if (!(e instanceof HttpError)) throw e;
+    }
+    consent = await env.DB.prepare('SELECT * FROM consents WHERE id = ?').bind(consent.id).first();
+  }
+  const link = consent && consent.link_id ? await env.DB.prepare('SELECT status FROM topups WHERE id = ?').bind(consent.link_id).first() : null;
+  const bal = await env.DB.prepare('SELECT balance FROM accounts WHERE id = ?').bind(stu.account_id).first();
+  return reply({ status: consent ? consent.status : 'none', payment: link ? link.status : null, balance_paise: bal.balance });
+}
+
+async function transferLegacy(db, ids, studentId) {
+  const legacy = await legacyFor(db, ids);
+  if (!legacy) return 0;
+  const t = now();
+  try {
+    // claims has one row per old account, so a second try fails and the whole batch is undone.
+    await db.batch([
+      db.prepare('INSERT INTO claims (legacy_id, student_id, amount, at) SELECT id, ?2, balance, ?3 FROM accounts WHERE id = ?1 AND balance > 0')
+        .bind(legacy.id, studentId, t),
+      db.prepare(`INSERT INTO ledger (account_id, at, kind, amount, reason) SELECT legacy_id, ?2, 'transfer', -amount, 'Moved to ' || student_id
+          FROM claims WHERE legacy_id = ?1`).bind(legacy.id, t),
+      db.prepare(`INSERT INTO ledger (account_id, at, kind, amount, reason) SELECT student_id, ?2, 'transfer', amount, 'Moved from ' || legacy_id
+          FROM claims WHERE legacy_id = ?1`).bind(legacy.id, t),
+      db.prepare('UPDATE accounts SET balance = balance - (SELECT amount FROM claims WHERE legacy_id = ?1) WHERE id = ?1').bind(legacy.id),
+      db.prepare('UPDATE accounts SET balance = balance + (SELECT amount FROM claims WHERE legacy_id = ?1) WHERE id = ?2').bind(legacy.id, studentId),
+    ]);
+  } catch (e) {
+    return 0;
+  }
+  return legacy.balance;
+}
+
+async function parentLink(request, env, parent) {
+  const body = await readJson(request);
+  const stu = await ownStudent(env, parent, body.student);
+  const st = await studentState(env.DB, stu.account_id);
+  if (st.consent !== 'active') throw new HttpError(403, 'consent_needed', 'Finish the consent step first.');
+  const ids = await hashDevices(env, body);
+  const t = now();
+  // The same computer linked again (to this or another child) replaces its old link.
+  const old = await linkFor(env.DB, ids);
+  if (old) await env.DB.prepare("UPDATE links SET removed_at = ?, removed_by = 'replaced' WHERE id = ?").bind(t, old.id).run();
+  const active = await env.DB.prepare('SELECT COUNT(*) AS n FROM links WHERE account_id = ? AND removed_at IS NULL').bind(stu.account_id).first();
+  if (active.n >= MAX_COMPUTERS) {
+    if (old) await env.DB.prepare('UPDATE links SET removed_at = NULL, removed_by = NULL WHERE id = ?').bind(old.id).run();
+    throw new HttpError(409, 'too_many_computers', `${stu.first_name} already has ${MAX_COMPUTERS} computers. Remove one first.`);
+  }
+  const id = 'L' + randomHex(8);
+  const label = typeof body.label === 'string' ? body.label.trim().slice(0, 40) : '';
+  await env.DB.prepare('INSERT INTO links (id, account_id, label, win_hash, board_hash, linked_at, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, stu.account_id, label || null, ids.win || null, ids.board || null, t, t).run();
+  const moved = body.claim_legacy === true ? await transferLegacy(env.DB, ids, stu.account_id) : 0;
+  const acc = await env.DB.prepare('SELECT * FROM accounts WHERE id = ?').bind(stu.account_id).first();
+  const settings = await loadSettings(env.DB);
+  return reply({ state: 'linked', account: acc.id, token: await linkTokenFor(env, id), balance_paise: acc.balance,
+    moved_paise: moved, student: { first_name: stu.first_name }, consent: 'active', levels: publicLevels(settings) });
+}
+
+async function parentUnlink(request, env, parent) {
+  const body = await readJson(request);
+  const link = typeof body.link === 'string'
+    ? await env.DB.prepare(`SELECT l.id FROM links l JOIN students s ON s.account_id = l.account_id
+        WHERE l.id = ? AND s.parent_id = ? AND l.removed_at IS NULL`).bind(body.link, parent.id).first() : null;
+  if (!link) throw new HttpError(404, 'no_link', 'No such computer.');
+  await env.DB.prepare("UPDATE links SET removed_at = ?, removed_by = 'parent' WHERE id = ?").bind(now(), link.id).run();
+  return reply(await parentView(env, parent));
+}
+
+// Take consent back: the child's profile and computer links are deleted; payment and credit records stay.
+async function parentWithdraw(request, env, parent) {
+  const body = await readJson(request);
+  const stu = await ownStudent(env, parent, body.student);
+  const t = now();
+  await env.DB.batch([
+    env.DB.prepare("UPDATE links SET removed_at = ?1, removed_by = 'withdrawn' WHERE account_id = ?2 AND removed_at IS NULL").bind(t, stu.account_id),
+    env.DB.prepare("UPDATE consents SET status = 'withdrawn', withdrawn_at = ?1 WHERE account_id = ?2 AND status != 'withdrawn'").bind(t, stu.account_id),
+    env.DB.prepare("UPDATE students SET first_name = '', birth_year = NULL, grade = NULL, withdrawn_at = ?1 WHERE account_id = ?2").bind(t, stu.account_id),
+    env.DB.prepare('UPDATE accounts SET note = NULL WHERE id = ?').bind(stu.account_id),
+  ]);
+  return reply(await parentView(env, parent));
+}
+
+async function parentRoutes(request, env, path) {
+  const parent = await parentFromRequest(request, env);
+  const m = request.method;
+  if (path === '/v1/parent/me' && m === 'GET') return reply(await parentView(env, parent));
+  if (path === '/v1/parent/students' && m === 'POST') return await parentStudentCreate(request, env, parent);
+  if (path === '/v1/parent/consent' && m === 'POST') return await parentConsent(request, env, parent);
+  if (path.startsWith('/v1/parent/consent/') && m === 'GET') return await parentConsentStatus(request, env, parent, decodeURIComponent(path.slice(19)));
+  if (path === '/v1/parent/link' && m === 'POST') return await parentLink(request, env, parent);
+  if (path === '/v1/parent/unlink' && m === 'POST') return await parentUnlink(request, env, parent);
+  if (path === '/v1/parent/withdraw' && m === 'POST') return await parentWithdraw(request, env, parent);
+  throw new HttpError(404, 'not_found', 'Unknown request.');
 }
 
 // ------------------------------------------------------------------ the owner (CamJr Studio)
@@ -599,8 +987,12 @@ async function admin(request, env, path) {
         COALESCE((SELECT COUNT(*) FROM ledger l WHERE l.account_id = a.id AND l.kind = 'chat' AND l.status = 'done'), 0) AS messages,
         COALESCE((SELECT SUM(amount) FROM ledger l WHERE l.account_id = a.id AND l.kind = 'topup'), 0) AS topups,
         COALESCE((SELECT SUM(amount) FROM ledger l WHERE l.account_id = a.id AND l.kind IN ('admin', 'starter')), 0) AS given,
-        (SELECT 1 FROM blocked b WHERE b.account_id = a.id) AS blocked
-      FROM accounts a ORDER BY a.created_at DESC LIMIT 500`).all();
+        (SELECT 1 FROM blocked b WHERE b.account_id = a.id) AS blocked,
+        s.first_name AS student_name, s.withdrawn_at AS withdrawn_at, p.email AS parent_email,
+        (SELECT status FROM consents c WHERE c.account_id = a.id ORDER BY c.id DESC LIMIT 1) AS consent,
+        (SELECT COUNT(*) FROM links k WHERE k.account_id = a.id AND k.removed_at IS NULL) AS computers
+      FROM accounts a LEFT JOIN students s ON s.account_id = a.id LEFT JOIN parents p ON p.id = s.parent_id
+      ORDER BY a.created_at DESC LIMIT 500`).all();
     return reply({ accounts: rows.results });
   }
   if (path === '/v1/admin/credit' && request.method === 'POST') {
@@ -650,6 +1042,34 @@ async function admin(request, env, path) {
     }
     return reply({ account: b.account, blocked: b.blocked });
   }
+  // 0.17.0: the computers linked to a student, and the owner's two levers on them.
+  if (path === '/v1/admin/computers' && request.method === 'GET') {
+    const id = new URL(request.url).searchParams.get('account') || '';
+    const rows = await db.prepare(`SELECT id, label, linked_at, last_seen, removed_at, removed_by FROM links
+        WHERE account_id = ? ORDER BY linked_at DESC LIMIT 50`).bind(id).all();
+    return reply({ account: id, computers: rows.results });
+  }
+  if (path === '/v1/admin/unlink' && request.method === 'POST') {
+    const b = await readJson(request);
+    if (typeof b.link !== 'string' && typeof b.account !== 'string') throw new HttpError(400, 'bad_unlink', 'Send a link or an account.');
+    const done = typeof b.link === 'string'
+      ? await db.prepare("UPDATE links SET removed_at = ?, removed_by = 'owner' WHERE id = ? AND removed_at IS NULL").bind(now(), b.link).run()
+      : await db.prepare("UPDATE links SET removed_at = ?, removed_by = 'owner' WHERE account_id = ? AND removed_at IS NULL").bind(now(), b.account).run();
+    return reply({ removed: done.meta.changes });
+  }
+  // The owner can switch consent on by hand (for example a payment that went through outside the app) - never off:
+  // taking consent back is the parent's choice.
+  if (path === '/v1/admin/consent' && request.method === 'POST') {
+    const b = await readJson(request);
+    const row = typeof b.account === 'string' ? await db.prepare(
+      'SELECT s.account_id, s.parent_id FROM students s WHERE s.account_id = ? AND s.withdrawn_at IS NULL').bind(b.account).first() : null;
+    if (!row) throw new HttpError(404, 'no_student', 'No such child.');
+    const t = now();
+    const cur = await db.prepare('SELECT * FROM consents WHERE account_id = ? ORDER BY id DESC LIMIT 1').bind(row.account_id).first();
+    if (!cur) throw new HttpError(409, 'not_agreed', 'The parent has not agreed to the notice yet.');
+    await db.prepare("UPDATE consents SET status = 'active', activated_at = ? WHERE id = ? AND status = 'agreed'").bind(t, cur.id).run();
+    return reply({ account: row.account_id, consent: 'active' });
+  }
   const url = new URL(request.url);
   if (path === '/v1/admin/ledger' && request.method === 'GET') {
     const id = url.searchParams.get('account') || '';
@@ -675,11 +1095,18 @@ export default {
     try {
       if (!env.TOKEN_SECRET || env.TOKEN_SECRET.length < 32) return fail(503, 'not_set_up', 'TOKEN_SECRET is not set on the server.');
       if (path === '/' || path === '/v1/health') {
-        return reply({ ok: true, service: 'stage9-credits', version: 3, subjects: SUBJECTS,
-          features: { topup: razorpayReady(env), webhook: !!env.RAZORPAY_WEBHOOK_SECRET, openrouter_balance: !!env.OPENROUTER_MGMT_KEY } });
+        return reply({ ok: true, service: 'stage9-credits', version: 4, subjects: SUBJECTS,
+          features: { topup: razorpayReady(env), webhook: !!env.RAZORPAY_WEBHOOK_SECRET, openrouter_balance: !!env.OPENROUTER_MGMT_KEY,
+            google: googleReady(env) } });
       }
       if (path === '/v1/razorpay/webhook' && request.method === 'POST') return await razorpayWebhook(request, env);
       if (path === '/v1/hello' && request.method === 'POST') return await hello(request, env);
+      if (path === '/v1/consent-notice' && request.method === 'GET') return reply(consentNotice(await loadSettings(env.DB)));
+      if (path === '/v1/auth/start' && request.method === 'POST') return await authStart(request, env);
+      if (path === '/v1/auth/google/begin' && request.method === 'GET') return await googleBegin(request, env);
+      if (path === '/v1/auth/google/callback' && request.method === 'GET') return await googleCallback(request, env);
+      if (path.startsWith('/v1/auth/poll/') && request.method === 'GET') return await authPoll(request, env, decodeURIComponent(path.slice(14)));
+      if (path.startsWith('/v1/parent/')) return await parentRoutes(request, env, path);
       if (path === '/v1/me' && request.method === 'GET') return await me(request, env);
       if (path === '/v1/chat' && request.method === 'POST') return await chat(request, env);
       if (path === '/v1/topup' && request.method === 'POST') return await topupCreate(request, env);
