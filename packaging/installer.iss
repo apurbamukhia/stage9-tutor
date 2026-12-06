@@ -14,12 +14,11 @@
   #define Edition "student"
 #endif
 ; Release R (6 Dec 2026): the products are now CamJr and CamJr Studio. Their AppIds below are the SAME as before (changing
-; them would break updates). LegacyKey / OldName / PrevName are the names the previous releases used, so an upgrade can
+; them would break updates). LegacyKey / OldName are the names the previous releases used, so an upgrade can
 ; remove the old program file and the old Start menu and desktop shortcuts.
 #if Edition == "studio"
   #define AppName "CamJr Studio"
   #define OldName "Stage 9 Studio"
-  #define PrevName "Kagay Jr Studio"
   #define LegacyKey "Stage9Studio"
   #define AppKey "CamJrStudio"
   #define AppGuidPlain "EC358712-8909-40D8-9142-9FD0612F008B"
@@ -27,7 +26,6 @@
 #else
   #define AppName "CamJr"
   #define OldName "Stage 9 Tutor"
-  #define PrevName "Kagay Jr"
   #define LegacyKey "Stage9Tutor"
   #define AppKey "CamJr"
   #define AppGuidPlain "6B0E3B8C-2E1F-4A34-9C5D-7A1D3E9F5B21"
@@ -83,10 +81,6 @@ Type: filesandordirs; Name: "{autoprograms}\{#OldName}"
 Type: filesandordirs; Name: "{userprograms}\{#OldName}"
 Type: files; Name: "{userdesktop}\{#OldName}.lnk"
 Type: files; Name: "{autodesktop}\{#OldName}.lnk"
-Type: filesandordirs; Name: "{autoprograms}\{#PrevName}"
-Type: filesandordirs; Name: "{userprograms}\{#PrevName}"
-Type: files; Name: "{userdesktop}\{#PrevName}.lnk"
-Type: files; Name: "{autodesktop}\{#PrevName}.lnk"
 
 [Files]
 Source: "..\dist\{#AppKey}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

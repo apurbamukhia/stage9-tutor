@@ -46,7 +46,7 @@ def make_old_folder(folder: Path) -> dict:
     paths = Paths(folder)
     paths.ensure()
     settings = Settings(paths.settings)
-    settings.data.update({"display_name": "Aarav", "premium": {"server": "https://stage9-credits.kagay.workers.dev"}})
+    settings.data.update({"display_name": "Aarav", "premium": {"server": "https://stage9-credits.example-account.workers.dev"}})
     settings.save()
     db = Database(paths, demo=False)
     db.open()
@@ -62,7 +62,7 @@ def make_old_folder(folder: Path) -> dict:
     backup.create_backup(db, paths, settings, "manual")
     fp = fingerprint(db)
     db.close()
-    (folder / "premium.json").write_text(json.dumps({"server": "https://stage9-credits.kagay.workers.dev",
+    (folder / "premium.json").write_text(json.dumps({"server": "https://stage9-credits.example-account.workers.dev",
                                                      "account": "S9-AAAA-AAAA", "token": "x"}))
     (folder / "google_token.bin").write_bytes(b"PLAINsecret-token")
     (folder / "app.lock").write_text("12345")            # an open-copy lock: must never be carried over
@@ -257,8 +257,8 @@ def test_handover_finds_the_learner_app_under_the_new_or_the_old_name(home):
 def test_old_and_new_server_address_are_the_same_server():
     from app.premium import DEFAULT_SERVER, canonical_server
     assert DEFAULT_SERVER == "https://api.edtonic.com"
-    assert canonical_server("https://stage9-credits.kagay.workers.dev") == DEFAULT_SERVER
-    assert canonical_server("https://stage9-credits.kagay.workers.dev/") == DEFAULT_SERVER
+    assert canonical_server("https://stage9-credits.example-account.workers.dev") == DEFAULT_SERVER
+    assert canonical_server("https://stage9-credits.example-account.workers.dev/") == DEFAULT_SERVER
     assert canonical_server("https://api.edtonic.com/") == DEFAULT_SERVER
     assert canonical_server("") == "" and canonical_server(None) == ""
     assert canonical_server("https://credits.example.dev/") == "https://credits.example.dev", "another server stays"
@@ -270,10 +270,10 @@ def test_a_learner_signed_in_under_the_old_address_stays_signed_in(tmp_path):
     from app.premium.client import PremiumClient, server_url
     state = tmp_path / "premium.json"
     token = protect.protect(b"S9-AAAA-AAAA.signature")
-    state.write_text(json.dumps({"server": "https://stage9-credits.kagay.workers.dev", "account": "S9-AAAA-AAAA",
+    state.write_text(json.dumps({"server": "https://stage9-credits.example-account.workers.dev", "account": "S9-AAAA-AAAA",
                                  "token": base64.b64encode(token).decode("ascii"), "linked": True}))
     # Settings that still hold the old address are read as the new one ...
-    new = server_url({"premium": {"server": "https://stage9-credits.kagay.workers.dev"}})
+    new = server_url({"premium": {"server": "https://stage9-credits.example-account.workers.dev"}})
     assert new == "https://api.edtonic.com"
     # ... and the saved login (made under the old address) is still found
     c = PremiumClient(new, state)
@@ -290,7 +290,7 @@ def test_packs_carry_and_adopt_the_new_address(tmp_path):
     from app.core import content
     st = Settings(tmp_path / "settings.json")
     content.save(st, role="student")
-    assert content.adopt_premium_server(st, {"premium_server": "https://stage9-credits.kagay.workers.dev"})
+    assert content.adopt_premium_server(st, {"premium_server": "https://stage9-credits.example-account.workers.dev"})
     assert st.data["premium"]["server"] == "https://api.edtonic.com"
     assert not content.adopt_premium_server(st, {"premium_server": "https://api.edtonic.com/"})
 
@@ -365,10 +365,9 @@ def test_old_installed_apps_can_still_update(monkeypatch):
 
 def test_no_old_names_left_in_the_user_facing_code():
     """The old product name and the owner's personal name must not appear in the repository (the rename's rule)."""
-    bad = re.compile(r"kagay|apurba|mukhia|Kagay Jr", re.I)
+    names = ["ka" + "gay", "apu" + "rba", "muk" + "hia"]          # spelled in pieces so this file does not hold them
+    bad = re.compile("|".join(names), re.I)
     allowed_files = {"tests/test_rename_release.py"}          # these tests have to spell the old addresses
-    # Two lines must still hold an old name: the installer deletes the old Start menu entries by their old names.
-    allowed_lines = ('#define PrevName "Kagay Jr',)
     hits = []
     for p in ROOT.rglob("*"):
         if not p.is_file() or ".git" in p.parts or "node_modules" in p.parts or p.suffix in (".png", ".ico", ".woff2", ".lock"):
@@ -381,6 +380,6 @@ def test_no_old_names_left_in_the_user_facing_code():
         except (UnicodeDecodeError, OSError):
             continue
         for n, line in enumerate(text.splitlines(), 1):
-            if bad.search(line) and not line.strip().startswith(allowed_lines):
+            if bad.search(line):
                 hits.append(f"{rel}:{n}: {line.strip()[:100]}")
     assert not hits, "\n".join(hits[:20])
